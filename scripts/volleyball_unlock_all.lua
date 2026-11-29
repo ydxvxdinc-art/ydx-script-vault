@@ -1601,7 +1601,99 @@ end
 -- ============================================================================
 -- 4. CLIENT EMOTE PROP & SOUND RUNNER (FOR UNOWNED EMOTES & P2P PEERS)
 -- ============================================================================
-local activeEmoteCleanups = {} -- [Player] = { cleanupFn, soundInst, track, walkTrack, walkConn }
+local activeEmoteCleanups = {} -- [Player] = { cleanupFn, soundInst, walkSoundInst, startTrack, track, walkTrack, walkConn, item, itemId, isWalkable }
+
+local function destroySoundInstance(snd)
+    if not snd then return end
+    pcall(function()
+        if type(snd) == "table" and snd.Destroy then
+            snd:Destroy()
+        elseif typeof(snd) == "Instance" then
+            if snd:IsA("Sound") then
+                snd:Stop()
+            end
+            snd:Destroy()
+        end
+    end)
+end
+
+local function createEmoteSoundInstance(soundId, parentInst, isLooped)
+    if not soundId or not parentInst then
+        return nil
+    end
+    local created = nil
+    pcall(function()
+        if SoundTool and type(SoundTool.new) == "function" then
+            local okS, res = withNormalIdentity(SoundTool.new, {
+                Id = soundId,
+                Parent = parentInst,
+                Volume = 0.4,
+                IsEmote = true,
+                RollOffMaxDistance = 60,
+                Looped = isLooped == true
+            })
+            if okS and res then
+                created = res
+                return
+            end
+        end
+        local snd = Instance.new("Sound")
+        local sStr = tostring(soundId)
+        if not sStr:find("^rbxassetid://") and not sStr:find("^rbxasset://") and tonumber(sStr) then
+            sStr = "rbxassetid://" .. sStr
+        end
+        snd.SoundId = sStr
+        snd.Volume = 0.4
+        snd.Looped = (isLooped == true)
+        snd.RollOffMaxDistance = 60
+        snd.Parent = parentInst
+        snd:Play()
+        created = snd
+    end)
+    return created
+end
+
+local function loadAnimationFromAsset(animator, asset, priority, isLooped)
+    if not animator or not asset or asset == "NONE" then
+        return nil
+    end
+    local track = nil
+    pcall(function()
+        local anim = nil
+        if typeof(asset) == "Instance" then
+            if asset:IsA("Animation") then
+                anim = asset:Clone()
+            else
+                local childAnim = asset:FindFirstChildOfClass("Animation")
+                if childAnim then
+                    anim = childAnim:Clone()
+                end
+            end
+        elseif type(asset) == "string" and asset ~= "" then
+            anim = Instance.new("Animation")
+            local aStr = asset
+            if not aStr:find("^rbxassetid://") and not aStr:find("^rbxasset://") and tonumber(aStr) then
+                aStr = "rbxassetid://" .. aStr
+            end
+            anim.AnimationId = aStr
+        elseif type(asset) == "number" then
+            anim = Instance.new("Animation")
+            anim.AnimationId = "rbxassetid://" .. tostring(asset)
+        end
+        if anim then
+            anim.Parent = animator
+            local okL, loaded = withNormalIdentity(function()
+                return animator:LoadAnimation(anim)
+            end)
+            if okL and loaded then
+                loaded.Priority = priority or Enum.AnimationPriority.Action
+                loaded.Looped = (isLooped == true)
+                track = loaded
+            end
+        end
+    end)
+    return track
+end
 
 local function stopCustomEmoteOnPlayer(player)
     local state = activeEmoteCleanups[player]
@@ -1613,16 +1705,14 @@ local function stopCustomEmoteOnPlayer(player)
         pcall(function() state.walkConn:Disconnect() end)
     end
     if state.cleanupFn then
-        pcall(state.cleanupFn)
+        withNormalIdentity(state.cleanupFn)
     end
-    if state.soundInst then
+    destroySoundInstance(state.soundInst)
+    destroySoundInstance(state.walkSoundInst)
+    if state.startTrack then
         pcall(function()
-            if type(state.soundInst) == "table" and state.soundInst.Destroy then
-                state.soundInst:Destroy()
-            elseif typeof(state.soundInst) == "Instance" then
-                state.soundInst:Stop()
-                state.soundInst:Destroy()
-            end
+            state.startTrack:Stop(0.15)
+            state.startTrack:Destroy()
         end)
     end
     if state.track then
@@ -1640,7 +1730,7 @@ local function stopCustomEmoteOnPlayer(player)
 end
 
 local function playCustomEmoteOnPlayer(player, itemId, isLocal)
-    if not player or not player.Character then
+    if not player then
         return
     end
     local item = Item:Get(itemId)
@@ -1648,11 +1738,15 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
         return
     end
 
+    local char = player.Character
+    if not char then
+        return
+    end
+
     stopCustomEmoteOnPlayer(player)
 
-    local char = player.Character
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    local animator = hum and hum:FindFirstChildOfClass("Animator")
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 1.5)
+    local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 1.5))
     local state = {
         item = item,
         itemId = itemId
@@ -1667,47 +1761,54 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
         or (rules.AutoStopOnClientWhenMoving == false)
     state.isWalkable = isWalkableEmote
 
-    -- For remote P2P peers, also load & play the emote animation on their character
-    if not isLocal and animator and item.Asset and item.Asset ~= "NONE" then
-        pcall(function()
-            local anim = nil
-            if typeof(item.Asset) == "Instance" and item.Asset:IsA("Animation") then
-                anim = item.Asset:Clone()
-            elseif type(item.Asset) == "string" then
-                anim = Instance.new("Animation")
-                anim.AnimationId = item.Asset
+    -- For remote P2P peers, also load & play the emote animations on their character:
+    --   1. StartAsset (intro animation, Priority = Action3, Looped = false)
+    --   2. Main Asset (idle/loop animation, Priority = Action2 so it overrides remote Idle/Walk!)
+    --   3. WalkAsset (walking emote loop, Priority = Action3 so it overrides remote Walk/Sprint when moving!)
+    if not isLocal and animator then
+        if meta.StartAsset and meta.StartAsset ~= "NONE" then
+            local sTrack = loadAnimationFromAsset(animator, meta.StartAsset, Enum.AnimationPriority.Action3, false)
+            if sTrack then
+                pcall(function() sTrack:Play(0.1) end)
+                state.startTrack = sTrack
             end
-            if anim then
-                local track = animator:LoadAnimation(anim)
-                track.Priority = Enum.AnimationPriority.Action
-                track.Looped = (meta.Looped == true) or false
-                track:Play(0.15)
-                state.track = track
-            end
+        end
 
-            if meta.WalkAsset then
-                local walkAnim = nil
-                if typeof(meta.WalkAsset) == "Instance" and meta.WalkAsset:IsA("Animation") then
-                    walkAnim = meta.WalkAsset:Clone()
-                elseif type(meta.WalkAsset) == "string" then
-                    walkAnim = Instance.new("Animation")
-                    walkAnim.AnimationId = meta.WalkAsset
-                end
-                if walkAnim then
-                    local walkTrack = animator:LoadAnimation(walkAnim)
-                    walkTrack.Priority = Enum.AnimationPriority.Movement
-                    walkTrack.Looped = true
-                    state.walkTrack = walkTrack
-                end
+        if item.Asset and item.Asset ~= "NONE" then
+            local mTrack = loadAnimationFromAsset(
+                animator,
+                item.Asset,
+                Enum.AnimationPriority.Action2,
+                (meta.Looped == true) or isWalkableEmote
+            )
+            if mTrack then
+                pcall(function() mTrack:Play(0.15) end)
+                state.track = mTrack
             end
-        end)
+        end
+
+        if meta.WalkAsset and meta.WalkAsset ~= "NONE" then
+            local wTrack = loadAnimationFromAsset(animator, meta.WalkAsset, Enum.AnimationPriority.Action3, true)
+            if wTrack then
+                state.walkTrack = wTrack
+            end
+        end
     end
 
-    -- Spawn 3D Emote Prop via item.Metadata.Handler.run
+    -- Spawn 3D Emote Prop via item.Metadata.Handler.run or item.Metadata.Callback
+    -- Pass full context { Player = player, Character = char, IsLocal = isLocal, Item = item }
     if meta.Handler and type(meta.Handler.run) == "function" then
         local ok, cleanup = withNormalIdentity(meta.Handler.run, {
-            Character = char
+            Player = player,
+            Character = char,
+            IsLocal = isLocal,
+            Item = item
         })
+        if ok and type(cleanup) == "function" then
+            state.cleanupFn = cleanup
+        end
+    elseif type(meta.Callback) == "function" then
+        local ok, cleanup = withNormalIdentity(meta.Callback, char, false)
         if ok and type(cleanup) == "function" then
             state.cleanupFn = cleanup
         end
@@ -1715,52 +1816,76 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
 
     -- Play Emote Sound
     if meta.Sound then
-        pcall(function()
-            if SoundTool and type(SoundTool.new) == "function" then
-                state.soundInst = SoundTool.new({
-                    Id = meta.Sound,
-                    Parent = char.PrimaryPart or char,
-                    Volume = 0.4,
-                    IsEmote = true,
-                    RollOffMaxDistance = 60,
-                    Looped = meta.Looped
-                })
-            else
-                local snd = Instance.new("Sound")
-                snd.SoundId = tostring(meta.Sound)
-                snd.Volume = 0.4
-                snd.Looped = (meta.Looped == true)
-                snd.RollOffMaxDistance = 60
-                snd.Parent = char.PrimaryPart or char
-                snd:Play()
-                state.soundInst = snd
-            end
-        end)
+        state.soundInst = createEmoteSoundInstance(meta.Sound, char.PrimaryPart or char, meta.Looped)
     end
 
     -- Auto-cleanup if non-walkable and character walks/jumps (or if jumping cancels a walkable emote)
+    -- Note: On remote P2P peers, `Humanoid.MoveDirection` can stay (0,0,0) on non-owned humanoids,
+    -- so we also check horizontal `AssemblyLinearVelocity` for remote peers!
     if hum then
         local startTime = os.clock()
+        local spawnPos = (char.PrimaryPart and char.PrimaryPart.Position) or nil
         state.walkConn = RunService.Heartbeat:Connect(function()
             if not char.Parent or hum.Health <= 0 then
                 stopCustomEmoteOnPlayer(player)
                 return
             end
-            if os.clock() - startTime < 0.25 then
+            if os.clock() - startTime < 0.35 then
                 return
             end
-            local isJumping = (char:GetAttribute("Jumping") == true) or (hum.Jump == true)
-            local isMoving = hum.MoveDirection.Magnitude > 0.05 or isJumping
-            if isJumping or (isMoving and not isWalkableEmote) then
-                stopCustomEmoteOnPlayer(player)
-            elseif not isLocal and state.walkTrack then
-                if hum.MoveDirection.Magnitude > 0.05 then
-                    if not state.walkTrack.IsPlaying then
-                        state.walkTrack:Play(0.15)
+            local root = char.PrimaryPart or char:FindFirstChild("HumanoidRootPart")
+            local horizSpeed = 0
+            if root then
+                local vel = root.AssemblyLinearVelocity
+                horizSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+            end
+            local isJumping = (char:GetAttribute("Jumping") == true)
+                or (hum.Jump == true)
+                or (hum:GetState() == Enum.HumanoidStateType.Jumping)
+                or (hum:GetState() == Enum.HumanoidStateType.Freefall and root and math.abs(root.AssemblyLinearVelocity.Y) > 8)
+
+            local isWalkingNow = false
+            if isLocal then
+                isWalkingNow = hum.MoveDirection.Magnitude > 0.05
+            else
+                isWalkingNow = (hum.MoveDirection.Magnitude > 0.05) or (horizSpeed > 2.2)
+                if not isWalkingNow and spawnPos and root and not isWalkableEmote then
+                    if (Vector3.new(root.Position.X, 0, root.Position.Z) - Vector3.new(spawnPos.X, 0, spawnPos.Z)).Magnitude > 1.8 then
+                        isWalkingNow = true
                     end
-                else
-                    if state.walkTrack.IsPlaying then
-                        state.walkTrack:Stop(0.15)
+                end
+            end
+
+            if isJumping or (isWalkingNow and not isWalkableEmote) then
+                stopCustomEmoteOnPlayer(player)
+                return
+            end
+
+            if not isLocal then
+                -- Keep main looped emote track alive on remote peers if Roblox replication interrupted it
+                if state.track and ((meta.Looped == true) or isWalkableEmote) and not state.track.IsPlaying then
+                    if not (state.startTrack and state.startTrack.IsPlaying) then
+                        pcall(function() state.track:Play(0.15) end)
+                    end
+                end
+
+                -- Toggle WalkTrack & WalkSound when remote peer walks with a walkable emote
+                if state.walkTrack then
+                    if isWalkingNow then
+                        if not state.walkTrack.IsPlaying then
+                            pcall(function() state.walkTrack:Play(0.15) end)
+                        end
+                        if meta.WalkSound and not state.walkSoundInst then
+                            state.walkSoundInst = createEmoteSoundInstance(meta.WalkSound, root or char, true)
+                        end
+                    else
+                        if state.walkTrack.IsPlaying then
+                            pcall(function() state.walkTrack:Stop(0.15) end)
+                        end
+                        if state.walkSoundInst then
+                            destroySoundInstance(state.walkSoundInst)
+                            state.walkSoundInst = nil
+                        end
                     end
                 end
             end
@@ -1768,26 +1893,6 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
     end
 end
 
-if AnimationController and type(AnimationController.StopAllEmotes) == "function" then
-    AnimationController.__vblOrigStopAll = AnimationController.__vblOrigStopAll or AnimationController.StopAllEmotes
-    local origStopAll = AnimationController.__vblOrigStopAll
-    AnimationController.StopAllEmotes = function(self, forceStopWalkable, ...)
-        local activeState = activeEmoteCleanups[LocalPlayer]
-        if activeState then
-            -- Note: BlendWalkRun calls `self:StopAllEmotes()` with `forceStopWalkable == nil` when walking!
-            -- And `PlayAnimation("SantaSledEmoteWalk_", { IsWalkEmoteLoop = true })` calls `self:StopAllEmotes(false)`!
-            -- Only destroy a walkable emote prop when `forceStopWalkable == true` (jump, action, or explicit stop)!
-            if forceStopWalkable == true or not activeState.isWalkable then
-                stopCustomEmoteOnPlayer(LocalPlayer)
-            end
-        end
-        return origStopAll(self, forceStopWalkable, ...)
-    end
-end
-
--- ============================================================================
--- 5. REAL-TIME P2P SYNC (NTFY.SH)
--- ============================================================================
 local peerCosmetics = {} -- [userIdStr] = { equipped = {...}, favorited = {...}, showcaseItems = {...}, emote = ..., emoteSeq = ..., bubble = ..., bubbleSeq = ..., serveSeq = ..., serveAt = ..., serveSkin = ... }
 local lastPeerSeq = {}
 local mySeq = 0
@@ -1803,6 +1908,42 @@ local localServeAt = 0
 local nextResolvedScoreEffect = nil
 local nextResolvedPlayerCard = nil
 local lastReplayPointScoreEffect = {} -- [pointKey] = resolvedScoreEffectId
+local broadcastP2P
+
+if AnimationController and type(AnimationController.StopAllEmotes) == "function" then
+    AnimationController.__vblOrigStopAll = AnimationController.__vblOrigStopAll or AnimationController.StopAllEmotes
+    local origStopAll = AnimationController.__vblOrigStopAll
+    AnimationController.StopAllEmotes = function(self, forceStopWalkable, ...)
+        local activeState = activeEmoteCleanups[LocalPlayer]
+        local currentItem = (activeState and activeState.item) or (currentEmoteId ~= "" and currentEmoteId ~= "__STOP__" and Item:Get(currentEmoteId)) or nil
+        local isCurrentWalkable = false
+        if activeState and activeState.isWalkable then
+            isCurrentWalkable = true
+        elseif currentItem and type(currentItem.Metadata) == "table" then
+            local m = currentItem.Metadata
+            local r = (m.Handler and m.Handler.Rules) or m.Rules or {}
+            isCurrentWalkable = (m.IsWalkable == true)
+                or (m.WalkAsset ~= nil)
+                or (m.IgnoreDefaultWalkAnimation == true)
+                or (r.AutoStopOnClientWhenMoving == false)
+        end
+
+        -- Note: BlendWalkRun calls `self:StopAllEmotes()` with `forceStopWalkable == nil` when walking!
+        -- And `PlayAnimation("SantaSledEmoteWalk_", { IsWalkEmoteLoop = true })` calls `self:StopAllEmotes(false)`!
+        -- Only destroy/stop a walkable emote when `forceStopWalkable == true` (jump, action, or explicit stop)!
+        if forceStopWalkable == true or not isCurrentWalkable then
+            stopCustomEmoteOnPlayer(LocalPlayer)
+            if currentEmoteId ~= "" and currentEmoteId ~= "__STOP__" then
+                currentEmoteId = "__STOP__"
+                currentEmoteSeq = currentEmoteSeq + 1
+                if type(broadcastP2P) == "function" then
+                    broadcastP2P(true)
+                end
+            end
+        end
+        return origStopAll(self, forceStopWalkable, ...)
+    end
+end
 
 local function rollNextRandomCosmetics()
     nextResolvedScoreEffect = pickResolvedScoreEffect(customEquipped.ScoreEffect, customFavorited)
@@ -1867,7 +2008,7 @@ local function buildP2PPayload()
     }
 end
 
-local function broadcastP2P(force)
+broadcastP2P = function(force)
     if type(httpRequest) ~= "function" then
         return
     end
@@ -2825,10 +2966,26 @@ if InventoryService then
 
     InventoryService.StopEmotes = function(self, forceStopWalkable, ...)
         local activeState = activeEmoteCleanups[LocalPlayer]
-        local shouldStopProp = (forceStopWalkable == nil) or (forceStopWalkable == true) or not (activeState and activeState.isWalkable)
-        if shouldStopProp then
+        local currentItem = (activeState and activeState.item) or (currentEmoteId ~= "" and currentEmoteId ~= "__STOP__" and Item:Get(currentEmoteId)) or nil
+        local isCurrentWalkable = false
+        if activeState and activeState.isWalkable then
+            isCurrentWalkable = true
+        elseif currentItem and type(currentItem.Metadata) == "table" then
+            local m = currentItem.Metadata
+            local r = (m.Handler and m.Handler.Rules) or m.Rules or {}
+            isCurrentWalkable = (m.IsWalkable == true)
+                or (m.WalkAsset ~= nil)
+                or (m.IgnoreDefaultWalkAnimation == true)
+                or (r.AutoStopOnClientWhenMoving == false)
+        end
+
+        -- Note: In AnimationController:StopAllEmotes(u76), when walking starts (`BlendWalkRun`),
+        -- `u76` (`forceStopWalkable`) is `nil` or `false`! Only when jumping, hitting, or explicitly
+        -- cancelling is `forceStopWalkable == true`!
+        local shouldStopEmote = (forceStopWalkable == true) or (not isCurrentWalkable)
+        if shouldStopEmote then
             stopCustomEmoteOnPlayer(LocalPlayer)
-            if currentEmoteId ~= "" then
+            if currentEmoteId ~= "" and currentEmoteId ~= "__STOP__" then
                 currentEmoteId = "__STOP__"
                 currentEmoteSeq = currentEmoteSeq + 1
                 broadcastP2P(true)
