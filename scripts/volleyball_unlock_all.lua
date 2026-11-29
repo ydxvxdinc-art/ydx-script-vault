@@ -3106,15 +3106,157 @@ end)
 -- ============================================================================
 -- 9. HOOK SCORE EFFECT (HITGROUND.PLAY IN LIVE PLAY & REPLAYS)
 -- ============================================================================
+-- Deterministic landing seed shared identically across all clients in the server!
+-- Note: BallService.HitGround fires `p16` (exact Vector3 landing position calculated
+-- by the server) to every client in the match at the exact same moment!
+-- By hashing `Position` (quantized to 2-stud cells to eliminate any floating-point
+-- boundary edge cases) + `scorerUserId` and using that deterministic seed for BOTH
+-- LocalPlayer and P2P peers whenever `RandomFavoriteScoreEffect` is equipped, every
+-- client with the same favorites list computes the EXACT same Score Effect 100% of
+-- the time with ZERO network race conditions!
 local function computeLandingSeed(pos, scorerUserId)
+    local uid = tonumber(scorerUserId) or 0
     if typeof(pos) == "Vector3" then
-        local qx = math.floor(pos.X * 2 + 0.5)
-        local qy = math.floor(pos.Y * 2 + 0.5)
-        local qz = math.floor(pos.Z * 2 + 0.5)
-        return math.abs(qx * 73856093 + qy * 19349663 + qz * 83492791 + (tonumber(scorerUserId) or 0) * 1013)
+        local qx = math.floor(pos.X / 2 + 0.5)
+        local qy = math.floor(pos.Y / 2 + 0.5)
+        local qz = math.floor(pos.Z / 2 + 0.5)
+        -- Use small primes to avoid 64-bit float precision loss while mixing all axes
+        local h = math.abs(qx * 73856 + qy * 19349 + qz * 83492 + (uid % 100000) * 1013)
+        return h
     end
-    return math.floor(workspace:GetServerTimeNow()) + (tonumber(scorerUserId) or 0)
+    local scoreA = tonumber(ReplicatedStorage:GetAttribute("Team1Score") or ReplicatedStorage:GetAttribute("BlueScore") or 0) or 0
+    local scoreB = tonumber(ReplicatedStorage:GetAttribute("Team2Score") or ReplicatedStorage:GetAttribute("RedScore") or 0) or 0
+    return math.abs((scoreA * 313 + scoreB * 997) + (uid % 100000) * 1013)
 end
+
+local function makeLandingPosKey(pos)
+    if typeof(pos) == "Vector3" then
+        return string.format(
+            "%d_%d_%d",
+            math.floor(pos.X / 2 + 0.5),
+            math.floor(pos.Y / 2 + 0.5),
+            math.floor(pos.Z / 2 + 0.5)
+        )
+    end
+    return nil
+end
+
+local function resolveScorerPlayerFromProps(props)
+    if type(props) ~= "table" then
+        return nil
+    end
+    local scorerPlayer = nil
+    if typeof(props.Character) == "Instance" then
+        scorerPlayer = Players:GetPlayerFromCharacter(props.Character)
+        if not scorerPlayer and type(props.Character.Name) == "string" then
+            local cleanName = props.Character.Name:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
+            scorerPlayer = Players:FindFirstChild(cleanName)
+        end
+    end
+    if not scorerPlayer and type(props.Hitter) == "string" and props.Hitter ~= "" then
+        local cleanHitter = props.Hitter:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
+        scorerPlayer = Players:FindFirstChild(cleanHitter)
+    end
+    if not scorerPlayer then
+        local lastHitter = ReplicatedStorage:GetAttribute("LastHitter")
+        if type(lastHitter) == "string" and lastHitter ~= "" then
+            local cleanLast = lastHitter:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
+            scorerPlayer = Players:FindFirstChild(cleanLast)
+        end
+    end
+    if not scorerPlayer then
+        local servedBy = ReplicatedStorage:GetAttribute("ServedByPlayer")
+        if type(servedBy) == "string" and servedBy ~= "" then
+            scorerPlayer = Players:FindFirstChild(servedBy)
+        end
+    end
+    if not scorerPlayer then
+        scorerPlayer = lastKnownBallOwner
+    end
+    return scorerPlayer
+end
+
+local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay)
+    local posKey = makeLandingPosKey(position)
+    if isReplay and posKey and lastReplayPointScoreEffect[posKey] then
+        return lastReplayPointScoreEffect[posKey]
+    end
+    if not scorerPlayer then
+        return nil
+    end
+
+    local chosen = nil
+    local detSeed = computeLandingSeed(position, scorerPlayer.UserId)
+
+    if scorerPlayer == LocalPlayer then
+        -- ALWAYS use the deterministic seed `detSeed` (from server-replicated landing Position + UserId)
+        -- so LocalPlayer and every P2P peer in the match pick the EXACT same ScoreEffect 100% of the time!
+        chosen = pickResolvedScoreEffect(customEquipped.ScoreEffect, customFavorited, detSeed)
+        nextResolvedScoreEffect = chosen
+    else
+        local peer = peerCosmetics[tostring(scorerPlayer.UserId)]
+        if peer and peer.equipped and type(peer.equipped.ScoreEffect) == "string" and peer.equipped.ScoreEffect ~= "" then
+            if peer.equipped.ScoreEffect == "RandomFavoriteScoreEffect" then
+                local hasFavs = false
+                if type(peer.favorited) == "table" then
+                    for _, v in pairs(peer.favorited) do
+                        if v then
+                            hasFavs = true
+                            break
+                        end
+                    end
+                end
+                if hasFavs then
+                    -- Compute the exact same deterministic choice from peer.favorited + detSeed!
+                    chosen = pickResolvedScoreEffect("RandomFavoriteScoreEffect", peer.favorited, detSeed)
+                elseif peer.resolved and type(peer.resolved.ScoreEffect) == "string" and Item:Get(peer.resolved.ScoreEffect) then
+                    chosen = peer.resolved.ScoreEffect
+                else
+                    chosen = pickResolvedScoreEffect("RandomFavoriteScoreEffect", customFavorited, detSeed)
+                end
+            else
+                chosen = pickResolvedScoreEffect(peer.equipped.ScoreEffect, peer.favorited, detSeed)
+            end
+        end
+    end
+
+    if chosen and posKey then
+        lastReplayPointScoreEffect[posKey] = chosen
+    end
+    return chosen
+end
+
+-- Hook ReplayController.Recorder.Effects._push so "Landing" events recorded into Replay clips
+-- ALWAYS store the resolved P2P ScoreEffect & Hitter (even if the scorer didn't own a ScoreEffect on the server!)
+pcall(function()
+    local RecorderEffects = requireSafe(
+        ReplicatedFirst:WaitForChild("Controllers")
+            :WaitForChild("ReplayController")
+            :WaitForChild("Recorder")
+            :WaitForChild("Effects")
+    )
+    if type(RecorderEffects) == "table" and type(RecorderEffects._push) == "function" then
+        RecorderEffects.__vblOrigPush = RecorderEffects.__vblOrigPush or RecorderEffects._push
+        local origRecorderPush = RecorderEffects.__vblOrigPush
+        RecorderEffects._push = function(kind, payload, ...)
+            if kind == "Landing" and type(payload) == "table" then
+                pcall(function()
+                    local scorerPlayer = resolveScorerPlayerFromProps(payload)
+                    if scorerPlayer and (payload.ScoreEffect ~= nil or payload.IsOutOfBounds == false) then
+                        if not payload.Hitter or payload.Hitter == "" then
+                            payload.Hitter = scorerPlayer.Name
+                        end
+                        local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, payload.Position, false)
+                        if chosen then
+                            payload.ScoreEffect = chosen
+                        end
+                    end
+                end)
+            end
+            return origRecorderPush(kind, payload, ...)
+        end
+    end
+end)
 
 pcall(function()
     local HitGround = requireSafe(
@@ -3130,68 +3272,13 @@ pcall(function()
         HitGround.play = function(props, ...)
             if type(props) == "table" then
                 pcall(function()
-                    local scorerPlayer = nil
-                    if typeof(props.Character) == "Instance" then
-                        scorerPlayer = Players:GetPlayerFromCharacter(props.Character)
-                        if not scorerPlayer and type(props.Character.Name) == "string" then
-                            local cleanName = props.Character.Name:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
-                            scorerPlayer = Players:FindFirstChild(cleanName)
-                        end
-                    end
-                    if not scorerPlayer then
-                        local lastHitter = ReplicatedStorage:GetAttribute("LastHitter")
-                        if type(lastHitter) == "string" and lastHitter ~= "" then
-                            scorerPlayer = Players:FindFirstChild(lastHitter)
-                        end
-                    end
-                    if not scorerPlayer then
-                        scorerPlayer = lastKnownBallOwner
-                    end
-
+                    local scorerPlayer = resolveScorerPlayerFromProps(props)
                     if props.ScoreEffect ~= nil or (scorerPlayer and props.IsOutOfBounds == false) then
-                        local posKey = nil
-                        if typeof(props.Position) == "Vector3" then
-                            posKey = string.format("%d_%d_%d", math.floor(props.Position.X + 0.5), math.floor(props.Position.Y + 0.5), math.floor(props.Position.Z + 0.5))
-                        end
-
-                        if props.IsReplay and posKey and lastReplayPointScoreEffect[posKey] then
-                            -- Use the exact same ScoreEffect that played during the live point!
-                            props.ScoreEffect = lastReplayPointScoreEffect[posKey]
-                        elseif scorerPlayer == LocalPlayer then
-                            local chosen = nextResolvedScoreEffect
-                            if not chosen or not Item:Get(chosen) or customEquipped.ScoreEffect ~= "RandomFavoriteScoreEffect" then
-                                local detSeed = computeLandingSeed(props.Position, LocalPlayer.UserId)
-                                chosen = pickResolvedScoreEffect(customEquipped.ScoreEffect, customFavorited, detSeed)
-                            end
+                        local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, props.IsReplay == true)
+                        if chosen then
                             props.ScoreEffect = chosen
-                            props.Character = props.Character or LocalPlayer.Character
-                            if posKey then
-                                lastReplayPointScoreEffect[posKey] = chosen
-                            end
-                            -- Pre-roll and broadcast the next random ScoreEffect so all peers stay 100% in sync!
-                            if not props.IsReplay and customEquipped.ScoreEffect == "RandomFavoriteScoreEffect" then
-                                nextResolvedScoreEffect = pickResolvedScoreEffect(customEquipped.ScoreEffect, customFavorited)
-                                broadcastP2P(true)
-                            end
-                        elseif scorerPlayer then
-                            local peer = peerCosmetics[tostring(scorerPlayer.UserId)]
-                            if peer and peer.equipped and peer.equipped.ScoreEffect then
-                                local chosen = nil
-                                if peer.equipped.ScoreEffect == "RandomFavoriteScoreEffect" then
-                                    if peer.resolved and type(peer.resolved.ScoreEffect) == "string" and Item:Get(peer.resolved.ScoreEffect) then
-                                        chosen = peer.resolved.ScoreEffect
-                                    else
-                                        local detSeed = computeLandingSeed(props.Position, scorerPlayer.UserId)
-                                        chosen = pickResolvedScoreEffect(peer.equipped.ScoreEffect, peer.favorited, detSeed)
-                                    end
-                                else
-                                    chosen = pickResolvedScoreEffect(peer.equipped.ScoreEffect, peer.favorited)
-                                end
-                                props.ScoreEffect = chosen
-                                props.Character = props.Character or scorerPlayer.Character
-                                if posKey then
-                                    lastReplayPointScoreEffect[posKey] = chosen
-                                end
+                            if not props.Character and scorerPlayer and scorerPlayer.Character then
+                                props.Character = scorerPlayer.Character
                             end
                         end
                     end
@@ -3212,29 +3299,34 @@ if PlayerCardController and type(PlayerCardController.DisplayFlashCard) == "func
         if type(data) == "table" and data.Player then
             pcall(function()
                 local statVal = (type(data.Context) == "table" and type(data.Context.SingleStat) == "table" and tonumber(data.Context.SingleStat.Value)) or 0
-                local detSeed = statVal * 997 + data.Player.UserId
+                local detSeed = math.abs(statVal * 997 + (data.Player.UserId % 100000) * 131)
                 if data.Player == LocalPlayer then
-                    local chosen = nextResolvedPlayerCard
-                    if not chosen or not Item:Get(chosen) or customEquipped.PlayerCard ~= "RandomFavoritePlayerCard" then
-                        chosen = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited, detSeed)
-                    end
+                    local chosen = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited, detSeed)
+                    nextResolvedPlayerCard = chosen
                     data.PlayerCardItemId = chosen
-                    if customEquipped.PlayerCard == "RandomFavoritePlayerCard" then
-                        nextResolvedPlayerCard = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited)
-                        broadcastP2P(true)
-                    end
                 else
                     local peer = peerCosmetics[tostring(data.Player.UserId)]
                     if peer and peer.equipped and peer.equipped.PlayerCard then
                         local chosen = nil
                         if peer.equipped.PlayerCard == "RandomFavoritePlayerCard" then
-                            if peer.resolved and type(peer.resolved.PlayerCard) == "string" and Item:Get(peer.resolved.PlayerCard) then
+                            local hasFavs = false
+                            if type(peer.favorited) == "table" then
+                                for _, v in pairs(peer.favorited) do
+                                    if v then
+                                        hasFavs = true
+                                        break
+                                    end
+                                end
+                            end
+                            if hasFavs then
+                                chosen = pickResolvedPlayerCard("RandomFavoritePlayerCard", peer.favorited, detSeed)
+                            elseif peer.resolved and type(peer.resolved.PlayerCard) == "string" and Item:Get(peer.resolved.PlayerCard) then
                                 chosen = peer.resolved.PlayerCard
                             else
-                                chosen = pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited, detSeed)
+                                chosen = pickResolvedPlayerCard("RandomFavoritePlayerCard", customFavorited, detSeed)
                             end
                         else
-                            chosen = pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited)
+                            chosen = pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited, detSeed)
                         end
                         data.PlayerCardItemId = chosen
                     end
