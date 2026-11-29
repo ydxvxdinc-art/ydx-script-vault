@@ -571,6 +571,7 @@ local PlayerCardController = nil
 local AnimationController = nil
 
 local StyleController = nil
+local AbilityController = nil
 
 pcall(function() InventoryController = Knit.GetController("InventoryController") end)
 pcall(function() EmoteController = Knit.GetController("EmoteController") end)
@@ -580,6 +581,7 @@ pcall(function() EffectController = Knit.GetController("EffectController") end)
 pcall(function() PlayerCardController = Knit.GetController("PlayerCardController") end)
 pcall(function() AnimationController = Knit.GetController("AnimationController") end)
 pcall(function() StyleController = Knit.GetController("StyleController") end)
+pcall(function() AbilityController = Knit.GetController("AbilityController") end)
 
 local InventoryService = nil
 local DataService = nil
@@ -1203,9 +1205,13 @@ local function buildFullGamepassesTable(baseGp)
         for _, entry in ipairs(GamepassesList) do
             if type(entry) == "table" and entry.Id then
                 local name = tostring(entry.Name or "")
-                if name == "VIP" or name == "DoubleEmotes" or name == "DoubleChatBubbles" or name == "StyleSkip" or name == "CrabRaveEmote" then
+                if name == "VIP" or name == "DoubleEmotes" or name == "DoubleChatBubbles" or name == "StyleSkip" or name == "AbilitySkip" or name == "SkipSpin" or name == "CrabRaveEmote" or name:find("Skip") then
                     gp[tostring(entry.Id)] = true
                     gp[entry.Id] = true
+                    if entry.GiftId then
+                        gp[tostring(entry.GiftId)] = true
+                        gp[entry.GiftId] = true
+                    end
                 end
             end
         end
@@ -1264,6 +1270,12 @@ local function pushStateToUI()
             end
             LocalPlayer:SetAttribute("User_IsVIP", true)
             LocalPlayer:SetAttribute("User_CanSkip", true)
+            if StyleController and type(StyleController.CanSkip) == "function" then
+                pcall(StyleController.CanSkip, true)
+            end
+            if AbilityController and type(AbilityController.CanSkip) == "function" then
+                pcall(AbilityController.CanSkip, true)
+            end
         end)
         pcall(function()
             applyTitleToPlayer(LocalPlayer, customEquipped.Title)
@@ -3532,8 +3544,111 @@ pcall(function()
     end
 end)
 
+-- ============================================================================
+-- 11. FREE SKIP SPIN GAMEPASS (STYLES & ABILITIES SPIN SKIP + INSTANT SKIP)
+-- ============================================================================
+do
+    local TweenService = game:GetService("TweenService")
+    local fastSkipTweenInfo = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+    local function forceCanSkipOnAllControllers()
+        pcall(function()
+            if LocalPlayer:GetAttribute("User_CanSkip") ~= true then
+                LocalPlayer:SetAttribute("User_CanSkip", true)
+            end
+            if StyleController and type(StyleController.CanSkip) == "function" then
+                StyleController.CanSkip(true)
+            end
+            if AbilityController and type(AbilityController.CanSkip) == "function" then
+                AbilityController.CanSkip(true)
+            end
+        end)
+    end
+
+    forceCanSkipOnAllControllers()
+
+    trackConn(LocalPlayer:GetAttributeChangedSignal("User_CanSkip"):Connect(function()
+        if LocalPlayer:GetAttribute("User_CanSkip") ~= true then
+            forceCanSkipOnAllControllers()
+        end
+    end))
+
+    local function hookControllerSkipSpin(ctrl)
+        if not ctrl then return end
+        pcall(function()
+            if type(ctrl.CanSkip) == "function" then
+                ctrl.CanSkip(true)
+            end
+            if type(ctrl.BindToSkipAsync) == "function" then
+                ctrl.__vblOrigBindToSkipAsync = ctrl.__vblOrigBindToSkipAsync or ctrl.BindToSkipAsync
+                local origBind = ctrl.__vblOrigBindToSkipAsync
+                ctrl.BindToSkipAsync = function(self, ...)
+                    local cell = withNormalIdentity(origBind, self, ...)
+                    if type(cell) == "function" then
+                        pcall(cell, true)
+                    end
+                    return cell
+                end
+            end
+            if type(ctrl.Skip) == "function" then
+                ctrl.__vblOrigSkip = ctrl.__vblOrigSkip or ctrl.Skip
+                ctrl.Skip = function(self, ...)
+                    forceCanSkipOnAllControllers()
+                    if self.IsRolling then
+                        return
+                    end
+                    local isSpinning = (type(self.IsSpinning) == "function" and self.IsSpinning()) or false
+                    if not isSpinning then
+                        return
+                    end
+                    if self.SpinTween then
+                        pcall(function() self.SpinTween:Cancel() end)
+                    end
+                    local arr = (type(self.SpinArray) == "function" and self.SpinArray()) or nil
+                    local targetIdx = (type(arr) == "table" and #arr > 0) and #arr or nil
+                    if self.SpinIndexIntValue and targetIdx then
+                        self.SpinTween = TweenService:Create(self.SpinIndexIntValue, fastSkipTweenInfo, {
+                            Value = targetIdx
+                        })
+                        self.SpinTween:Play()
+                    elseif type(ctrl.__vblOrigSkip) == "function" then
+                        return withNormalIdentity(ctrl.__vblOrigSkip, self, ...)
+                    end
+                end
+            end
+        end)
+    end
+
+    hookControllerSkipSpin(StyleController)
+    hookControllerSkipSpin(AbilityController)
+
+    -- Block any accidental MonetizationService:RequestPurchaseName("StyleSkip" / "AbilitySkip") prompt
+    -- and redirect it to actually skip the active spin!
+    pcall(function()
+        local MonetizationService = Knit.GetService("MonetizationService")
+        if MonetizationService and type(MonetizationService.RequestPurchaseName) == "function" then
+            MonetizationService.__vblOrigRequestPurchaseName = MonetizationService.__vblOrigRequestPurchaseName or MonetizationService.RequestPurchaseName
+            local origReqPurchase = MonetizationService.__vblOrigRequestPurchaseName
+            MonetizationService.RequestPurchaseName = function(self, productName, ...)
+                local nameStr = tostring(productName or "")
+                if nameStr == "StyleSkip" or nameStr == "AbilitySkip" or nameStr:find("Skip") then
+                    forceCanSkipOnAllControllers()
+                    if StyleController and type(StyleController.Skip) == "function" then
+                        pcall(StyleController.Skip, StyleController)
+                    end
+                    if AbilityController and type(AbilityController.Skip) == "function" then
+                        pcall(AbilityController.Skip, AbilityController)
+                    end
+                    return
+                end
+                return origReqPurchase(self, productName, ...)
+            end
+        end
+    end)
+end
+
 print(string.format(
-    "[VolleyballUnlockAll v2.0] Loaded! Balls=%d | ScoreFX=%d | Titles=%d | Emotes=%d | Cards=%d | Bubbles=%d | Jerseys=%d | Art=%d | WinScreens=%d | P2P=%s",
+    "[VolleyballUnlockAll v2.0 + FreeSkipSpin] Loaded! Balls=%d | ScoreFX=%d | Titles=%d | Emotes=%d | Cards=%d | Bubbles=%d | Jerseys=%d | Art=%d | WinScreens=%d | P2P=%s",
     unlockedCountsByType[Item.Type.Ball] or 0,
     unlockedCountsByType[Item.Type.ScoreEffect] or 0,
     unlockedCountsByType[Item.Type.Title] or 0,
