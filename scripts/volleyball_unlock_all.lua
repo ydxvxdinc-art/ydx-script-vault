@@ -3996,6 +3996,367 @@ do
             end
         end
     end)
+
+    -- ============================================================================
+    -- AUTO SPIN FOR KORUTO / YOGAN (0.8s Direct RF Roll + Instant Slot Lock)
+    -- ============================================================================
+    local TARGET_STYLES = {
+        koruto = true,
+        yogan = true
+    }
+
+    local function isTargetStyle(styleIdOrName)
+        if type(styleIdOrName) ~= "string" or styleIdOrName == "" then
+            return false
+        end
+        local lower = styleIdOrName:lower()
+        if TARGET_STYLES[lower] then
+            return true
+        end
+        if StyleContent and type(StyleContent.Get) == "function" then
+            local ok, st = pcall(withNormalIdentity, StyleContent.Get, StyleContent, styleIdOrName)
+            if ok and type(st) == "table" then
+                if type(st.Id) == "string" and TARGET_STYLES[st.Id:lower()] then
+                    return true
+                end
+                if type(st.DisplayName) == "string" and TARGET_STYLES[st.DisplayName:lower()] then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function findStyleServiceRF(rfName)
+        local rf = nil
+        pcall(function()
+            local idx = ReplicatedStorage:FindFirstChild("Packages")
+                and ReplicatedStorage.Packages:FindFirstChild("_Index")
+            if idx then
+                for _, child in ipairs(idx:GetChildren()) do
+                    if child.Name:lower():find("knit") and child:FindFirstChild("knit") then
+                        local services = child.knit:FindFirstChild("Services")
+                        local ss = services and services:FindFirstChild("StyleService")
+                        local rfFolder = ss and ss:FindFirstChild("RF")
+                        if rfFolder and rfFolder:FindFirstChild(rfName) then
+                            rf = rfFolder[rfName]
+                            break
+                        end
+                    end
+                end
+            end
+        end)
+        return rf
+    end
+
+    local RollRF = findStyleServiceRF("Roll")
+    local ToggleLockSlotRF = findStyleServiceRF("ToggleLockSlot")
+
+    local function getCurrentActiveSlot()
+        if StyleController and type(StyleController.CurrentStyleSlot) == "function" then
+            local ok, slot = pcall(StyleController.CurrentStyleSlot)
+            if ok and type(slot) == "number" then
+                return slot
+            end
+        end
+        return 1
+    end
+
+    local function isSlotCurrentlyLocked(slotIdx)
+        if StyleController and type(StyleController.LockedSlots) == "function" then
+            local ok, locks = pcall(StyleController.LockedSlots)
+            if ok and type(locks) == "table" then
+                return locks[slotIdx] == true
+            end
+        end
+        return false
+    end
+
+    local function getEquippedStyleInSlot(slotIdx)
+        if StyleController then
+            if type(StyleController.GetPendingStyleData) == "function" then
+                local okP, pData = pcall(StyleController.GetPendingStyleData, StyleController)
+                if okP and type(pData) == "table" and (pData.Id or pData.DisplayName) then
+                    if isTargetStyle(pData.Id) or isTargetStyle(pData.DisplayName) then
+                        return pData.DisplayName or pData.Id
+                    end
+                end
+            end
+            if type(StyleController.Styles) == "function" then
+                local okS, styles = pcall(StyleController.Styles)
+                if okS and type(styles) == "table" and type(styles[slotIdx]) == "string" then
+                    return styles[slotIdx]
+                end
+            end
+        end
+        return nil
+    end
+
+    local function lockActiveSlotImmediately(slotIdx)
+        if isSlotCurrentlyLocked(slotIdx) then
+            return true
+        end
+        if ToggleLockSlotRF and ToggleLockSlotRF:IsA("RemoteFunction") then
+            pcall(function()
+                ToggleLockSlotRF:InvokeServer(slotIdx)
+            end)
+            return true
+        end
+        pcall(function()
+            local ss = Knit.GetService("StyleService")
+            if ss and type(ss.ToggleLockSlot) == "function" then
+                ss:ToggleLockSlot(slotIdx)
+            end
+        end)
+        return true
+    end
+
+    -- Floating Draggable Auto-Spin Pill Button (Visible on Styles screen or anytime)
+    local autoSpinActive = false
+    local autoSpinBtn = nil
+    local autoSpinSubLbl = nil
+
+    if toastContainers[1] and toastContainers[1].Gui then
+        local sg = toastContainers[1].Gui
+
+        local panel = Instance.new("Frame")
+        panel.Name = "AutoSpinPanel"
+        panel.Size = UDim2.new(0, 220, 0, 56)
+        panel.Position = UDim2.new(0, 20, 1, -135)
+        panel.BackgroundColor3 = Color3.fromRGB(16, 17, 23)
+        panel.BackgroundTransparency = 0.04
+        panel.BorderSizePixel = 0
+        panel.Active = true
+        panel.ZIndex = 200
+        panel.Parent = sg
+
+        local pCorner = Instance.new("UICorner")
+        pCorner.CornerRadius = UDim.new(0, 12)
+        pCorner.Parent = panel
+
+        local pStroke = Instance.new("UIStroke")
+        pStroke.Color = Color3.fromRGB(48, 52, 68)
+        pStroke.Thickness = 1.5
+        pStroke.Parent = panel
+
+        local btn = Instance.new("TextButton")
+        btn.Name = "ToggleBtn"
+        btn.Size = UDim2.new(1, 0, 1, 0)
+        btn.BackgroundTransparency = 1
+        btn.Text = ""
+        btn.ZIndex = 202
+        btn.Parent = panel
+
+        local titleLbl = Instance.new("TextLabel")
+        titleLbl.Size = UDim2.new(1, -24, 0, 22)
+        titleLbl.Position = UDim2.new(0, 14, 0, 8)
+        titleLbl.BackgroundTransparency = 1
+        titleLbl.Font = Enum.Font.GothamBold
+        titleLbl.Text = "Auto Spin: OFF"
+        titleLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+        titleLbl.TextSize = 14
+        titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+        titleLbl.ZIndex = 201
+        titleLbl.Parent = panel
+
+        local subLbl = Instance.new("TextLabel")
+        subLbl.Size = UDim2.new(1, -24, 0, 18)
+        subLbl.Position = UDim2.new(0, 14, 0, 30)
+        subLbl.BackgroundTransparency = 1
+        subLbl.Font = Enum.Font.GothamMedium
+        subLbl.Text = "Target: KORUTO / YOGAN (0.8s)"
+        subLbl.TextColor3 = Color3.fromRGB(150, 156, 170)
+        subLbl.TextSize = 11
+        subLbl.TextXAlignment = Enum.TextXAlignment.Left
+        subLbl.ZIndex = 201
+        subLbl.Parent = panel
+
+        autoSpinBtn = titleLbl
+        autoSpinSubLbl = subLbl
+
+        -- Make panel draggable
+        do
+            local UserInputService = game:GetService("UserInputService")
+            local dragging, dragInput, dragStart, startPos
+            btn.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton2 then
+                    dragging = true
+                    dragStart = input.Position
+                    startPos = panel.Position
+                    input.Changed:Connect(function()
+                        if input.UserInputState == Enum.UserInputState.End then
+                            dragging = false
+                        end
+                    end)
+                end
+            end)
+            btn.InputChanged:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseMovement then
+                    dragInput = input
+                end
+            end)
+            trackConn(UserInputService.InputChanged:Connect(function(input)
+                if input == dragInput and dragging then
+                    local delta = input.Position - dragStart
+                    panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+                end
+            end))
+        end
+
+        local function updateAutoSpinUI(statusText, accentCol)
+            if autoSpinActive then
+                titleLbl.Text = "Auto Spin: ON [Koruto/Yogan]"
+                titleLbl.TextColor3 = Color3.fromRGB(80, 255, 150)
+                pStroke.Color = Color3.fromRGB(80, 255, 150)
+            else
+                titleLbl.Text = "Auto Spin: OFF [Koruto/Yogan]"
+                titleLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+                pStroke.Color = Color3.fromRGB(48, 52, 68)
+            end
+            if statusText then
+                subLbl.Text = statusText
+            else
+                subLbl.Text = "Target: KORUTO / YOGAN (0.8s)"
+            end
+            subLbl.TextColor3 = accentCol or (autoSpinActive and Color3.fromRGB(190, 235, 210) or Color3.fromRGB(150, 156, 170))
+        end
+
+        updateAutoSpinUI()
+
+        local function stopAutoSpin(reason, toastTitle, toastSub, toastCol)
+            autoSpinActive = false
+            updateAutoSpinUI(reason, toastCol)
+            if toastTitle then
+                spawnBottomRightToast(toastTitle, toastSub or "AUTO SPIN STOPPED", toastCol or Color3.fromRGB(150, 156, 170), 6.5)
+            end
+        end
+
+        local function runAutoSpinLoop()
+            task.spawn(function()
+                while autoSpinActive and _G.__VolleyballUnlockAllToken == scriptRunToken do
+                    local slotIdx = getCurrentActiveSlot()
+
+                    -- SAFETY 1: Stop immediately if this slot is already locked!
+                    if isSlotCurrentlyLocked(slotIdx) then
+                        stopAutoSpin("Slot " .. tostring(slotIdx) .. " ja esta LOCKED!", "Auto Spin", "SLOT " .. tostring(slotIdx) .. " LOCKED", Color3.fromRGB(255, 195, 60))
+                        break
+                    end
+
+                    -- SAFETY 2: Stop & lock immediately if the slot ALREADY has Koruto or Yogan!
+                    local currentStyle = getEquippedStyleInSlot(slotIdx)
+                    if currentStyle and isTargetStyle(currentStyle) then
+                        lockActiveSlotImmediately(slotIdx)
+                        local dName, rName, rCol = resolveSpinItemDetails("Style", currentStyle)
+                        stopAutoSpin("PEGOU: " .. dName .. " (Slot Locked!)", dName, "TARGET HIT!  |  SLOT " .. tostring(slotIdx) .. " LOCKED", rCol)
+                        break
+                    end
+
+                    -- Determine whether to use Lucky Spin first, then Normal Spin
+                    local luckyCount = (StyleController and type(StyleController.LuckySpins) == "function" and tonumber(StyleController.LuckySpins())) or 0
+                    local normalCount = (StyleController and type(StyleController.Spins) == "function" and tonumber(StyleController.Spins())) or 0
+                    local useLucky = false
+
+                    if luckyCount > 0 then
+                        useLucky = true
+                    elseif normalCount > 0 then
+                        useLucky = false
+                    else
+                        stopAutoSpin("Sem spins restantes (0 Lucky / 0 Normal)", "Auto Spin", "OUT OF SPINS", Color3.fromRGB(255, 95, 95))
+                        break
+                    end
+
+                    updateAutoSpinUI(string.format("Girando Slot %d (%s)...", slotIdx, useLucky and ("Lucky: " .. luckyCount) or ("Normal: " .. normalCount)))
+
+                    -- Perform direct animation-less server roll via RollRF:InvokeServer(useLucky)
+                    RollRF = RollRF or findStyleServiceRF("Roll")
+                    if not RollRF then
+                        stopAutoSpin("Erro: StyleService.RF.Roll nao encontrado", "Auto Spin", "RF NOT FOUND", Color3.fromRGB(255, 95, 95))
+                        break
+                    end
+
+                    local okInvoke, r1, r2 = pcall(function()
+                        return RollRF:InvokeServer(useLucky)
+                    end)
+
+                    if not autoSpinActive then
+                        break
+                    end
+
+                    -- Extract the rolled array (can be r1 if r1 is table, or r2 if r1 is boolean success)
+                    local rollArr = (type(r1) == "table" and r1) or (type(r2) == "table" and r2) or nil
+                    if not okInvoke or type(rollArr) ~= "table" or #rollArr == 0 then
+                        stopAutoSpin("Spin recusado pelo servidor (verifique slot/spins)", "Auto Spin", "STOPPED", Color3.fromRGB(255, 140, 80))
+                        break
+                    end
+
+                    local finalId = rollArr[#rollArr]
+                    local dName, rName, rCol = resolveSpinItemDetails("Style", finalId)
+
+                    -- Update StyleController's PendingRoll & visual character preview WITHOUT running the 6s wheel animation!
+                    pcall(function()
+                        withNormalIdentity(function()
+                            if StyleController then
+                                if type(StyleController.PendingRoll) == "function" then
+                                    StyleController.PendingRoll({
+                                        Slot = slotIdx,
+                                        Name = finalId
+                                    })
+                                end
+                                -- Mark lastShownRollRef so the Heartbeat watcher doesn't duplicate our toast
+                                lastShownRollRef.Style = rollArr
+                                if type(StyleController.SpinArray) == "function" then
+                                    StyleController.SpinArray(rollArr)
+                                end
+                                if type(StyleController.SpinIndex) == "function" then
+                                    StyleController.SpinIndex(#rollArr)
+                                end
+                                if StyleController.SpinIndexIntValue then
+                                    StyleController.SpinIndexIntValue.Value = #rollArr
+                                end
+                            end
+                        end)
+                    end)
+
+                    -- Show our sleek bottom-right toast for this roll
+                    local subLine = string.format("%s  |  %s", rName, useLucky and "LUCKY SPIN" or "NORMAL SPIN")
+                    spawnBottomRightToast(dName, subLine, rCol, 4.0)
+
+                    -- CHECK TARGET immediately before waiting!
+                    if isTargetStyle(finalId) or isTargetStyle(dName) then
+                        autoSpinActive = false
+                        lockActiveSlotImmediately(slotIdx)
+                        updateAutoSpinUI("PEGOU " .. dName:upper() .. "! SLOT " .. tostring(slotIdx) .. " LOCKED!", Color3.fromRGB(80, 255, 150))
+                        spawnBottomRightToast(
+                            dName .. " OBTIDO!",
+                            "SLOT " .. tostring(slotIdx) .. " BLOQUEADO AUTOMATICAMENTE!",
+                            Color3.fromRGB(80, 255, 150),
+                            10.0
+                        )
+                        break
+                    end
+
+                    -- Wait 0.8s before next roll (checking autoSpinActive every 0.05s so toggling OFF stops immediately)
+                    local waited = 0
+                    while waited < 0.8 and autoSpinActive do
+                        local step = task.wait(0.05)
+                        waited = waited + (step or 0.05)
+                    end
+                end
+            end)
+        end
+
+        btn.MouseButton1Click:Connect(function()
+            autoSpinActive = not autoSpinActive
+            if autoSpinActive then
+                updateAutoSpinUI("Iniciando Auto Spin (Koruto / Yogan)...")
+                spawnBottomRightToast("Auto Spin", "ENABLED (Target: Koruto / Yogan)", Color3.fromRGB(80, 255, 150), 3.5)
+                runAutoSpinLoop()
+            else
+                updateAutoSpinUI("Auto Spin pausado pelo usuario")
+                spawnBottomRightToast("Auto Spin", "DISABLED", Color3.fromRGB(150, 156, 170), 3.5)
+            end
+        end)
+    end
 end
 
 print(string.format(
