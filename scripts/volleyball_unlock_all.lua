@@ -3574,36 +3574,29 @@ do
         end
     end)
 
-    -- Create sleek bottom-right toast stack in BOTH gethui()/CoreGui AND PlayerGui with DisplayOrder = 999999
+    -- Create sleek bottom-right toast stack in a SINGLE ScreenGui (gethui() -> CoreGui -> PlayerGui)
     local playerGui = LocalPlayer:WaitForChild("PlayerGui", 5)
-    local hudParents = {}
-    if type(gethui) == "function" then
-        local okH, h = pcall(gethui)
-        if okH and h then
-            table.insert(hudParents, h)
+    for _, p in ipairs({ (type(gethui) == "function" and select(2, pcall(gethui))) or nil, CoreGui, playerGui }) do
+        if p then
+            pcall(function()
+                local old = p:FindFirstChild("YDX_VBL_SpinPreviewGui")
+                if old then old:Destroy() end
+            end)
         end
     end
-    if #hudParents == 0 and CoreGui then
-        table.insert(hudParents, CoreGui)
-    end
-    if playerGui and not table.find(hudParents, playerGui) then
-        table.insert(hudParents, playerGui)
-    end
 
+    local targetHudParent = (type(gethui) == "function" and select(2, pcall(gethui))) or CoreGui or playerGui
     local toastContainers = {}
 
-    for _, parentInst in ipairs(hudParents) do
+    if targetHudParent then
         pcall(function()
-            local old = parentInst:FindFirstChild("YDX_VBL_SpinPreviewGui")
-            if old then old:Destroy() end
-
             local sg = Instance.new("ScreenGui")
             sg.Name = "YDX_VBL_SpinPreviewGui"
             sg.ResetOnSpawn = false
             sg.IgnoreGuiInset = true
             sg.DisplayOrder = 999999
             sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-            sg.Parent = parentInst
+            sg.Parent = targetHudParent
 
             local stack = Instance.new("Frame")
             stack.Name = "ToastStack"
@@ -3629,7 +3622,8 @@ do
         end)
     end
 
-    local lastShownRollKey = ""
+    local lastShownRollRef = { Style = nil, Ability = nil }
+    local lastShownRollAt = { Style = 0, Ability = 0 }
     local toastOrderCounter = 0
 
     local function resolveSpinItemDetails(kind, itemId)
@@ -3818,15 +3812,27 @@ do
         end
     end
 
-    local function showSpinSpoiler(kind, finalId, isLucky, rollKey)
+    local function showSpinSpoiler(kind, finalId, isLucky, refObj)
         if type(finalId) ~= "string" or finalId == "" then
             return
         end
-        local dedupKey = tostring(rollKey or (tostring(kind) .. ":" .. finalId .. ":" .. tostring(math.floor(os.clock()))))
-        if dedupKey == lastShownRollKey then
+        local now = os.clock()
+        if refObj ~= nil and lastShownRollRef[kind] == refObj then
             return
         end
-        lastShownRollKey = dedupKey
+        if (now - (lastShownRollAt[kind] or 0)) < 0.25 and lastShownRollRef[kind] == finalId then
+            return
+        end
+        lastShownRollRef[kind] = refObj or finalId
+        lastShownRollAt[kind] = now
+
+        -- Global cross-script lock so running both unlock_all and skip_spin never duplicates the toast
+        local globalSig = tostring(kind) .. ":" .. tostring(refObj or finalId)
+        if _G.__YDX_LastSpinToastSig == globalSig and (now - (_G.__YDX_LastSpinToastTime or 0)) < 1.5 then
+            return
+        end
+        _G.__YDX_LastSpinToastSig = globalSig
+        _G.__YDX_LastSpinToastTime = now
 
         local displayName, rarityName, rarityColor = resolveSpinItemDetails(kind, finalId)
         local subLine = string.format(
@@ -3840,16 +3846,16 @@ do
 
     local function extractFinalRolledIdFromCtrl(ctrl, screenState)
         if ctrl then
-            if type(ctrl.PendingRoll) == "function" then
-                local okP, pr = pcall(ctrl.PendingRoll)
-                if okP and type(pr) == "table" and type(pr.Name) == "string" and pr.Name ~= "" then
-                    return pr.Name, pr
-                end
-            end
             if type(ctrl.SpinArray) == "function" then
                 local okA, arr = pcall(ctrl.SpinArray)
                 if okA and type(arr) == "table" and #arr > 0 and type(arr[#arr]) == "string" then
                     return arr[#arr], arr
+                end
+            end
+            if type(ctrl.PendingRoll) == "function" then
+                local okP, pr = pcall(ctrl.PendingRoll)
+                if okP and type(pr) == "table" and type(pr.Name) == "string" and pr.Name ~= "" then
+                    return pr.Name, pr
                 end
             end
         end
@@ -3862,51 +3868,27 @@ do
         return nil, nil
     end
 
-    -- 1. High-reliability Heartbeat watcher:
-    --    Even if StyleController already cached StyleService.Roll in a local upvalue at game startup,
-    --    the exact frame a spin begins (`IsSpinning() == true`, `SpinIndexIntValue.Value == 1`, or `SpinArray` table reference changes),
-    --    `SpinArray()[#SpinArray()]` and `PendingRoll().Name` already hold the final Style/Ability!
-    local lastStyleArrRef = nil
-    local lastAbilityArrRef = nil
-    local wasStyleSpinning = false
-    local wasAbilitySpinning = false
-    local spinCounter = 0
-
     -- Initialize current array refs so we don't fire a spoiler on script startup before the user spins
     pcall(function()
         local _, refS = extractFinalRolledIdFromCtrl(StyleController, StylesScreenState)
-        lastStyleArrRef = refS
+        lastShownRollRef.Style = refS
         local _, refA = extractFinalRolledIdFromCtrl(AbilityController, AbilitiesScreenState)
-        lastAbilityArrRef = refA
+        lastShownRollRef.Ability = refA
     end)
 
     trackConn(RunService.Heartbeat:Connect(function()
-        -- Check StyleController spin
         if StyleController then
-            local isSpinning = (type(StyleController.IsSpinning) == "function" and StyleController.IsSpinning() == true)
-                or (StylesScreenState and type(StylesScreenState.isSpinning) == "function" and StylesScreenState.isSpinning() == true)
             local finalId, refObj = extractFinalRolledIdFromCtrl(StyleController, StylesScreenState)
-
-            if finalId and ((refObj ~= nil and refObj ~= lastStyleArrRef) or (isSpinning and not wasStyleSpinning)) then
-                lastStyleArrRef = refObj
-                spinCounter = spinCounter + 1
-                showSpinSpoiler("Style", finalId, StyleController.IsLucky == true, "Style_" .. tostring(spinCounter) .. "_" .. finalId)
+            if finalId and refObj ~= nil and refObj ~= lastShownRollRef.Style then
+                showSpinSpoiler("Style", finalId, StyleController.IsLucky == true, refObj)
             end
-            wasStyleSpinning = isSpinning
         end
 
-        -- Check AbilityController spin
         if AbilityController then
-            local isSpinning = (type(AbilityController.IsSpinning) == "function" and AbilityController.IsSpinning() == true)
-                or (AbilitiesScreenState and type(AbilitiesScreenState.isSpinning) == "function" and AbilitiesScreenState.isSpinning() == true)
             local finalId, refObj = extractFinalRolledIdFromCtrl(AbilityController, AbilitiesScreenState)
-
-            if finalId and ((refObj ~= nil and refObj ~= lastAbilityArrRef) or (isSpinning and not wasAbilitySpinning)) then
-                lastAbilityArrRef = refObj
-                spinCounter = spinCounter + 1
-                showSpinSpoiler("Ability", finalId, AbilityController.IsLucky == true, "Ability_" .. tostring(spinCounter) .. "_" .. finalId)
+            if finalId and refObj ~= nil and refObj ~= lastShownRollRef.Ability then
+                showSpinSpoiler("Ability", finalId, AbilityController.IsLucky == true, refObj)
             end
-            wasAbilitySpinning = isSpinning
         end
     end))
 
@@ -3940,16 +3922,10 @@ do
             end
             if ctrl.SpinIndexIntValue and ctrl.SpinIndexIntValue:IsA("IntValue") then
                 trackConn(ctrl.SpinIndexIntValue.Changed:Connect(function(val)
-                    if val <= 2 then
+                    if val == 1 then
                         local finalId, refObj = extractFinalRolledIdFromCtrl(ctrl, screenState)
-                        if finalId then
-                            if kind == "Style" then
-                                lastStyleArrRef = refObj
-                            else
-                                lastAbilityArrRef = refObj
-                            end
-                            spinCounter = spinCounter + 1
-                            showSpinSpoiler(kind, finalId, ctrl.IsLucky == true, kind .. "_idx_" .. tostring(spinCounter) .. "_" .. finalId)
+                        if finalId and refObj ~= nil and refObj ~= lastShownRollRef[kind] then
+                            showSpinSpoiler(kind, finalId, ctrl.IsLucky == true, refObj)
                         end
                     end
                 end))
