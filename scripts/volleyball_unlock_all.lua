@@ -3574,7 +3574,7 @@ do
         end
     end)
 
-    -- Create Spoiler HUD in BOTH gethui()/CoreGui AND PlayerGui with DisplayOrder = 999999 so it ALWAYS renders on top!
+    -- Create sleek bottom-right toast stack in BOTH gethui()/CoreGui AND PlayerGui with DisplayOrder = 999999
     local playerGui = LocalPlayer:WaitForChild("PlayerGui", 5)
     local hudParents = {}
     if type(gethui) == "function" then
@@ -3590,7 +3590,7 @@ do
         table.insert(hudParents, playerGui)
     end
 
-    local spoilerCards = {}
+    local toastContainers = {}
 
     for _, parentInst in ipairs(hudParents) do
         pcall(function()
@@ -3605,84 +3605,37 @@ do
             sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
             sg.Parent = parentInst
 
-            -- Position top-center / slightly left of center so it sits right next to "Current Style:" and is impossible to miss!
-            local card = Instance.new("Frame")
-            card.Name = "SpinSpoilerCard"
-            card.AnchorPoint = Vector2.new(0.5, 0)
-            card.Size = UDim2.new(0, 310, 0, 82)
-            card.Position = UDim2.new(0.5, 0, 0, 14)
-            card.BackgroundColor3 = Color3.fromRGB(14, 16, 25)
-            card.BackgroundTransparency = 0.04
-            card.BorderSizePixel = 0
-            card.Visible = false
-            card.ZIndex = 100
-            card.Parent = sg
+            local stack = Instance.new("Frame")
+            stack.Name = "ToastStack"
+            stack.AnchorPoint = Vector2.new(1, 1)
+            stack.Size = UDim2.new(0, 275, 0, 320)
+            stack.Position = UDim2.new(1, -22, 1, -24)
+            stack.BackgroundTransparency = 1
+            stack.BorderSizePixel = 0
+            stack.ZIndex = 100
+            stack.Parent = sg
 
-            local corner = Instance.new("UICorner")
-            corner.CornerRadius = UDim.new(0, 10)
-            corner.Parent = card
+            local layout = Instance.new("UIListLayout")
+            layout.SortOrder = Enum.SortOrder.LayoutOrder
+            layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+            layout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+            layout.Padding = UDim.new(0, 10)
+            layout.Parent = stack
 
-            local stroke = Instance.new("UIStroke")
-            stroke.Color = Color3.fromRGB(0, 225, 255)
-            stroke.Thickness = 2.5
-            stroke.Transparency = 0
-            stroke.Parent = card
-
-            local header = Instance.new("TextLabel")
-            header.Size = UDim2.new(1, -20, 0, 18)
-            header.Position = UDim2.new(0, 10, 0, 6)
-            header.BackgroundTransparency = 1
-            header.Font = Enum.Font.GothamBold
-            header.Text = "SPIN SPOILER (RESULTADO REAL):"
-            header.TextColor3 = Color3.fromRGB(185, 205, 235)
-            header.TextSize = 11
-            header.TextXAlignment = Enum.TextXAlignment.Center
-            header.ZIndex = 101
-            header.Parent = card
-
-            local resLbl = Instance.new("TextLabel")
-            resLbl.Size = UDim2.new(1, -20, 0, 30)
-            resLbl.Position = UDim2.new(0, 10, 0, 24)
-            resLbl.BackgroundTransparency = 1
-            resLbl.Font = Enum.Font.GothamBlack
-            resLbl.Text = "--"
-            resLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-            resLbl.TextSize = 22
-            resLbl.TextXAlignment = Enum.TextXAlignment.Center
-            resLbl.TextTruncate = Enum.TextTruncate.AtEnd
-            resLbl.ZIndex = 101
-            resLbl.Parent = card
-
-            local rarLbl = Instance.new("TextLabel")
-            rarLbl.Size = UDim2.new(1, -20, 0, 18)
-            rarLbl.Position = UDim2.new(0, 10, 0, 56)
-            rarLbl.BackgroundTransparency = 1
-            rarLbl.Font = Enum.Font.GothamBold
-            rarLbl.Text = "Raridade: --"
-            rarLbl.TextColor3 = Color3.fromRGB(0, 225, 255)
-            rarLbl.TextSize = 12
-            rarLbl.TextXAlignment = Enum.TextXAlignment.Center
-            rarLbl.ZIndex = 101
-            rarLbl.Parent = card
-
-            table.insert(spoilerCards, {
+            table.insert(toastContainers, {
                 Gui = sg,
-                Card = card,
-                Stroke = stroke,
-                Header = header,
-                Result = resLbl,
-                Rarity = rarLbl
+                Stack = stack
             })
         end)
     end
 
-    local hideToken = 0
     local lastShownRollKey = ""
+    local toastOrderCounter = 0
 
     local function resolveSpinItemDetails(kind, itemId)
         local displayName = tostring(itemId or "?")
-        local rarityName = "Unknown"
-        local rarityColor = Color3.fromRGB(0, 225, 255)
+        local rarityName = "UNKNOWN"
+        local rarityColor = Color3.fromRGB(165, 170, 185)
 
         pcall(function()
             withNormalIdentity(function()
@@ -3706,7 +3659,7 @@ do
                             or (RarityConfig and RarityConfig.Data and RarityConfig.Data[rId])
                         if type(rInfo) == "table" then
                             if rInfo.Name then
-                                rarityName = tostring(rInfo.Name)
+                                rarityName = tostring(rInfo.Name):upper()
                             end
                             if typeof(rInfo.Color) == "Color3" then
                                 rarityColor = rInfo.Color
@@ -3720,6 +3673,151 @@ do
         return displayName, rarityName, rarityColor
     end
 
+    local function spawnBottomRightToast(titleText, subText, accentColor, duration)
+        toastOrderCounter = toastOrderCounter + 1
+        local order = toastOrderCounter
+        local life = duration or 5.0
+
+        for _, container in ipairs(toastContainers) do
+            pcall(function()
+                local stack = container.Stack
+                if not (stack and stack.Parent) then return end
+
+                -- Keep at most 3 toasts visible at once
+                local children = {}
+                for _, ch in ipairs(stack:GetChildren()) do
+                    if ch:IsA("Frame") then
+                        table.insert(children, ch)
+                    end
+                end
+                if #children >= 3 then
+                    table.sort(children, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+                    pcall(function() children[1]:Destroy() end)
+                end
+
+                local holder = Instance.new("Frame")
+                holder.Name = "Toast_" .. tostring(order)
+                holder.LayoutOrder = order
+                holder.Size = UDim2.new(0, 265, 0, 58)
+                holder.BackgroundTransparency = 1
+                holder.BorderSizePixel = 0
+                holder.ZIndex = 101
+                holder.Parent = stack
+
+                local card = Instance.new("Frame")
+                card.Name = "Card"
+                card.Size = UDim2.new(1, 0, 1, 0)
+                card.Position = UDim2.new(0, 50, 0, 0)
+                card.BackgroundColor3 = Color3.fromRGB(16, 17, 23)
+                card.BackgroundTransparency = 0.05
+                card.BorderSizePixel = 0
+                card.ClipsDescendants = true
+                card.ZIndex = 102
+                card.Parent = holder
+
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(0, 12)
+                corner.Parent = card
+
+                local stroke = Instance.new("UIStroke")
+                stroke.Color = Color3.fromRGB(36, 38, 48)
+                stroke.Thickness = 1
+                stroke.Transparency = 0.25
+                stroke.Parent = card
+
+                -- Subtle progress / timer fill background matching the screenshot's two-tone dark progress look
+                local progressBg = Instance.new("Frame")
+                progressBg.Name = "ProgressFill"
+                progressBg.Size = UDim2.new(1, 0, 1, 0)
+                progressBg.Position = UDim2.new(0, 0, 0, 0)
+                progressBg.BackgroundColor3 = Color3.fromRGB(25, 27, 36)
+                progressBg.BackgroundTransparency = 0.15
+                progressBg.BorderSizePixel = 0
+                progressBg.ZIndex = 102
+                progressBg.Parent = card
+
+                local pCorner = Instance.new("UICorner")
+                pCorner.CornerRadius = UDim.new(0, 12)
+                pCorner.Parent = progressBg
+
+                local titleLbl = Instance.new("TextLabel")
+                titleLbl.Size = UDim2.new(1, -48, 0, 22)
+                titleLbl.Position = UDim2.new(0, 16, 0, 9)
+                titleLbl.BackgroundTransparency = 1
+                titleLbl.Font = Enum.Font.GothamMedium
+                titleLbl.Text = tostring(titleText)
+                titleLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+                titleLbl.TextSize = 15
+                titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+                titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+                titleLbl.ZIndex = 104
+                titleLbl.Parent = card
+
+                local subLbl = Instance.new("TextLabel")
+                subLbl.Size = UDim2.new(1, -48, 0, 18)
+                subLbl.Position = UDim2.new(0, 16, 0, 31)
+                subLbl.BackgroundTransparency = 1
+                subLbl.Font = Enum.Font.GothamMedium
+                subLbl.Text = tostring(subText)
+                subLbl.TextColor3 = accentColor or Color3.fromRGB(150, 156, 170)
+                subLbl.TextSize = 12
+                subLbl.TextXAlignment = Enum.TextXAlignment.Left
+                subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+                subLbl.ZIndex = 104
+                subLbl.Parent = card
+
+                local closeBtn = Instance.new("TextButton")
+                closeBtn.Name = "CloseBtn"
+                closeBtn.Size = UDim2.new(0, 26, 0, 26)
+                closeBtn.Position = UDim2.new(1, -34, 0, 8)
+                closeBtn.BackgroundTransparency = 1
+                closeBtn.Font = Enum.Font.GothamMedium
+                closeBtn.Text = "x"
+                closeBtn.TextColor3 = Color3.fromRGB(150, 155, 168)
+                closeBtn.TextSize = 15
+                closeBtn.ZIndex = 105
+                closeBtn.Parent = card
+
+                local dismissed = false
+                local function dismissToast()
+                    if dismissed then return end
+                    dismissed = true
+                    pcall(function()
+                        TweenService:Create(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+                            Position = UDim2.new(0, 60, 0, 0),
+                            BackgroundTransparency = 1
+                        }):Play()
+                        TweenService:Create(titleLbl, TweenInfo.new(0.18), { TextTransparency = 1 }):Play()
+                        TweenService:Create(subLbl, TweenInfo.new(0.18), { TextTransparency = 1 }):Play()
+                        TweenService:Create(closeBtn, TweenInfo.new(0.18), { TextTransparency = 1 }):Play()
+                        TweenService:Create(progressBg, TweenInfo.new(0.18), { BackgroundTransparency = 1 }):Play()
+                        TweenService:Create(stroke, TweenInfo.new(0.18), { Transparency = 1 }):Play()
+                    end)
+                    task.delay(0.22, function()
+                        pcall(function()
+                            if holder and holder.Parent then
+                                holder:Destroy()
+                            end
+                        end)
+                    end)
+                end
+
+                closeBtn.MouseButton1Click:Connect(dismissToast)
+
+                -- Slide-in animation + smooth progress bar drain from right to left (exact style from screenshot!)
+                TweenService:Create(card, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+                    Position = UDim2.new(0, 0, 0, 0)
+                }):Play()
+
+                TweenService:Create(progressBg, TweenInfo.new(life, Enum.EasingStyle.Linear), {
+                    Size = UDim2.new(0, 0, 1, 0)
+                }):Play()
+
+                task.delay(life, dismissToast)
+            end)
+        end
+    end
+
     local function showSpinSpoiler(kind, finalId, isLucky, rollKey)
         if type(finalId) ~= "string" or finalId == "" then
             return
@@ -3731,54 +3829,13 @@ do
         lastShownRollKey = dedupKey
 
         local displayName, rarityName, rarityColor = resolveSpinItemDetails(kind, finalId)
-        local hex = rarityColor:ToHex()
+        local subLine = string.format(
+            "%s%s",
+            rarityName,
+            isLucky and "  |  LUCKY SPIN" or string.format("  |  %s", (kind == "Ability" and "ABILITY" or "STYLE"))
+        )
 
-        for _, ui in ipairs(spoilerCards) do
-            pcall(function()
-                ui.Header.Text = string.format(
-                    "VAI CAIR NO %s%s:",
-                    (kind == "Ability" and "ABILITY SPIN" or "STYLE SPIN"),
-                    (isLucky and " (LUCKY)" or "")
-                )
-                ui.Result.Text = displayName
-                ui.Result.TextColor3 = rarityColor
-                ui.Rarity.Text = string.format("Raridade: %s  |  Pode clicar em SKIP!", rarityName:upper())
-                ui.Rarity.TextColor3 = rarityColor
-                ui.Stroke.Color = rarityColor
-                ui.Card.Visible = true
-            end)
-        end
-
-        hideToken = hideToken + 1
-        local myToken = hideToken
-        task.delay(8.0, function()
-            if hideToken == myToken then
-                for _, ui in ipairs(spoilerCards) do
-                    pcall(function()
-                        if ui.Card and ui.Card.Parent then
-                            ui.Card.Visible = false
-                        end
-                    end)
-                end
-            end
-        end)
-
-        if Notify and type(Notify.send) == "function" then
-            pcall(function()
-                withNormalIdentity(function()
-                    Notify.send({
-                        Body = string.format(
-                            "[SPIN SPOILER] Vai cair: <font color='#%s'><b>%s</b> (%s)</font>!",
-                            hex,
-                            displayName,
-                            rarityName
-                        ),
-                        Color = rarityColor,
-                        Duration = 5
-                    })
-                end)
-            end)
-        end
+        spawnBottomRightToast(displayName, subLine, rarityColor, 5.5)
     end
 
     local function extractFinalRolledIdFromCtrl(ctrl, screenState)
