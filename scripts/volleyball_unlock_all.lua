@@ -3574,21 +3574,11 @@ do
         end
     end)
 
-    -- Create sleek bottom-right toast stack in a SINGLE ScreenGui in PlayerGui (avoids CoreGui Plugin capability errors at thread identity 2)
+    -- Create sleek bottom-right toast stack in PlayerGui (only creates its own ScreenGui, never touches other GUIs!)
     local playerGui = LocalPlayer:WaitForChild("PlayerGui", 5)
-    for _, p in ipairs({ playerGui, (type(gethui) == "function" and select(2, pcall(gethui))) or nil, CoreGui }) do
-        if p then
-            pcall(function()
-                local old = p:FindFirstChild("YDX_VBL_SpinPreviewGui")
-                if old then old:Destroy() end
-            end)
-        end
-    end
-
-    local targetHudParent = playerGui or (type(gethui) == "function" and select(2, pcall(gethui))) or CoreGui
     local toastContainers = {}
 
-    if targetHudParent then
+    if playerGui then
         pcall(function()
             local sg = Instance.new("ScreenGui")
             sg.Name = "YDX_VBL_SpinPreviewGui"
@@ -3596,7 +3586,7 @@ do
             sg.IgnoreGuiInset = true
             sg.DisplayOrder = 999999
             sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-            sg.Parent = targetHudParent
+            sg.Parent = playerGui
 
             local stack = Instance.new("Frame")
             stack.Name = "ToastStack"
@@ -4164,7 +4154,7 @@ do
         subLbl.Position = UDim2.new(0, 14, 0, 30)
         subLbl.BackgroundTransparency = 1
         subLbl.Font = Enum.Font.GothamMedium
-        subLbl.Text = "Target: KORUTO / YOGAN (0.8s)"
+        subLbl.Text = "Target: KORUTO / YOGAN (0.4s)"
         subLbl.TextColor3 = Color3.fromRGB(150, 156, 170)
         subLbl.TextSize = 11
         subLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -4216,7 +4206,7 @@ do
             if statusText then
                 subLbl.Text = statusText
             else
-                subLbl.Text = "Target: KORUTO / YOGAN (0.8s)"
+                subLbl.Text = "Target: KORUTO / YOGAN (0.4s)"
             end
             subLbl.TextColor3 = accentCol or (autoSpinActive and Color3.fromRGB(190, 235, 210) or Color3.fromRGB(150, 156, 170))
         end
@@ -4291,35 +4281,11 @@ do
 
                     local finalId = rollArr[#rollArr]
                     local dName, rName, rCol = resolveSpinItemDetails("Style", finalId)
+                    lastShownRollRef.Style = rollArr
 
-                    -- Update StyleController's PendingRoll & visual character preview WITHOUT running the 6s wheel animation!
-                    pcall(function()
-                        withNormalIdentity(function()
-                            if StyleController then
-                                if type(StyleController.PendingRoll) == "function" then
-                                    StyleController.PendingRoll({
-                                        Slot = slotIdx,
-                                        Name = finalId
-                                    })
-                                end
-                                -- Mark lastShownRollRef so the Heartbeat watcher doesn't duplicate our toast
-                                lastShownRollRef.Style = rollArr
-                                if type(StyleController.SpinArray) == "function" then
-                                    StyleController.SpinArray(rollArr)
-                                end
-                                if type(StyleController.SpinIndex) == "function" then
-                                    StyleController.SpinIndex(#rollArr)
-                                end
-                                if StyleController.SpinIndexIntValue then
-                                    StyleController.SpinIndexIntValue.Value = #rollArr
-                                end
-                            end
-                        end)
-                    end)
-
-                    -- Show our sleek bottom-right toast for this roll
+                    -- Show our sleek bottom-right toast for this roll (without touching the game's reactive SpinArray/SpinIndex GUIs!)
                     local subLine = string.format("%s  |  %s", rName, useLucky and "LUCKY SPIN" or "NORMAL SPIN")
-                    spawnBottomRightToast(dName, subLine, rCol, 4.0)
+                    spawnBottomRightToast(dName, subLine, rCol, 3.5)
 
                     -- CHECK TARGET immediately before waiting!
                     if isTargetStyle(finalId) or isTargetStyle(dName) then
@@ -4335,9 +4301,9 @@ do
                         break
                     end
 
-                    -- Wait 0.8s before next roll (checking autoSpinActive every 0.05s so toggling OFF stops immediately)
+                    -- Wait 0.4s before next roll (checking autoSpinActive every 0.05s so toggling OFF stops immediately)
                     local waited = 0
-                    while waited < 0.8 and autoSpinActive do
+                    while waited < 0.4 and autoSpinActive do
                         local step = task.wait(0.05)
                         waited = waited + (step or 0.05)
                     end
