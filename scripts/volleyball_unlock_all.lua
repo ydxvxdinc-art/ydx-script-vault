@@ -3574,9 +3574,9 @@ do
         end
     end)
 
-    -- Create sleek bottom-right toast stack in a SINGLE ScreenGui (gethui() -> CoreGui -> PlayerGui)
+    -- Create sleek bottom-right toast stack in a SINGLE ScreenGui in PlayerGui (avoids CoreGui Plugin capability errors at thread identity 2)
     local playerGui = LocalPlayer:WaitForChild("PlayerGui", 5)
-    for _, p in ipairs({ (type(gethui) == "function" and select(2, pcall(gethui))) or nil, CoreGui, playerGui }) do
+    for _, p in ipairs({ playerGui, (type(gethui) == "function" and select(2, pcall(gethui))) or nil, CoreGui }) do
         if p then
             pcall(function()
                 local old = p:FindFirstChild("YDX_VBL_SpinPreviewGui")
@@ -3585,7 +3585,7 @@ do
         end
     end
 
-    local targetHudParent = (type(gethui) == "function" and select(2, pcall(gethui))) or CoreGui or playerGui
+    local targetHudParent = playerGui or (type(gethui) == "function" and select(2, pcall(gethui))) or CoreGui
     local toastContainers = {}
 
     if targetHudParent then
