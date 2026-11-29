@@ -3549,6 +3549,7 @@ end)
 -- ============================================================================
 do
     local TweenService = game:GetService("TweenService")
+    local RunService = game:GetService("RunService")
     local CoreGui = game:GetService("CoreGui")
     local fastSkipTweenInfo = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -3560,79 +3561,123 @@ do
     pcall(function()
         RarityConfig = requireSafe(ReplicatedStorage:WaitForChild("Configuration", 5):WaitForChild("Rarity", 5))
     end)
-    local ReactiveLib = nil
+    local StylesScreenState = nil
     pcall(function()
-        ReactiveLib = requireSafe(ReplicatedFirst:WaitForChild("UI", 5):WaitForChild("Reactive", 5))
+        StylesScreenState = requireSafe(ReplicatedFirst:WaitForChild("UI", 5):WaitForChild("Screens", 5):WaitForChild("Styles", 5):WaitForChild("State", 5))
+    end)
+    local AbilitiesScreenState = nil
+    pcall(function()
+        local screens = ReplicatedFirst:WaitForChild("UI", 5):WaitForChild("Screens", 5)
+        local abFolder = screens:FindFirstChild("Abilities") or screens:FindFirstChild("Ability")
+        if abFolder and abFolder:FindFirstChild("State") then
+            AbilitiesScreenState = requireSafe(abFolder.State)
+        end
     end)
 
-    -- Build clean side card HUD to preview the exact Style / Ability roll result the instant Spin starts!
-    local guiParent = (gethui and gethui()) or CoreGui or LocalPlayer:WaitForChild("PlayerGui")
-    local oldPreviewGui = guiParent:FindFirstChild("YDX_VBL_SpinPreviewGui")
-    if oldPreviewGui then
-        pcall(function() oldPreviewGui:Destroy() end)
+    -- Create Spoiler HUD in BOTH gethui()/CoreGui AND PlayerGui with DisplayOrder = 999999 so it ALWAYS renders on top!
+    local playerGui = LocalPlayer:WaitForChild("PlayerGui", 5)
+    local hudParents = {}
+    if type(gethui) == "function" then
+        local okH, h = pcall(gethui)
+        if okH and h then
+            table.insert(hudParents, h)
+        end
+    end
+    if #hudParents == 0 and CoreGui then
+        table.insert(hudParents, CoreGui)
+    end
+    if playerGui and not table.find(hudParents, playerGui) then
+        table.insert(hudParents, playerGui)
     end
 
-    local PreviewGui = Instance.new("ScreenGui")
-    PreviewGui.Name = "YDX_VBL_SpinPreviewGui"
-    PreviewGui.ResetOnSpawn = false
-    PreviewGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    PreviewGui.Parent = guiParent
+    local spoilerCards = {}
 
-    local CardFrame = Instance.new("Frame")
-    CardFrame.Name = "SpinSpoilerCard"
-    CardFrame.Size = UDim2.new(0, 250, 0, 74)
-    CardFrame.Position = UDim2.new(1, -268, 0.42, 0)
-    CardFrame.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
-    CardFrame.BorderSizePixel = 0
-    CardFrame.Visible = false
-    CardFrame.Parent = PreviewGui
+    for _, parentInst in ipairs(hudParents) do
+        pcall(function()
+            local old = parentInst:FindFirstChild("YDX_VBL_SpinPreviewGui")
+            if old then old:Destroy() end
 
-    local CardCorner = Instance.new("UICorner")
-    CardCorner.CornerRadius = UDim.new(0, 10)
-    CardCorner.Parent = CardFrame
+            local sg = Instance.new("ScreenGui")
+            sg.Name = "YDX_VBL_SpinPreviewGui"
+            sg.ResetOnSpawn = false
+            sg.IgnoreGuiInset = true
+            sg.DisplayOrder = 999999
+            sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+            sg.Parent = parentInst
 
-    local CardStroke = Instance.new("UIStroke")
-    CardStroke.Color = Color3.fromRGB(0, 220, 255)
-    CardStroke.Thickness = 2
-    CardStroke.Transparency = 0.1
-    CardStroke.Parent = CardFrame
+            -- Position top-center / slightly left of center so it sits right next to "Current Style:" and is impossible to miss!
+            local card = Instance.new("Frame")
+            card.Name = "SpinSpoilerCard"
+            card.AnchorPoint = Vector2.new(0.5, 0)
+            card.Size = UDim2.new(0, 310, 0, 82)
+            card.Position = UDim2.new(0.5, 0, 0, 14)
+            card.BackgroundColor3 = Color3.fromRGB(14, 16, 25)
+            card.BackgroundTransparency = 0.04
+            card.BorderSizePixel = 0
+            card.Visible = false
+            card.ZIndex = 100
+            card.Parent = sg
 
-    local HeaderLabel = Instance.new("TextLabel")
-    HeaderLabel.Size = UDim2.new(1, -20, 0, 20)
-    HeaderLabel.Position = UDim2.new(0, 12, 0, 6)
-    HeaderLabel.BackgroundTransparency = 1
-    HeaderLabel.Font = Enum.Font.GothamBold
-    HeaderLabel.Text = "RESULTADO DO SPIN (SPOILER)"
-    HeaderLabel.TextColor3 = Color3.fromRGB(160, 185, 220)
-    HeaderLabel.TextSize = 10
-    HeaderLabel.TextXAlignment = Enum.TextXAlignment.Left
-    HeaderLabel.Parent = CardFrame
+            local corner = Instance.new("UICorner")
+            corner.CornerRadius = UDim.new(0, 10)
+            corner.Parent = card
 
-    local ResultLabel = Instance.new("TextLabel")
-    ResultLabel.Size = UDim2.new(1, -20, 0, 26)
-    ResultLabel.Position = UDim2.new(0, 12, 0, 24)
-    ResultLabel.BackgroundTransparency = 1
-    ResultLabel.Font = Enum.Font.GothamBlack
-    ResultLabel.Text = "--"
-    ResultLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    ResultLabel.TextSize = 17
-    ResultLabel.TextXAlignment = Enum.TextXAlignment.Left
-    ResultLabel.TextTruncate = Enum.TextTruncate.AtEnd
-    ResultLabel.Parent = CardFrame
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = Color3.fromRGB(0, 225, 255)
+            stroke.Thickness = 2.5
+            stroke.Transparency = 0
+            stroke.Parent = card
 
-    local RarityLabel = Instance.new("TextLabel")
-    RarityLabel.Size = UDim2.new(1, -20, 0, 18)
-    RarityLabel.Position = UDim2.new(0, 12, 0, 50)
-    RarityLabel.BackgroundTransparency = 1
-    RarityLabel.Font = Enum.Font.GothamBold
-    RarityLabel.Text = "Rarity: --"
-    RarityLabel.TextColor3 = Color3.fromRGB(0, 225, 255)
-    RarityLabel.TextSize = 12
-    RarityLabel.TextXAlignment = Enum.TextXAlignment.Left
-    RarityLabel.Parent = CardFrame
+            local header = Instance.new("TextLabel")
+            header.Size = UDim2.new(1, -20, 0, 18)
+            header.Position = UDim2.new(0, 10, 0, 6)
+            header.BackgroundTransparency = 1
+            header.Font = Enum.Font.GothamBold
+            header.Text = "SPIN SPOILER (RESULTADO REAL):"
+            header.TextColor3 = Color3.fromRGB(185, 205, 235)
+            header.TextSize = 11
+            header.TextXAlignment = Enum.TextXAlignment.Center
+            header.ZIndex = 101
+            header.Parent = card
+
+            local resLbl = Instance.new("TextLabel")
+            resLbl.Size = UDim2.new(1, -20, 0, 30)
+            resLbl.Position = UDim2.new(0, 10, 0, 24)
+            resLbl.BackgroundTransparency = 1
+            resLbl.Font = Enum.Font.GothamBlack
+            resLbl.Text = "--"
+            resLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+            resLbl.TextSize = 22
+            resLbl.TextXAlignment = Enum.TextXAlignment.Center
+            resLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            resLbl.ZIndex = 101
+            resLbl.Parent = card
+
+            local rarLbl = Instance.new("TextLabel")
+            rarLbl.Size = UDim2.new(1, -20, 0, 18)
+            rarLbl.Position = UDim2.new(0, 10, 0, 56)
+            rarLbl.BackgroundTransparency = 1
+            rarLbl.Font = Enum.Font.GothamBold
+            rarLbl.Text = "Raridade: --"
+            rarLbl.TextColor3 = Color3.fromRGB(0, 225, 255)
+            rarLbl.TextSize = 12
+            rarLbl.TextXAlignment = Enum.TextXAlignment.Center
+            rarLbl.ZIndex = 101
+            rarLbl.Parent = card
+
+            table.insert(spoilerCards, {
+                Gui = sg,
+                Card = card,
+                Stroke = stroke,
+                Header = header,
+                Result = resLbl,
+                Rarity = rarLbl
+            })
+        end)
+    end
 
     local hideToken = 0
-    local lastShownRollSignature = ""
+    local lastShownRollKey = ""
 
     local function resolveSpinItemDetails(kind, itemId)
         local displayName = tostring(itemId or "?")
@@ -3643,13 +3688,21 @@ do
             withNormalIdentity(function()
                 local lib = (kind == "Ability") and AbilityContent or StyleContent
                 local data = lib and type(lib.Get) == "function" and lib:Get(itemId) or nil
+                if not data and StyleContent and type(StyleContent.Get) == "function" then
+                    data = StyleContent:Get(itemId)
+                    lib = StyleContent
+                end
+                if not data and AbilityContent and type(AbilityContent.Get) == "function" then
+                    data = AbilityContent:Get(itemId)
+                    lib = AbilityContent
+                end
                 if type(data) == "table" then
                     if data.DisplayName then
                         displayName = tostring(data.DisplayName)
                     end
                     local rId = data.Rarity
                     if rId then
-                        local rInfo = (lib.Rarity and lib.Rarity.Data and lib.Rarity.Data[rId])
+                        local rInfo = (lib and lib.Rarity and lib.Rarity.Data and lib.Rarity.Data[rId])
                             or (RarityConfig and RarityConfig.Data and RarityConfig.Data[rId])
                         if type(rInfo) == "table" then
                             if rInfo.Name then
@@ -3667,40 +3720,49 @@ do
         return displayName, rarityName, rarityColor
     end
 
-    local function showSpinSpoiler(kind, finalId, isLucky)
+    local function showSpinSpoiler(kind, finalId, isLucky, rollKey)
         if type(finalId) ~= "string" or finalId == "" then
             return
         end
-        local sig = tostring(kind) .. ":" .. finalId .. ":" .. tostring(math.floor(os.clock() * 2))
-        if sig == lastShownRollSignature then
+        local dedupKey = tostring(rollKey or (tostring(kind) .. ":" .. finalId .. ":" .. tostring(math.floor(os.clock()))))
+        if dedupKey == lastShownRollKey then
             return
         end
-        lastShownRollSignature = sig
+        lastShownRollKey = dedupKey
 
         local displayName, rarityName, rarityColor = resolveSpinItemDetails(kind, finalId)
         local hex = rarityColor:ToHex()
 
-        HeaderLabel.Text = string.format(
-            "VAI CAIR NO %s%s:",
-            (kind == "Ability" and "ABILITY SPIN" or "STYLE SPIN"),
-            (isLucky and " (LUCKY)" or "")
-        )
-        ResultLabel.Text = displayName
-        ResultLabel.TextColor3 = rarityColor
-        RarityLabel.Text = string.format("Raridade: %s (pode clicar em SKIP!)", rarityName:upper())
-        RarityLabel.TextColor3 = rarityColor
-        CardStroke.Color = rarityColor
-        CardFrame.Visible = true
+        for _, ui in ipairs(spoilerCards) do
+            pcall(function()
+                ui.Header.Text = string.format(
+                    "VAI CAIR NO %s%s:",
+                    (kind == "Ability" and "ABILITY SPIN" or "STYLE SPIN"),
+                    (isLucky and " (LUCKY)" or "")
+                )
+                ui.Result.Text = displayName
+                ui.Result.TextColor3 = rarityColor
+                ui.Rarity.Text = string.format("Raridade: %s  |  Pode clicar em SKIP!", rarityName:upper())
+                ui.Rarity.TextColor3 = rarityColor
+                ui.Stroke.Color = rarityColor
+                ui.Card.Visible = true
+            end)
+        end
 
         hideToken = hideToken + 1
         local myToken = hideToken
-        task.delay(6.5, function()
-            if hideToken == myToken and CardFrame and CardFrame.Parent then
-                CardFrame.Visible = false
+        task.delay(8.0, function()
+            if hideToken == myToken then
+                for _, ui in ipairs(spoilerCards) do
+                    pcall(function()
+                        if ui.Card and ui.Card.Parent then
+                            ui.Card.Visible = false
+                        end
+                    end)
+                end
             end
         end)
 
-        -- Also fire VBL's native top-right toast notification for instant visibility
         if Notify and type(Notify.send) == "function" then
             pcall(function()
                 withNormalIdentity(function()
@@ -3712,12 +3774,84 @@ do
                             rarityName
                         ),
                         Color = rarityColor,
-                        Duration = 4.5
+                        Duration = 5
                     })
                 end)
             end)
         end
     end
+
+    local function extractFinalRolledIdFromCtrl(ctrl, screenState)
+        if ctrl then
+            if type(ctrl.PendingRoll) == "function" then
+                local okP, pr = pcall(ctrl.PendingRoll)
+                if okP and type(pr) == "table" and type(pr.Name) == "string" and pr.Name ~= "" then
+                    return pr.Name, pr
+                end
+            end
+            if type(ctrl.SpinArray) == "function" then
+                local okA, arr = pcall(ctrl.SpinArray)
+                if okA and type(arr) == "table" and #arr > 0 and type(arr[#arr]) == "string" then
+                    return arr[#arr], arr
+                end
+            end
+        end
+        if screenState and type(screenState.spinArray) == "function" then
+            local okS, arr = pcall(screenState.spinArray)
+            if okS and type(arr) == "table" and #arr > 0 and type(arr[#arr]) == "string" then
+                return arr[#arr], arr
+            end
+        end
+        return nil, nil
+    end
+
+    -- 1. High-reliability Heartbeat watcher:
+    --    Even if StyleController already cached StyleService.Roll in a local upvalue at game startup,
+    --    the exact frame a spin begins (`IsSpinning() == true`, `SpinIndexIntValue.Value == 1`, or `SpinArray` table reference changes),
+    --    `SpinArray()[#SpinArray()]` and `PendingRoll().Name` already hold the final Style/Ability!
+    local lastStyleArrRef = nil
+    local lastAbilityArrRef = nil
+    local wasStyleSpinning = false
+    local wasAbilitySpinning = false
+    local spinCounter = 0
+
+    -- Initialize current array refs so we don't fire a spoiler on script startup before the user spins
+    pcall(function()
+        local _, refS = extractFinalRolledIdFromCtrl(StyleController, StylesScreenState)
+        lastStyleArrRef = refS
+        local _, refA = extractFinalRolledIdFromCtrl(AbilityController, AbilitiesScreenState)
+        lastAbilityArrRef = refA
+    end)
+
+    trackConn(RunService.Heartbeat:Connect(function()
+        -- Check StyleController spin
+        if StyleController then
+            local isSpinning = (type(StyleController.IsSpinning) == "function" and StyleController.IsSpinning() == true)
+                or (StylesScreenState and type(StylesScreenState.isSpinning) == "function" and StylesScreenState.isSpinning() == true)
+            local finalId, refObj = extractFinalRolledIdFromCtrl(StyleController, StylesScreenState)
+
+            if finalId and ((refObj ~= nil and refObj ~= lastStyleArrRef) or (isSpinning and not wasStyleSpinning)) then
+                lastStyleArrRef = refObj
+                spinCounter = spinCounter + 1
+                showSpinSpoiler("Style", finalId, StyleController.IsLucky == true, "Style_" .. tostring(spinCounter) .. "_" .. finalId)
+            end
+            wasStyleSpinning = isSpinning
+        end
+
+        -- Check AbilityController spin
+        if AbilityController then
+            local isSpinning = (type(AbilityController.IsSpinning) == "function" and AbilityController.IsSpinning() == true)
+                or (AbilitiesScreenState and type(AbilitiesScreenState.isSpinning) == "function" and AbilitiesScreenState.isSpinning() == true)
+            local finalId, refObj = extractFinalRolledIdFromCtrl(AbilityController, AbilitiesScreenState)
+
+            if finalId and ((refObj ~= nil and refObj ~= lastAbilityArrRef) or (isSpinning and not wasAbilitySpinning)) then
+                lastAbilityArrRef = refObj
+                spinCounter = spinCounter + 1
+                showSpinSpoiler("Ability", finalId, AbilityController.IsLucky == true, "Ability_" .. tostring(spinCounter) .. "_" .. finalId)
+            end
+            wasAbilitySpinning = isSpinning
+        end
+    end))
 
     local function forceCanSkipOnAllControllers()
         pcall(function()
@@ -3741,54 +3875,27 @@ do
         end
     end))
 
-    -- Hook StyleService:Roll and AbilityService:Roll so we intercept the server's roll array the exact millisecond it arrives!
-    local function hookRollService(serviceName, kind)
-        pcall(function()
-            local svc = Knit.GetService(serviceName)
-            if svc and type(svc.Roll) == "function" then
-                svc.__vblOrigRoll = svc.__vblOrigRoll or svc.Roll
-                local origRoll = svc.__vblOrigRoll
-                svc.Roll = function(self, isLucky, ...)
-                    local prom = origRoll(self, isLucky, ...)
-                    if type(prom) == "table" and type(prom.andThen) == "function" then
-                        pcall(function()
-                            prom:andThen(function(ok, arr)
-                                -- Note: Knit Promise can resolve either (success, array) or directly (array)
-                                local rollArr = (type(ok) == "table" and ok) or (type(arr) == "table" and arr) or nil
-                                if type(rollArr) == "table" and #rollArr > 0 then
-                                    local finalId = rollArr[#rollArr]
-                                    showSpinSpoiler(kind, finalId, isLucky == true)
-                                end
-                            end)
-                        end)
-                    end
-                    return prom
-                end
-            end
-        end)
-    end
-
-    hookRollService("StyleService", "Style")
-    hookRollService("AbilityService", "Ability")
-
-    local function hookControllerSkipSpin(ctrl, kind)
+    local function hookControllerSkipSpin(ctrl, screenState, kind)
         if not ctrl then return end
         pcall(function()
             if type(ctrl.CanSkip) == "function" then
                 ctrl.CanSkip(true)
             end
-            -- Also observe ctrl.SpinArray so even if SpinArray is updated directly, the spoiler card updates immediately!
-            if type(ctrl.SpinArray) == "function" and ReactiveLib and type(ReactiveLib.observe) == "function" then
-                pcall(function()
-                    withNormalIdentity(function()
-                        ReactiveLib.observe(ctrl.SpinArray, function(arr)
-                            if type(arr) == "table" and #arr > 0 then
-                                local finalId = arr[#arr]
-                                showSpinSpoiler(kind, finalId, ctrl.IsLucky == true)
+            if ctrl.SpinIndexIntValue and ctrl.SpinIndexIntValue:IsA("IntValue") then
+                trackConn(ctrl.SpinIndexIntValue.Changed:Connect(function(val)
+                    if val <= 2 then
+                        local finalId, refObj = extractFinalRolledIdFromCtrl(ctrl, screenState)
+                        if finalId then
+                            if kind == "Style" then
+                                lastStyleArrRef = refObj
+                            else
+                                lastAbilityArrRef = refObj
                             end
-                        end)
-                    end)
-                end)
+                            spinCounter = spinCounter + 1
+                            showSpinSpoiler(kind, finalId, ctrl.IsLucky == true, kind .. "_idx_" .. tostring(spinCounter) .. "_" .. finalId)
+                        end
+                    end
+                end))
             end
             if type(ctrl.BindToSkipAsync) == "function" then
                 ctrl.__vblOrigBindToSkipAsync = ctrl.__vblOrigBindToSkipAsync or ctrl.BindToSkipAsync
@@ -3830,8 +3937,8 @@ do
         end)
     end
 
-    hookControllerSkipSpin(StyleController, "Style")
-    hookControllerSkipSpin(AbilityController, "Ability")
+    hookControllerSkipSpin(StyleController, StylesScreenState, "Style")
+    hookControllerSkipSpin(AbilityController, AbilitiesScreenState, "Ability")
 
     -- Block any accidental MonetizationService:RequestPurchaseName("StyleSkip" / "AbilitySkip") prompt
     -- and redirect it to actually skip the active spin!
