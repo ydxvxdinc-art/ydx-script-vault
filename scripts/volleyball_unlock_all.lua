@@ -1128,6 +1128,8 @@ local function pickResolvedScoreEffect(effectId, favMap, detSeed)
     return "ClassicScoreEffect"
 end
 
+local lastPickedPlayerCard = nil
+
 local function pickResolvedPlayerCard(cardId, favMap, detSeed)
     if cardId == "RandomFavoritePlayerCard" then
         local pool = {}
@@ -1141,11 +1143,22 @@ local function pickResolvedPlayerCard(cardId, favMap, detSeed)
         end
         if #pool > 0 then
             table.sort(pool)
+            local chosen = nil
             if type(detSeed) == "number" then
                 local idx = (math.floor(math.abs(detSeed)) % #pool) + 1
-                return pool[idx]
+                if #pool > 1 and pool[idx] == lastPickedPlayerCard then
+                    idx = (idx % #pool) + 1
+                end
+                chosen = pool[idx]
+            else
+                local idx = math.random(1, #pool)
+                if #pool > 1 and pool[idx] == lastPickedPlayerCard then
+                    idx = (idx % #pool) + 1
+                end
+                chosen = pool[idx]
             end
-            return pool[math.random(1, #pool)]
+            lastPickedPlayerCard = chosen
+            return chosen
         end
         return "Classic1PlayerCard"
     end
@@ -3461,50 +3474,132 @@ end)
 -- ============================================================================
 -- 10. HOOK PLAYER CARD FLASHCARD & WIN CUTSCENE (LOCAL & P2P MVP)
 -- ============================================================================
+local flashCardRollCount = {} -- [userId] = number
+
+local function computeFlashCardSeed(data, playerUserId)
+    local uid = tonumber(playerUserId) or 0
+    local statVal = (type(data.Context) == "table" and type(data.Context.SingleStat) == "table" and tonumber(data.Context.SingleStat.Value)) or 0
+    local statIdStr = (type(data.Context) == "table" and type(data.Context.SingleStat) == "table" and tostring(data.Context.SingleStat.Id or "")) or ""
+    local statHash = 0
+    for i = 1, #statIdStr do
+        statHash = (statHash * 31 + string.byte(statIdStr, i)) % 100000
+    end
+    local scoreA = tonumber(ReplicatedStorage:GetAttribute("Team1Score") or ReplicatedStorage:GetAttribute("BlueScore") or 0) or 0
+    local scoreB = tonumber(ReplicatedStorage:GetAttribute("Team2Score") or ReplicatedStorage:GetAttribute("RedScore") or 0) or 0
+
+    -- Also mix the most recent point's landing position key if available, plus a per-player roll counter
+    -- so that even if a player has no stats tracked or scores twice at 0-0 in training, it NEVER gets stuck on 1 banner!
+    local rollIdx = (flashCardRollCount[uid] or 0) + 1
+    flashCardRollCount[uid] = rollIdx
+
+    return math.abs(
+        statVal * 997
+        + statHash * 313
+        + scoreA * 733
+        + scoreB * 1453
+        + rollIdx * 2749
+        + (uid % 100000) * 131
+    )
+end
+
+local function resolveDesiredPlayerCardForPlayer(player, dataContext)
+    if not player then
+        return nil
+    end
+    local detSeed = computeFlashCardSeed({ Context = dataContext }, player.UserId)
+    if player == LocalPlayer then
+        local chosen = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited, detSeed)
+        nextResolvedPlayerCard = chosen
+        return chosen
+    end
+    local peer = peerCosmetics[tostring(player.UserId)]
+    if peer and peer.equipped and peer.equipped.PlayerCard then
+        if peer.equipped.PlayerCard == "RandomFavoritePlayerCard" then
+            local hasFavs = false
+            if type(peer.favorited) == "table" then
+                for _, v in pairs(peer.favorited) do
+                    if v then
+                        hasFavs = true
+                        break
+                    end
+                end
+            end
+            if hasFavs then
+                return pickResolvedPlayerCard("RandomFavoritePlayerCard", peer.favorited, detSeed)
+            elseif peer.resolved and type(peer.resolved.PlayerCard) == "string" and Item:Get(peer.resolved.PlayerCard) then
+                return peer.resolved.PlayerCard
+            else
+                return pickResolvedPlayerCard("RandomFavoritePlayerCard", customFavorited, detSeed)
+            end
+        else
+            return pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited, detSeed)
+        end
+    end
+    return nil
+end
+
 if PlayerCardController and type(PlayerCardController.DisplayFlashCard) == "function" then
     PlayerCardController.__vblOrigDisplayFlashCard = PlayerCardController.__vblOrigDisplayFlashCard or PlayerCardController.DisplayFlashCard
     local origDisplayFlashCard = PlayerCardController.__vblOrigDisplayFlashCard
     PlayerCardController.DisplayFlashCard = function(self, data, ...)
         if type(data) == "table" and data.Player then
             pcall(function()
-                local statVal = (type(data.Context) == "table" and type(data.Context.SingleStat) == "table" and tonumber(data.Context.SingleStat.Value)) or 0
-                local detSeed = math.abs(statVal * 997 + (data.Player.UserId % 100000) * 131)
-                if data.Player == LocalPlayer then
-                    local chosen = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited, detSeed)
-                    nextResolvedPlayerCard = chosen
+                local chosen = resolveDesiredPlayerCardForPlayer(data.Player, data.Context)
+                if chosen and Item:Get(chosen) then
                     data.PlayerCardItemId = chosen
-                else
-                    local peer = peerCosmetics[tostring(data.Player.UserId)]
-                    if peer and peer.equipped and peer.equipped.PlayerCard then
-                        local chosen = nil
-                        if peer.equipped.PlayerCard == "RandomFavoritePlayerCard" then
-                            local hasFavs = false
-                            if type(peer.favorited) == "table" then
-                                for _, v in pairs(peer.favorited) do
-                                    if v then
-                                        hasFavs = true
-                                        break
-                                    end
-                                end
-                            end
-                            if hasFavs then
-                                chosen = pickResolvedPlayerCard("RandomFavoritePlayerCard", peer.favorited, detSeed)
-                            elseif peer.resolved and type(peer.resolved.PlayerCard) == "string" and Item:Get(peer.resolved.PlayerCard) then
-                                chosen = peer.resolved.PlayerCard
-                            else
-                                chosen = pickResolvedPlayerCard("RandomFavoritePlayerCard", customFavorited, detSeed)
-                            end
-                        else
-                            chosen = pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited, detSeed)
-                        end
-                        data.PlayerCardItemId = chosen
-                    end
+                    data._vblResolvedCardId = chosen
                 end
             end)
         end
         return origDisplayFlashCard(self, data, ...)
     end
 end
+
+-- Also hook PlayerCardController.PlayerCard.frame directly so even if any internal listener or replay
+-- calls PlayerCard.frame / DisplayFlashCard via a cached reference, Random Favorite PlayerCard is ALWAYS resolved!
+pcall(function()
+    local pcModInstance = ReplicatedFirst:WaitForChild("Controllers", 5)
+        and ReplicatedFirst.Controllers:WaitForChild("PlayerCardController", 5)
+        and ReplicatedFirst.Controllers.PlayerCardController:WaitForChild("PlayerCard", 5)
+    local PlayerCardHelper = pcModInstance and requireSafe(pcModInstance) or nil
+    if type(PlayerCardHelper) == "table" and type(PlayerCardHelper.frame) == "function" then
+        PlayerCardHelper.__vblOrigFrame = PlayerCardHelper.__vblOrigFrame or PlayerCardHelper.frame
+        local origFrame = PlayerCardHelper.__vblOrigFrame
+        local lastFrameCallAt = {} -- [playerName] = os.clock()
+        PlayerCardHelper.frame = function(props, ...)
+            if type(props) == "table" and type(props.DisplayData) == "table" and type(props.DisplayData.Player) == "table" then
+                pcall(function()
+                    -- Skip overriding if this is the "Card Obtained" toast (which has Team == nil and Stat == nil)
+                    local isObtainedToast = (props.DisplayData.Team == nil and props.DisplayData.Stat == nil and props.DisplayData.Custom == nil)
+                    local playerName = props.DisplayData.Player.Name
+                    local targetPlayer = (type(playerName) == "string" and Players:FindFirstChild(playerName)) or nil
+                    if targetPlayer and not isObtainedToast then
+                        local now = os.clock()
+                        -- Only roll if DisplayFlashCard didn't already resolve a card in this exact frame
+                        local curItemId = type(props.Item) == "table" and props.Item.Id or nil
+                        local expectedId = (targetPlayer == LocalPlayer and nextResolvedPlayerCard) or nil
+                        if not expectedId or curItemId ~= expectedId or (now - (lastFrameCallAt[playerName] or 0)) > 0.05 then
+                            lastFrameCallAt[playerName] = now
+                            local chosenId = expectedId
+                            if not chosenId or curItemId ~= chosenId then
+                                chosenId = resolveDesiredPlayerCardForPlayer(targetPlayer, { SingleStat = props.DisplayData.Stat })
+                            end
+                            local newItem = chosenId and Item:Get(chosenId) or nil
+                            if newItem then
+                                props.Item = newItem
+                                if type(PlayerCardHelper.statDisplayFromItem) == "function" then
+                                    local statVal = type(props.DisplayData.Stat) == "table" and props.DisplayData.Stat.Value or nil
+                                    props.DisplayData.Stat = PlayerCardHelper.statDisplayFromItem(newItem, statVal)
+                                end
+                            end
+                        end
+                    end
+                end)
+            end
+            return origFrame(props, ...)
+        end
+    end
+end)
 
 pcall(function()
     local WinCutscene = requireSafe(

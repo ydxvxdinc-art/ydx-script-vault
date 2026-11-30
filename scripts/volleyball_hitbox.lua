@@ -1,0 +1,2234 @@
+-- ============================================================================
+-- Volleyball Legends - True Ball Hitbox Expander + Lead Feet + Jump-Snap ShiftLock
+-- ============================================================================
+-- Features:
+--   1. True Ball Hitbox Sphere (100% Real Edge):
+--      - Expands the Ball's physical queryable sphere to the exact stud reach
+--        you choose, while locking your character's move probe to the center
+--        so the visual sphere edge is 100% the real maximum hit boundary.
+--      - Changes color from CYAN -> BRIGHT GREEN the instant you are in range!
+--   2. Lead Feet (Bindable Instant Air-Slam + Native Shockwave & Sound Effects):
+--      - Press [X] (or click the Keybind button in the HUD to bind ANY key or
+--        mouse button!) while in the air to slam straight down to the court
+--        with the exact Lead Feet downward pull, shockwave/impact VFX, camera
+--        shake, flash, and Lead Feet sound!
+--   3. Free ShiftLock + Instant Jump Snap (Bindable ON / OFF):
+--      - When ON: While ShiftLock (Trava Shift) is active on the ground, your
+--        camera stays locked to the mouse as usual, but your character does NOT
+--        follow the mouse (walks/turns freely toward WASD as if ShiftLock were
+--        disabled). Then, the exact instant you JUMP with ShiftLock active,
+--        your character snaps 100% instantaneously to face where your mouse/
+--        camera is pointing!
+--
+-- Controls:
+--   [RightShift] : Show / Hide Menu
+--   [H]          : Toggle Hitbox Expander ON / OFF
+--   [V]          : Toggle Visual Ball Sphere ON / OFF
+--   [X] (Default): Trigger Lead Feet (when in the air) - Click button to rebind!
+--   [Z] (Default): Toggle Free ShiftLock + Jump Snap ON / OFF - Click button to rebind!
+--   [- / +]      : Adjust Exact Max Hit Range (in studs)
+-- ============================================================================
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local Debris = game:GetService("Debris")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- Clean up previous execution if re-run
+if _G.YDX_VBL_HitboxCleanup then
+    pcall(_G.YDX_VBL_HitboxCleanup)
+end
+
+local scriptRunToken = tostring(os.clock()) .. "_" .. tostring(math.random(100000, 999999))
+_G.__YDX_VBL_HitboxToken = scriptRunToken
+
+local httpRequest = (syn and syn.request)
+    or (http and http.request)
+    or http_request
+    or (fluxus and fluxus.request)
+    or request
+
+local rawJobId = tostring(game.JobId ~= "" and game.JobId or (" place_" .. tostring(game.PlaceId))):gsub("[^%w]", "")
+local P2P_LEADFEET_TOPIC = "vbl_lf_p2p_v1_" .. rawJobId:sub(1, 24)
+local P2P_LEADFEET_URL = "https://ntfy.sh/" .. P2P_LEADFEET_TOPIC
+
+-- Safe thread identity wrapper (prevents RobloxScript require errors)
+local getIdentity = getthreadidentity or getidentity or getthreadcontext
+local setIdentity = setthreadidentity or setidentity or setthreadcontext
+
+local function withNormalIdentity(fn, ...)
+    if setIdentity and getIdentity then
+        local okId, oldId = pcall(getIdentity)
+        if okId and oldId then
+            pcall(setIdentity, 2)
+            local results = { pcall(fn, ...) }
+            pcall(setIdentity, oldId)
+            if results[1] then
+                return table.unpack(results, 2)
+            else
+                error(results[2], 2)
+            end
+        end
+    end
+    return fn(...)
+end
+
+local function requireSafe(mod)
+    return withNormalIdentity(require, mod)
+end
+
+-- ============================================================================
+-- Configuration & State
+-- ============================================================================
+local Config = {
+    Enabled = true,
+    --Diameter of the Ball Sphere in studs (Radius = Diameter / 2).
+    SphereDiameter = 22.0,     -- Adjustable from 4 to 60 studs (Radius = 2 to 30 studs)
+    TrueSphereMode = true,     -- TRUE: Only hits when your character is inside the visible Ball Sphere (100% accurate visual!)
+    ShowBallVisual = true,     -- Translucent sphere around the ball (turns GREEN when you are inside hit range!)
+    BallSphereVisibility = 0.25, -- 1 = 100% Solid (Transparency 0), 0 = Invisible (Transparency 1)
+    ShowMoveHitbox = false,    -- Game._DebugHitboxes
+    BypassCanInteract = true,  -- Hooks Physics.canInteract within the sphere radius
+
+    -- Visuals: Ball Trajectory Prediction & Player Body Aim Lines
+    BallPredictionEnabled = true,       -- Smooth gradient trajectory arc + landing ring
+    HeadLookDirectionEnabled = false,   -- Straight line showing where each player's whole body is aiming
+    HeadLookLineLength = 22.0,          -- Length in studs of the body aim line
+    HeadLookLineVisibility = 0.85,      -- 1 = 100% Solid (Transparency 0), 0 = Invisible (Transparency 1)
+    HeadLookLineThickness = 0.18,       -- Width in studs of the body aim line
+
+    -- Lead Feet configuration (Exact values from ReplicatedStorage.Content.Ability.LeadFeet)
+    LeadFeetEnabled = true,
+    LeadFeetKey = Enum.KeyCode.X,       -- Default keybind: X (rebindable in UI to any KeyCode or MouseButton)
+    LeadFeetMouseBtn = nil,             -- Optional Enum.UserInputType (e.g. MouseButton4 / MouseButton5 / MouseButton3)
+    LeadFeetAcceleration = -10000,      -- Exact LeadFeet Metadata.Acceleration = -10000
+    LeadFeetTerminalVelocity = -300,    -- Exact LeadFeet Metadata.TerminalVelocity = -300
+    LeadFeetDuration = 2.0,             -- Exact LeadFeet Metadata.Duration = 2
+    LeadFeetCooldown = 0.20,            -- Minimum seconds between Lead Feet uses
+
+    -- Free ShiftLock + Instant Jump Snap configuration
+    FreeShiftLockEnabled = false,       -- Toggleable ON / OFF via HUD button or keybind
+    FreeShiftLockKey = Enum.KeyCode.Z,  -- Default keybind: Z (rebindable in UI to any KeyCode or MouseButton)
+    FreeShiftLockMouseBtn = nil,        -- Optional Enum.UserInputType
+
+    -- Saved HUD position & visibility
+    MenuVisible = true,
+    PosXScale = 1,
+    PosXOffset = -262,
+    PosYScale = 0,
+    PosYOffset = 80,
+}
+
+local CONFIG_SAVE_FILE = "ydx_vbl_hitbox_config.json"
+
+local function saveHitboxConfig()
+    if type(writefile) ~= "function" then
+        return
+    end
+    pcall(function()
+        local payload = {
+            Enabled = Config.Enabled,
+            SphereDiameter = Config.SphereDiameter,
+            TrueSphereMode = Config.TrueSphereMode,
+            ShowBallVisual = Config.ShowBallVisual,
+            BallSphereVisibility = Config.BallSphereVisibility,
+            ShowMoveHitbox = Config.ShowMoveHitbox,
+            BypassCanInteract = Config.BypassCanInteract,
+            BallPredictionEnabled = Config.BallPredictionEnabled,
+            HeadLookDirectionEnabled = Config.HeadLookDirectionEnabled,
+            HeadLookLineLength = Config.HeadLookLineLength,
+            HeadLookLineVisibility = Config.HeadLookLineVisibility,
+            HeadLookLineThickness = Config.HeadLookLineThickness,
+            LeadFeetEnabled = Config.LeadFeetEnabled,
+            LeadFeetKeyName = Config.LeadFeetKey and Config.LeadFeetKey.Name or nil,
+            LeadFeetMouseBtnName = Config.LeadFeetMouseBtn and Config.LeadFeetMouseBtn.Name or nil,
+            LeadFeetTerminalVelocity = Config.LeadFeetTerminalVelocity,
+            FreeShiftLockEnabled = Config.FreeShiftLockEnabled,
+            FreeShiftLockKeyName = Config.FreeShiftLockKey and Config.FreeShiftLockKey.Name or nil,
+            FreeShiftLockMouseBtnName = Config.FreeShiftLockMouseBtn and Config.FreeShiftLockMouseBtn.Name or nil,
+            MenuVisible = Config.MenuVisible,
+            PosXScale = Config.PosXScale,
+            PosXOffset = Config.PosXOffset,
+            PosYScale = Config.PosYScale,
+            PosYOffset = Config.PosYOffset,
+        }
+        writefile(CONFIG_SAVE_FILE, HttpService:JSONEncode(payload))
+    end)
+end
+
+local function loadHitboxConfig()
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then
+        return
+    end
+    pcall(function()
+        if not isfile(CONFIG_SAVE_FILE) then
+            return
+        end
+        local raw = readfile(CONFIG_SAVE_FILE)
+        if type(raw) ~= "string" or raw == "" then
+            return
+        end
+        local data = HttpService:JSONDecode(raw)
+        if type(data) ~= "table" then
+            return
+        end
+
+        if type(data.Enabled) == "boolean" then Config.Enabled = data.Enabled end
+        if type(data.SphereDiameter) == "number" then Config.SphereDiameter = math.clamp(data.SphereDiameter, 4.0, 60.0) end
+        if type(data.TrueSphereMode) == "boolean" then Config.TrueSphereMode = data.TrueSphereMode end
+        if type(data.ShowBallVisual) == "boolean" then Config.ShowBallVisual = data.ShowBallVisual end
+        if type(data.BallSphereVisibility) == "number" then Config.BallSphereVisibility = math.clamp(data.BallSphereVisibility, 0, 1) end
+        if type(data.ShowMoveHitbox) == "boolean" then Config.ShowMoveHitbox = data.ShowMoveHitbox end
+        if type(data.BypassCanInteract) == "boolean" then Config.BypassCanInteract = data.BypassCanInteract end
+        if type(data.BallPredictionEnabled) == "boolean" then Config.BallPredictionEnabled = data.BallPredictionEnabled end
+        if type(data.HeadLookDirectionEnabled) == "boolean" then Config.HeadLookDirectionEnabled = data.HeadLookDirectionEnabled end
+        if type(data.HeadLookLineLength) == "number" then Config.HeadLookLineLength = math.clamp(data.HeadLookLineLength, 6.0, 50.0) end
+        if type(data.HeadLookLineVisibility) == "number" then Config.HeadLookLineVisibility = math.clamp(data.HeadLookLineVisibility, 0, 1) end
+        if type(data.HeadLookLineThickness) == "number" then Config.HeadLookLineThickness = math.clamp(data.HeadLookLineThickness, 0.04, 1.0) end
+        if type(data.LeadFeetEnabled) == "boolean" then Config.LeadFeetEnabled = data.LeadFeetEnabled end
+        if type(data.LeadFeetTerminalVelocity) == "number" then Config.LeadFeetTerminalVelocity = -math.clamp(math.abs(data.LeadFeetTerminalVelocity), 100, 600) end
+        if type(data.FreeShiftLockEnabled) == "boolean" then Config.FreeShiftLockEnabled = data.FreeShiftLockEnabled end
+        if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
+        if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
+        if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
+        if type(data.PosYScale) == "number" then Config.PosYScale = data.PosYScale end
+        if type(data.PosYOffset) == "number" then Config.PosYOffset = data.PosYOffset end
+
+        if type(data.LeadFeetKeyName) == "string" and Enum.KeyCode[data.LeadFeetKeyName] then
+            Config.LeadFeetKey = Enum.KeyCode[data.LeadFeetKeyName]
+            Config.LeadFeetMouseBtn = nil
+        elseif type(data.LeadFeetMouseBtnName) == "string" and Enum.UserInputType[data.LeadFeetMouseBtnName] then
+            Config.LeadFeetKey = nil
+            Config.LeadFeetMouseBtn = Enum.UserInputType[data.LeadFeetMouseBtnName]
+        end
+
+        if type(data.FreeShiftLockKeyName) == "string" and Enum.KeyCode[data.FreeShiftLockKeyName] then
+            Config.FreeShiftLockKey = Enum.KeyCode[data.FreeShiftLockKeyName]
+            Config.FreeShiftLockMouseBtn = nil
+        elseif type(data.FreeShiftLockMouseBtnName) == "string" and Enum.UserInputType[data.FreeShiftLockMouseBtnName] then
+            Config.FreeShiftLockKey = nil
+            Config.FreeShiftLockMouseBtn = Enum.UserInputType[data.FreeShiftLockMouseBtnName]
+        end
+    end)
+end
+
+loadHitboxConfig()
+_G.YDX_VBL_HitboxConfig = Config
+
+local Connections = {}
+local BallExpanderParts = {} -- [Model] = BasePart
+
+-- ============================================================================
+-- 1. Load Game Modules Safely
+-- ============================================================================
+local HitboxMod = nil
+local PhysicsMod = nil
+local GameConfig = nil
+local ClientHitboxMod = nil
+local StyleSpecialMod = nil
+local JumpMod = nil
+local JumpPhysicsMod = nil
+local JumpValidationMod = nil
+local HandlersMod = nil
+local GameControllerMod = nil
+local MouseLockControllerMod = nil
+local BallControllerMod = nil
+local BallClassMod = nil
+local KnitMod = nil
+local SoundTool = nil
+local EffectMod = nil
+local AbilityMod = nil
+local FlashMod = nil
+local UserGameSettings = nil
+
+pcall(function()
+    UserGameSettings = UserSettings():GetService("UserGameSettings")
+end)
+
+pcall(function()
+    if ReplicatedStorage:FindFirstChild("Tools") and ReplicatedStorage.Tools:FindFirstChild("Hitbox") then
+        HitboxMod = requireSafe(ReplicatedStorage.Tools.Hitbox)
+    end
+end)
+
+pcall(function()
+    if ReplicatedStorage:FindFirstChild("Common") and ReplicatedStorage.Common:FindFirstChild("Physics") then
+        PhysicsMod = requireSafe(ReplicatedStorage.Common.Physics)
+    end
+end)
+
+pcall(function()
+    if ReplicatedStorage:FindFirstChild("Configuration") and ReplicatedStorage.Configuration:FindFirstChild("Game") then
+        GameConfig = requireSafe(ReplicatedStorage.Configuration.Game)
+    end
+end)
+
+pcall(function()
+    if ReplicatedStorage:FindFirstChild("Tools") and ReplicatedStorage.Tools:FindFirstChild("Sound") then
+        SoundTool = requireSafe(ReplicatedStorage.Tools.Sound)
+    end
+end)
+
+pcall(function()
+    if ReplicatedStorage:FindFirstChild("Content") then
+        if ReplicatedStorage.Content:FindFirstChild("Effect") then
+            EffectMod = requireSafe(ReplicatedStorage.Content.Effect)
+        end
+        if ReplicatedStorage.Content:FindFirstChild("Ability") then
+            AbilityMod = requireSafe(ReplicatedStorage.Content.Ability)
+        end
+    end
+end)
+
+pcall(function()
+    if ReplicatedStorage:FindFirstChild("Packages") and ReplicatedStorage.Packages:FindFirstChild("Knit") then
+        KnitMod = requireSafe(ReplicatedStorage.Packages.Knit)
+        if KnitMod and type(KnitMod.GetController) == "function" then
+            local okGC, gcCtrl = pcall(withNormalIdentity, KnitMod.GetController, "GameController")
+            if okGC and gcCtrl then
+                GameControllerMod = gcCtrl
+            end
+            local okML, mlCtrl = pcall(withNormalIdentity, KnitMod.GetController, "MouseLockController")
+            if okML and mlCtrl then
+                MouseLockControllerMod = mlCtrl
+            end
+            local okBC, bcCtrl = pcall(withNormalIdentity, KnitMod.GetController, "BallController")
+            if okBC and bcCtrl then
+                BallControllerMod = bcCtrl
+            end
+        end
+    end
+end)
+
+pcall(function()
+    local bcFolder = ReplicatedFirst:FindFirstChild("Controllers")
+        and ReplicatedFirst.Controllers:FindFirstChild("BallController")
+    if bcFolder and bcFolder:FindFirstChild("Ball") then
+        BallClassMod = requireSafe(bcFolder.Ball)
+    end
+end)
+
+pcall(function()
+    if ReplicatedFirst:FindFirstChild("Components") and ReplicatedFirst.Components:FindFirstChild("Flash") then
+        FlashMod = requireSafe(ReplicatedFirst.Components.Flash)
+    end
+end)
+
+pcall(function()
+    local gc = ReplicatedFirst:FindFirstChild("Controllers")
+        and ReplicatedFirst.Controllers:FindFirstChild("GameController")
+    if gc then
+        if gc:FindFirstChild("Handlers") then
+            HandlersMod = requireSafe(gc.Handlers)
+        end
+        local moveFolder = gc:FindFirstChild("Actions") and gc.Actions:FindFirstChild("Move")
+        if moveFolder then
+            local doMove = moveFolder:FindFirstChild("DoMove")
+            if doMove then
+                if doMove:FindFirstChild("ClientHitbox") then
+                    ClientHitboxMod = requireSafe(doMove.ClientHitbox)
+                end
+                if doMove:FindFirstChild("StyleSpecial") then
+                    StyleSpecialMod = requireSafe(doMove.StyleSpecial)
+                end
+            end
+            local jumpModule = moveFolder:FindFirstChild("Jump")
+            if jumpModule then
+                JumpMod = requireSafe(jumpModule)
+                if jumpModule:FindFirstChild("Physics") then
+                    JumpPhysicsMod = requireSafe(jumpModule.Physics)
+                end
+                if jumpModule:FindFirstChild("Validation") then
+                    JumpValidationMod = requireSafe(jumpModule.Validation)
+                end
+            end
+        end
+    end
+end)
+
+-- ============================================================================
+-- 2. True Ball Physical Hitbox Sphere (CollectionService "Ball" Tag)
+-- ============================================================================
+local COLOR_OUT_OF_RANGE = Color3.fromRGB(0, 210, 255) -- Cyan when out of range
+local COLOR_IN_RANGE     = Color3.fromRGB(0, 255, 110) -- Bright green as soon as you can hit it!
+
+local function getSphereDiameter()
+    if not Config.Enabled then
+        return 2.5
+    end
+    return math.clamp(Config.SphereDiameter, 4.0, 60.0)
+end
+
+local function isCharacterInsideSphere(ballPos, diameter)
+    local char = LocalPlayer.Character
+    local root = char and char.PrimaryPart
+    if not root then
+        return false, math.huge
+    end
+    local dist = (ballPos - root.Position).Magnitude
+    local radius = diameter * 0.5
+    return dist <= (radius + 0.5), dist
+end
+
+local function getBallSphereTransparency()
+    local vis = math.clamp(tonumber(Config.BallSphereVisibility) or 0.25, 0, 1)
+    return 1.0 - vis
+end
+
+local function updateBallExpanderPart(ballModel, expanderPart)
+    if not (ballModel and ballModel.Parent and expanderPart and expanderPart.Parent) then
+        return
+    end
+    local primary = ballModel.PrimaryPart or ballModel:FindFirstChildWhichIsA("BasePart")
+    if not primary then
+        return
+    end
+
+    local diameter = getSphereDiameter()
+    expanderPart.Size = Vector3.new(diameter, diameter, diameter)
+    expanderPart.CFrame = primary.CFrame
+    expanderPart.CanQuery = Config.Enabled
+
+    local vis = math.clamp(tonumber(Config.BallSphereVisibility) or 0.25, 0, 1)
+    if Config.Enabled and Config.ShowBallVisual and vis > 0 then
+        local inRange = isCharacterInsideSphere(primary.Position, diameter)
+        expanderPart.Transparency = 1.0 - vis
+        expanderPart.Color = inRange and COLOR_IN_RANGE or COLOR_OUT_OF_RANGE
+    else
+        expanderPart.Transparency = 1
+    end
+end
+
+local function attachExpanderToBall(ballModel)
+    if not (ballModel and ballModel:IsA("Model")) then
+        return
+    end
+    if BallExpanderParts[ballModel] and BallExpanderParts[ballModel].Parent then
+        return
+    end
+
+    local primary = ballModel.PrimaryPart or ballModel:FindFirstChildWhichIsA("BasePart")
+    if not primary then
+        task.spawn(function()
+            local waited = 0
+            while ballModel.Parent and not (ballModel.PrimaryPart or ballModel:FindFirstChildWhichIsA("BasePart")) and waited < 2 do
+                waited = waited + task.wait()
+            end
+            if ballModel.Parent then
+                attachExpanderToBall(ballModel)
+            end
+        end)
+        return
+    end
+
+    local part = Instance.new("Part")
+    part.Name = "YDX_BallHitbox"
+    part.Shape = Enum.PartType.Ball
+    local diameter = getSphereDiameter()
+    part.Size = Vector3.new(diameter, diameter, diameter)
+    part.CFrame = primary.CFrame
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanTouch = false
+    part.CanQuery = Config.Enabled
+    part.Massless = true
+    part.CastShadow = false
+    part.Material = Enum.Material.ForceField
+    part.Color = COLOR_OUT_OF_RANGE
+    part.Transparency = (Config.Enabled and Config.ShowBallVisual) and getBallSphereTransparency() or 1
+    part.Parent = ballModel
+
+    BallExpanderParts[ballModel] = part
+end
+
+for _, ball in ipairs(CollectionService:GetTagged("Ball")) do
+    attachExpanderToBall(ball)
+end
+
+table.insert(Connections, CollectionService:GetInstanceAddedSignal("Ball"):Connect(function(inst)
+    attachExpanderToBall(inst)
+end))
+
+table.insert(Connections, CollectionService:GetInstanceRemovedSignal("Ball"):Connect(function(inst)
+    local part = BallExpanderParts[inst]
+    if part then
+        pcall(function() part:Destroy() end)
+        BallExpanderParts[inst] = nil
+    end
+end))
+
+-- ============================================================================
+-- 3. Move Hitbox Calibration (Locks MovePart to Character Center for 100% Accuracy)
+-- ============================================================================
+local OriginalHitboxGet = HitboxMod and HitboxMod.get
+local OriginalClientHitboxNew = ClientHitboxMod and ClientHitboxMod.new
+local OriginalComputeSpecialHitbox = StyleSpecialMod and StyleSpecialMod.computeSpecialHitboxParams
+
+local PROBE_SIZE = Vector3.new(1, 1, 1)
+local ZERO_OFFSET = CFrame.new(0, 0, 0)
+
+local function flushCachedHitbox()
+    if ClientHitboxMod then
+        ClientHitboxMod._cachedHitbox = nil
+    end
+    if GameConfig then
+        GameConfig._DebugHitboxes = Config.Enabled and Config.ShowMoveHitbox or false
+    end
+end
+
+if HitboxMod and type(OriginalHitboxGet) == "function" then
+    HitboxMod.get = function(params, ...)
+        local res = withNormalIdentity(OriginalHitboxGet, params, ...)
+        if not (Config.Enabled and type(res) == "table" and typeof(res.Size) == "Vector3") then
+            return res
+        end
+
+        local cloned = table.clone(res)
+        if Config.TrueSphereMode then
+            cloned.Size = PROBE_SIZE
+            cloned.Offset = ZERO_OFFSET
+            if type(res.Custom) == "table" then
+                cloned.Custom = table.clone(res.Custom)
+                cloned.Custom.AdjustBoundsLocal = function()
+                    return ZERO_OFFSET, PROBE_SIZE
+                end
+            end
+        end
+
+        return cloned
+    end
+end
+
+if StyleSpecialMod and type(OriginalComputeSpecialHitbox) == "function" then
+    StyleSpecialMod.computeSpecialHitboxParams = function(moveName, ...)
+        local size, offset, tilt = withNormalIdentity(OriginalComputeSpecialHitbox, moveName, ...)
+        if Config.Enabled and Config.TrueSphereMode then
+            if size ~= nil then
+                size = PROBE_SIZE
+            end
+            if offset ~= nil then
+                offset = Vector3.new(0, 0, 0)
+            end
+            if tilt ~= nil then
+                tilt = 0
+            end
+        end
+        return size, offset, tilt
+    end
+end
+
+if ClientHitboxMod and type(OriginalClientHitboxNew) == "function" then
+    ClientHitboxMod.new = function(opts, ...)
+        if Config.Enabled and Config.TrueSphereMode and type(opts) == "table" then
+            opts = table.clone(opts)
+            opts.HitboxSize = PROBE_SIZE
+            opts.HitboxOffset = Vector3.new(0, 0, 0)
+            opts.SpeedFactor = 0
+            opts.TiltFactor = 0
+        end
+        if GameConfig then
+            GameConfig._DebugHitboxes = Config.Enabled and Config.ShowMoveHitbox or false
+        end
+        return withNormalIdentity(OriginalClientHitboxNew, opts, ...)
+    end
+end
+
+-- ============================================================================
+-- 4. Hook Physics.canInteract (Matches Exact Sphere Radius!)
+-- ============================================================================
+local OriginalCanInteract = PhysicsMod and PhysicsMod.canInteract
+
+if PhysicsMod and type(OriginalCanInteract) == "function" then
+    PhysicsMod.canInteract = function(player, moveName, ballPos, ...)
+        if Config.Enabled and player == LocalPlayer then
+            if Config.TrueSphereMode then
+                if typeof(ballPos) == "Vector3" then
+                    local inside = isCharacterInsideSphere(ballPos, getSphereDiameter())
+                    return inside
+                end
+            end
+        end
+
+        local ok = withNormalIdentity(OriginalCanInteract, player, moveName, ballPos, ...)
+        if ok then
+            return true
+        end
+
+        if Config.Enabled and Config.BypassCanInteract and player == LocalPlayer then
+            if typeof(ballPos) == "Vector3" then
+                local inside = isCharacterInsideSphere(ballPos, getSphereDiameter())
+                if inside then
+                    return true
+                end
+            end
+        end
+
+        return ok
+    end
+end
+
+flushCachedHitbox()
+
+-- ============================================================================
+-- 5. LEAD FEET (100% Exact Implementation from LeadFeet.rbxm + LeadFeetFX.luau)
+-- ============================================================================
+-- Decompiled LeadFeetFX.luau:
+--   Effect:Play("Particle")({ Name = "LeadFeetVFX", Parent = p2.Player.Character.PrimaryPart })
+--   Sound.fromName("LeadFeet")({ Parent = p2.Player.Character.PrimaryPart })
+-- Decompiled LeadFeet.OnActivation:
+--   u2.IsBusy(false)
+--   Effect:Play("LeadFeetFX")({ Player = p5 })
+--   u3.stop() -- Jump.stop()
+--   u2.IsBusy(true)
+--   Heartbeat loop until Humanoid.FloorMaterial ~= Enum.Material.Air or timeout:
+--     PrimaryPart.AssemblyLinearVelocity = Vector3.new(X, math.max(Y + (-10000) * dt, -300), Z)
+--   On land: u2.IsBusy(false), u7:Disconnect()
+-- ============================================================================
+local lastLeadFeetTime = 0
+local activeLeadFeetConn = nil
+local isBindingLeadFeetKey = false
+
+local function isPlayerInAir()
+    local char = LocalPlayer.Character
+    if not char then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local root = char.PrimaryPart or char:FindFirstChild("HumanoidRootPart")
+    if not (hum and root) then return false end
+
+    if hum.FloorMaterial == Enum.Material.Air then
+        return true
+    end
+    if char:GetAttribute("Jumping") == true then
+        return true
+    end
+    if HandlersMod and HandlersMod.States and type(HandlersMod.States.IsJumping) == "function" then
+        local ok, jumping = pcall(HandlersMod.States.IsJumping)
+        if ok and jumping then
+            return true
+        end
+    end
+    if JumpMod and JumpMod._CachedContext ~= nil then
+        return true
+    end
+    return false
+end
+
+local function setGameBusy(state)
+    pcall(function()
+        withNormalIdentity(function()
+            if GameControllerMod and type(GameControllerMod.IsBusy) == "function" then
+                GameControllerMod.IsBusy(state)
+            elseif HandlersMod and HandlersMod.States and type(HandlersMod.States.IsBusy) == "function" then
+                HandlersMod.States.IsBusy(state)
+            end
+        end)
+    end)
+end
+
+local function playExactLeadFeetFX(targetPlayer, char, root, isLocalTrigger)
+    if not (targetPlayer and char and root) then
+        return
+    end
+
+    -- 1. Try Effect:Play("LeadFeetFX") or Effect:Play("LeadFeet") AND verify if it actually spawned LeadFeetVFX
+    local beforeChildren = #root:GetChildren()
+    local playedFX = false
+    pcall(function()
+        withNormalIdentity(function()
+            if EffectMod and type(EffectMod.Play) == "function" then
+                for _, effName in ipairs({ "LeadFeetFX", "LeadFeet" }) do
+                    local okF, fn = pcall(EffectMod.Play, EffectMod, effName)
+                    if okF and type(fn) == "function" then
+                        pcall(fn, { Player = targetPlayer, Character = char, Parent = root })
+                        if #root:GetChildren() > beforeChildren or root:FindFirstChild("LeadFeetVFX") then
+                            playedFX = true
+                            break
+                        end
+                    end
+                end
+            end
+        end)
+    end)
+
+    -- 2. If LeadFeetFX didn't spawn LeadFeetVFX on root, run the exact inner body of LeadFeetFX.luau:
+    --    Effect:Play("Particle")({ Name = "LeadFeetVFX", Parent = root })
+    --    Sound.fromName("LeadFeet")({ Parent = root })
+    if not playedFX then
+        local emittedParticle = false
+        local beforeParticle = #root:GetChildren()
+        pcall(function()
+            withNormalIdentity(function()
+                if EffectMod and type(EffectMod.Play) == "function" then
+                    local okP, fnP = pcall(EffectMod.Play, EffectMod, "Particle")
+                    if okP and type(fnP) == "function" then
+                        pcall(fnP, {
+                            Name = "LeadFeetVFX",
+                            Parent = root
+                        })
+                        if #root:GetChildren() > beforeParticle or root:FindFirstChild("LeadFeetVFX") then
+                            emittedParticle = true
+                        end
+                    end
+                end
+            end)
+        end)
+
+        -- Direct clone fallback from ReplicatedStorage.Assets.Effects.LeadFeetVFX if Effect:Play("Particle") didn't attach it
+        if not emittedParticle then
+            pcall(function()
+                withNormalIdentity(function()
+                    local assets = ReplicatedStorage:FindFirstChild("Assets")
+                    local effects = assets and assets:FindFirstChild("Effects")
+                    local vfxTemplate = effects and effects:FindFirstChild("LeadFeetVFX")
+                    if vfxTemplate then
+                        local clone = vfxTemplate:Clone()
+                        if clone:IsA("BasePart") then
+                            clone.CFrame = root.CFrame
+                            clone.Anchored = false
+                            clone.CanCollide = false
+                            clone.CanQuery = false
+                            clone.Massless = true
+                            local weld = Instance.new("WeldConstraint")
+                            weld.Part0 = root
+                            weld.Part1 = clone
+                            weld.Parent = clone
+                        end
+                        clone.Parent = root
+                        for _, desc in ipairs(clone:GetDescendants()) do
+                            if desc:IsA("ParticleEmitter") then
+                                local emitCount = desc:GetAttribute("EmitCount") or 1
+                                local emitDelay = desc:GetAttribute("EmitDelay")
+                                if emitDelay and emitDelay > 0 then
+                                    task.delay(emitDelay, function()
+                                        if desc.Parent then
+                                            desc:Emit(emitCount)
+                                        end
+                                    end)
+                                else
+                                    desc:Emit(emitCount)
+                                end
+                            end
+                        end
+                        Debris:AddItem(clone, 2.5)
+                    end
+                end)
+            end)
+        end
+
+        pcall(function()
+            withNormalIdentity(function()
+                if SoundTool and type(SoundTool.fromName) == "function" then
+                    local okS, fnS = pcall(SoundTool.fromName, "LeadFeet")
+                    if okS and type(fnS) == "function" then
+                        pcall(fnS, { Parent = root })
+                    end
+                end
+            end)
+        end)
+    end
+
+    -- 3. Only trigger screen Flash + CameraShake for the local player who pressed Lead Feet
+    if isLocalTrigger then
+        pcall(function()
+            withNormalIdentity(function()
+                if FlashMod and type(FlashMod) == "function" then
+                    pcall(FlashMod)
+                end
+                if EffectMod and type(EffectMod.Play) == "function" then
+                    EffectMod:Play("CameraShake")({
+                        Amplitude = 0.3,
+                        Frequency = 5,
+                        FadeInTime = 0.1,
+                        FadeOutTime = 1,
+                        PositionInfluence = Vector3.new(1, 1, 1),
+                        RotationInfluence = Vector3.new(1, 1, 1)
+                    })
+                end
+            end)
+        end)
+    end
+end
+
+-- ============================================================================
+-- P2P + INSTANT POSITION/VELOCITY SYNC (Everyone sees & hears Lead Feet!)
+-- ============================================================================
+local localLeadFeetSeq = 0
+local peerLeadFeetLastSeq = {}      -- [uidStr] = number
+local peerLeadFeetLastTrigger = {}  -- [Player] = os.clock()
+local peerPhysicsState = {}         -- [Player] = { lastY, lastTime, smoothedVelY, airborneFrames, maxAirY }
+
+local function triggerPeerLeadFeetFX(peerPlayer)
+    if not peerPlayer or peerPlayer == LocalPlayer then
+        return
+    end
+    local now = os.clock()
+    if peerLeadFeetLastTrigger[peerPlayer] and (now - peerLeadFeetLastTrigger[peerPlayer]) < 0.35 then
+        return
+    end
+    local char = peerPlayer.Character
+    local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+    if not (char and root) then
+        return
+    end
+    peerLeadFeetLastTrigger[peerPlayer] = now
+    playExactLeadFeetFX(peerPlayer, char, root, false)
+end
+
+local function broadcastLeadFeetP2P()
+    localLeadFeetSeq = localLeadFeetSeq + 1
+    if type(httpRequest) ~= "function" then
+        return
+    end
+    local seq = localLeadFeetSeq
+    task.spawn(function()
+        local payload = HttpService:JSONEncode({
+            uid = tostring(LocalPlayer.UserId),
+            lfSeq = seq
+        })
+        pcall(httpRequest, {
+            Url = P2P_LEADFEET_URL,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "text/plain",
+                ["Title"] = "VBLLF",
+                ["Priority"] = "default"
+            },
+            Body = payload
+        })
+    end)
+end
+
+-- 1. Zero-latency replicated position delta + velocity detector:
+--    NOTE: Roblox's character replicator does NOT reliably replicate sudden AssemblyLinearVelocity
+--    spikes on remote characters (remote AssemblyLinearVelocity.Y often stays near 0 or lags behind
+--    CFrame interpolation). So we compute the true vertical speed `dY / dt` directly from
+--    `root.Position.Y` across frames, AND check `AssemblyLinearVelocity.Y`!
+--    In VBL, a normal jump fall reaches at most ~-75 to -88 studs/sec.
+--    Lead Feet pulls the character down at -150 to -300 studs/sec (or drops them from mid-air to the floor in <0.12s).
+table.insert(Connections, RunService.Heartbeat:Connect(function(dt)
+    local now = os.clock()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local char = p.Character
+            local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if char and root and hum then
+                local curY = root.Position.Y
+                local st = peerPhysicsState[p]
+                if not st then
+                    st = {
+                        lastY = curY,
+                        lastTime = now,
+                        prevVelY = 0,
+                        airStartTime = 0,
+                        peakAirY = curY,
+                        wasInAir = false
+                    }
+                    peerPhysicsState[p] = st
+                else
+                    local elapsed = now - st.lastTime
+                    if elapsed >= 0.015 then
+                        local posVelY = (curY - st.lastY) / elapsed
+                        local propVelY = root.AssemblyLinearVelocity.Y
+                        local effectiveVelY = math.min(posVelY, propVelY)
+
+                        local inAir = (hum.FloorMaterial == Enum.Material.Air)
+                            or (char:GetAttribute("Jumping") == true)
+                            or (math.abs(posVelY) > 12)
+
+                        if inAir then
+                            if not st.wasInAir then
+                                st.wasInAir = true
+                                st.airStartTime = now
+                                st.peakAirY = curY
+                            elseif curY > st.peakAirY then
+                                st.peakAirY = curY
+                            end
+                        end
+
+                        local dropFromPeak = st.peakAirY - curY
+
+                        -- Condition A: Fast downward velocity detected via CFrame delta OR AssemblyLinearVelocity
+                        -- (Normal VBL gravity fall never exceeds ~-92 studs/sec; Lead Feet hits -115 to -300 studs/sec)
+                        if effectiveVelY <= -110 and st.prevVelY > -105 and dropFromPeak >= 1.8 then
+                            triggerPeerLeadFeetFX(p)
+                        -- Condition B: Sudden mid-air snap to ground (dropped >= 4.5 studs in a very short window right after jumping)
+                        elseif st.wasInAir and dropFromPeak >= 4.2 and posVelY <= -95 then
+                            triggerPeerLeadFeetFX(p)
+                        end
+
+                        if not inAir and math.abs(posVelY) < 3 then
+                            st.wasInAir = false
+                            st.peakAirY = curY
+                        end
+
+                        st.prevVelY = effectiveVelY
+                        st.lastY = curY
+                        st.lastTime = now
+                    end
+                end
+            else
+                peerPhysicsState[p] = nil
+            end
+        end
+    end
+end))
+
+-- 2. P2P network listener via ntfy.sh (guarantees delivery even if a peer slams from very low height where replication is 1 frame)
+if type(httpRequest) == "function" then
+    task.spawn(function()
+        local sinceParam = "10s"
+        while _G.__YDX_VBL_HitboxToken == scriptRunToken do
+            local ok, resp = pcall(httpRequest, {
+                Url = P2P_LEADFEET_URL .. "/json?poll=1&since=" .. sinceParam,
+                Method = "GET"
+            })
+            if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+                for line in resp.Body:gmatch("[^\r\n]+") do
+                    local okLine, env = pcall(function()
+                        return HttpService:JSONDecode(line)
+                    end)
+                    if okLine and type(env) == "table" then
+                        if env.id then
+                            sinceParam = tostring(env.id)
+                        end
+                        if env.event == "message" and type(env.message) == "string" then
+                            local okMsg, msgData = pcall(function()
+                                return HttpService:JSONDecode(env.message)
+                            end)
+                            if okMsg and type(msgData) == "table" and msgData.uid and msgData.lfSeq then
+                                local uidStr = tostring(msgData.uid)
+                                local seq = tonumber(msgData.lfSeq) or 0
+                                if uidStr ~= tostring(LocalPlayer.UserId) and seq > (peerLeadFeetLastSeq[uidStr] or 0) then
+                                    peerLeadFeetLastSeq[uidStr] = seq
+                                    local peerPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+                                    if peerPlayer then
+                                        triggerPeerLeadFeetFX(peerPlayer)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            task.wait(0.6)
+        end
+    end)
+end
+
+local function activateLeadFeet()
+    if not Config.LeadFeetEnabled then
+        return
+    end
+    local now = os.clock()
+    if now - lastLeadFeetTime < Config.LeadFeetCooldown then
+        return
+    end
+    if not isPlayerInAir() then
+        return
+    end
+
+    local char = LocalPlayer.Character
+    local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (char and root and hum) then
+        return
+    end
+
+    lastLeadFeetTime = now
+
+    if activeLeadFeetConn then
+        pcall(function() activeLeadFeetConn:Disconnect() end)
+        activeLeadFeetConn = nil
+    end
+
+    -- Exact replica of ReplicatedStorage.Content.Ability.LeadFeet.OnActivation:
+    setGameBusy(false)
+
+    -- 1. Play LeadFeetFX locally & broadcast via P2P so everyone using the script sees & hears it!
+    playExactLeadFeetFX(LocalPlayer, char, root, true)
+    broadcastLeadFeetP2P()
+
+    -- 2. Stop Jump controller loop immediately (`u3.stop()`) so Jump.Physics stops overriding AssemblyLinearVelocity!
+    pcall(function()
+        withNormalIdentity(function()
+            if JumpMod and type(JumpMod.stop) == "function" then
+                JumpMod.stop()
+            end
+        end)
+    end)
+
+    setGameBusy(true)
+
+    local endTime = os.clock() + (Config.LeadFeetDuration or 2.0)
+    local accel = Config.LeadFeetAcceleration or -10000
+    local termVel = -math.abs(Config.LeadFeetTerminalVelocity or -300)
+
+    -- Apply first-frame downward impulse immediately so there's zero frame delay
+    local initVel = root.AssemblyLinearVelocity
+    local firstY = math.max(initVel.Y + accel * (1 / 60), termVel)
+    root.AssemblyLinearVelocity = Vector3.new(initVel.X, firstY, initVel.Z)
+
+    -- 3. Exact Heartbeat loop from LeadFeet.OnActivation (lines 48-61):
+    activeLeadFeetConn = RunService.Heartbeat:Connect(function(dt)
+        if not (char.Parent and root.Parent and hum.Parent) then
+            setGameBusy(false)
+            if activeLeadFeetConn then
+                activeLeadFeetConn:Disconnect()
+                activeLeadFeetConn = nil
+            end
+            return
+        end
+
+        local timedOut = endTime <= os.clock()
+        if hum.FloorMaterial ~= Enum.Material.Air or timedOut then
+            setGameBusy(false)
+            if activeLeadFeetConn then
+                activeLeadFeetConn:Disconnect()
+                activeLeadFeetConn = nil
+            end
+            return
+        end
+
+        local curVel = root.AssemblyLinearVelocity
+        local nextY = math.max(curVel.Y + accel * dt, termVel)
+        root.AssemblyLinearVelocity = Vector3.new(curVel.X, nextY, curVel.Z)
+    end)
+end
+
+-- ============================================================================
+-- 5B. FREE SHIFTLOCK + INSTANT JUMP SNAP TO MOUSE
+-- ============================================================================
+-- Behavior when Config.FreeShiftLockEnabled == true:
+--   * While ShiftLock (Trava Shift / MouseLock) is active on the ground:
+--     The camera stays locked to the mouse as usual, but the character does NOT
+--     follow the mouse (UserGameSettings.RotationType is forced to MovementRelative
+--     and AutoRotate stays true on the ground, just like when ShiftLock is off).
+--   * The exact instant you JUMP while ShiftLock is active:
+--     Your character snaps 100% instantaneously to face the camera/mouse look
+--     direction (`CFrame.Angles(0, camYaw, 0)`) and stays locked in that
+--     direction throughout the jump so your Spike / Block / Set aims directly
+--     where your mouse was pointing!
+-- ============================================================================
+local isBindingFreeShiftKey = false
+local wasInJumpLastFrame = false
+local lockedAirYaw = nil
+local OriginalEnterJumpState = JumpValidationMod and JumpValidationMod.enterJumpState
+
+local function isShiftLockActive()
+    if MouseLockControllerMod and type(MouseLockControllerMod.Enabled) == "function" then
+        local ok, enabled = pcall(withNormalIdentity, MouseLockControllerMod.Enabled)
+        if ok and type(enabled) == "boolean" then
+            return enabled
+        end
+    end
+    if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        return true
+    end
+    if UserGameSettings and UserGameSettings.RotationType == Enum.RotationType.CameraRelative then
+        return true
+    end
+    return false
+end
+
+local function getCameraFlatYaw()
+    local cam = workspace.CurrentCamera
+    if not cam then
+        return nil
+    end
+    local look = cam.CFrame.LookVector
+    local flat = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude < 0.001 then
+        local _, y, _ = cam.CFrame.Rotation:ToOrientation()
+        return y
+    end
+    return math.atan2(-flat.X, -flat.Z)
+end
+
+local function snapCharacterToCameraYaw(yawOverride)
+    local char = LocalPlayer.Character
+    local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+    if not root then
+        return nil
+    end
+    local yaw = yawOverride or getCameraFlatYaw()
+    if not yaw then
+        return nil
+    end
+    local rot = CFrame.Angles(0, yaw, 0)
+    root.CFrame = CFrame.new(root.Position) * rot
+    if JumpMod and JumpMod._CachedContext and JumpMod._CachedContext.State then
+        JumpMod._CachedContext.State.CameraDirection = rot
+    end
+    return yaw
+end
+
+if JumpValidationMod and type(OriginalEnterJumpState) == "function" then
+    JumpValidationMod.enterJumpState = function(ctx, ...)
+        local res = withNormalIdentity(OriginalEnterJumpState, ctx, ...)
+        if Config.FreeShiftLockEnabled and isShiftLockActive() then
+            local yaw = snapCharacterToCameraYaw()
+            lockedAirYaw = yaw
+            wasInJumpLastFrame = true
+            local hum = ctx and ctx.Client and ctx.Client.Humanoid
+                or (LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid"))
+            if hum and not (ctx and ctx.Properties and ctx.Properties.IsRedirect) then
+                hum.AutoRotate = false
+            end
+        end
+        return res
+    end
+end
+
+RunService:BindToRenderStep("YDX_VBL_FreeShiftLock", Enum.RenderPriority.Camera.Value + 2, function()
+    if not Config.FreeShiftLockEnabled then
+        wasInJumpLastFrame = false
+        lockedAirYaw = nil
+        return
+    end
+
+    local char = LocalPlayer.Character
+    local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (char and root and hum) then
+        wasInJumpLastFrame = false
+        lockedAirYaw = nil
+        return
+    end
+
+    local shiftLocked = isShiftLockActive()
+    if not shiftLocked then
+        wasInJumpLastFrame = false
+        lockedAirYaw = nil
+        return
+    end
+
+    -- Keep camera locked in ShiftLock, but stop Roblox's PlayerModule from rotating the character toward the mouse!
+    if UserGameSettings and UserGameSettings.RotationType == Enum.RotationType.CameraRelative then
+        UserGameSettings.RotationType = Enum.RotationType.MovementRelative
+    end
+
+    local jumpingNow = isPlayerInAir()
+    local isDiving = (HandlersMod and HandlersMod.States and type(HandlersMod.States.IsDiving) == "function" and HandlersMod.States.IsDiving()) or false
+
+    if jumpingNow then
+        if not wasInJumpLastFrame then
+            -- Instant transition from ground -> air: snap character immediately to mouse/camera direction!
+            wasInJumpLastFrame = true
+            lockedAirYaw = snapCharacterToCameraYaw()
+        elseif lockedAirYaw then
+            local ctx = JumpMod and JumpMod._CachedContext
+            local isRedirect = ctx and ctx.Properties and ctx.Properties.IsRedirect
+            if not isRedirect then
+                hum.AutoRotate = false
+                root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, lockedAirYaw, 0)
+            end
+        end
+    else
+        wasInJumpLastFrame = false
+        lockedAirYaw = nil
+        -- On the ground: walk/turn freely with WASD without facing the mouse
+        if not isDiving and not char:GetAttribute("IsWatchingCharacter") then
+            hum.AutoRotate = true
+        end
+    end
+end)
+
+table.insert(Connections, UserGameSettings and UserGameSettings:GetPropertyChangedSignal("RotationType"):Connect(function()
+    if Config.FreeShiftLockEnabled and isShiftLockActive() then
+        if UserGameSettings.RotationType == Enum.RotationType.CameraRelative then
+            UserGameSettings.RotationType = Enum.RotationType.MovementRelative
+        end
+    end
+end) or nil)
+
+local function attachCharacterJumpSnapWatcher(char)
+    if not char then return end
+    table.insert(Connections, char:GetAttributeChangedSignal("Jumping"):Connect(function()
+        if Config.FreeShiftLockEnabled and char:GetAttribute("Jumping") == true and isShiftLockActive() then
+            wasInJumpLastFrame = true
+            lockedAirYaw = snapCharacterToCameraYaw()
+        end
+    end))
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+    if hum then
+        table.insert(Connections, hum.StateChanged:Connect(function(_, newState)
+            if Config.FreeShiftLockEnabled and newState == Enum.HumanoidStateType.Jumping and isShiftLockActive() then
+                wasInJumpLastFrame = true
+                lockedAirYaw = snapCharacterToCameraYaw()
+            end
+        end))
+    end
+end
+
+if LocalPlayer.Character then
+    attachCharacterJumpSnapWatcher(LocalPlayer.Character)
+end
+table.insert(Connections, LocalPlayer.CharacterAdded:Connect(attachCharacterJumpSnapWatcher))
+
+-- ============================================================================
+-- 5C. SMOOTH BALL TRAJECTORY PREDICTION & PLAYER HEAD AIM LINES
+-- ============================================================================
+local PRED_MAX_STEPS = 32
+local PRED_STEP_DT = 0.055 -- Simulates up to ~1.76s ahead with smooth curve segments
+
+local visualsContainer = nil
+local visualsOriginPart = nil
+local predAttachments = {}
+local predBeams = {}
+local predLandingOuterRing = nil
+local predLandingInnerDot = nil
+local headAimPool = {}      -- [Player] = { Att0 = Attachment, Att1 = Attachment, Beam = Beam }
+local ballVelHistory = {}   -- [Model] = { lastPos = Vector3, lastTime = number, vel = Vector3 }
+
+local COLOR_PRED_START = Color3.fromRGB(70, 225, 255) -- Soft Sky Cyan
+local COLOR_PRED_END   = Color3.fromRGB(75, 255, 165) -- Soft Mint Green
+local COLOR_AIM_START  = Color3.fromRGB(255, 75, 125) -- Vibrant Coral Rose
+local COLOR_AIM_END    = Color3.fromRGB(255, 210, 115) -- Soft Warm Gold
+
+local function lerpColor3(c0, c1, alpha)
+    alpha = math.clamp(alpha, 0, 1)
+    return Color3.new(
+        c0.R + (c1.R - c0.R) * alpha,
+        c0.G + (c1.G - c0.G) * alpha,
+        c0.B + (c1.B - c0.B) * alpha
+    )
+end
+
+local function ensureVisualsOrigin()
+    local cam = workspace.CurrentCamera or workspace
+    if visualsOriginPart and visualsOriginPart.Parent and visualsContainer and visualsContainer.Parent == cam then
+        return visualsOriginPart
+    end
+
+    if visualsContainer then
+        pcall(function() visualsContainer:Destroy() end)
+    end
+    table.clear(predAttachments)
+    table.clear(predBeams)
+    table.clear(headAimPool)
+
+    visualsContainer = Instance.new("Folder")
+    visualsContainer.Name = "YDX_VBL_Visuals"
+    visualsContainer.Parent = cam
+
+    visualsOriginPart = Instance.new("Part")
+    visualsOriginPart.Name = "YDX_VisualOrigin"
+    visualsOriginPart.Size = Vector3.new(0.1, 0.1, 0.1)
+    visualsOriginPart.CFrame = CFrame.new(0, 0, 0)
+    visualsOriginPart.Anchored = true
+    visualsOriginPart.CanCollide = false
+    visualsOriginPart.CanQuery = false
+    visualsOriginPart.CanTouch = false
+    visualsOriginPart.Massless = true
+    visualsOriginPart.CastShadow = false
+    visualsOriginPart.Transparency = 1
+    visualsOriginPart.Parent = visualsContainer
+
+    for i = 1, PRED_MAX_STEPS + 1 do
+        local att = Instance.new("Attachment")
+        att.Name = "PredAtt_" .. tostring(i)
+        att.Parent = visualsOriginPart
+        predAttachments[i] = att
+    end
+
+    for i = 1, PRED_MAX_STEPS do
+        local alpha0 = (i - 1) / PRED_MAX_STEPS
+        local alpha1 = i / PRED_MAX_STEPS
+        local col0 = lerpColor3(COLOR_PRED_START, COLOR_PRED_END, alpha0)
+        local col1 = lerpColor3(COLOR_PRED_START, COLOR_PRED_END, alpha1)
+
+        local t0 = 0.15 + alpha0 * 0.55
+        local t1 = 0.15 + alpha1 * 0.55
+
+        local beam = Instance.new("Beam")
+        beam.Name = "PredBeam_" .. tostring(i)
+        beam.Attachment0 = predAttachments[i]
+        beam.Attachment1 = predAttachments[i + 1]
+        beam.FaceCamera = true
+        beam.Segments = 1
+        beam.Width0 = 0.24 - (alpha0 * 0.10)
+        beam.Width1 = 0.24 - (alpha1 * 0.10)
+        beam.LightEmission = 0.85
+        beam.LightInfluence = 0
+        beam.Color = ColorSequence.new(col0, col1)
+        beam.Transparency = NumberSequence.new(t0, t1)
+        beam.Enabled = false
+        beam.Parent = visualsOriginPart
+        predBeams[i] = beam
+    end
+
+    -- Sleek landing indicator on the court floor (hollow glowing ring + soft center dot)
+    predLandingOuterRing = Instance.new("CylinderHandleAdornment")
+    predLandingOuterRing.Name = "PredLandingRing"
+    predLandingOuterRing.Adornee = visualsOriginPart
+    predLandingOuterRing.InnerRadius = 1.35
+    predLandingOuterRing.Radius = 1.65
+    predLandingOuterRing.Height = 0.04
+    predLandingOuterRing.Color3 = COLOR_PRED_END
+    predLandingOuterRing.Transparency = 0.20
+    predLandingOuterRing.AlwaysOnTop = false
+    predLandingOuterRing.ZIndex = 1
+    predLandingOuterRing.Visible = false
+    predLandingOuterRing.Parent = visualsContainer
+
+    predLandingInnerDot = Instance.new("CylinderHandleAdornment")
+    predLandingInnerDot.Name = "PredLandingDot"
+    predLandingInnerDot.Adornee = visualsOriginPart
+    predLandingInnerDot.InnerRadius = 0
+    predLandingInnerDot.Radius = 0.32
+    predLandingInnerDot.Height = 0.05
+    predLandingInnerDot.Color3 = Color3.fromRGB(200, 255, 225)
+    predLandingInnerDot.Transparency = 0.25
+    predLandingInnerDot.AlwaysOnTop = false
+    predLandingInnerDot.ZIndex = 1
+    predLandingInnerDot.Visible = false
+    predLandingInnerDot.Parent = visualsContainer
+
+    return visualsOriginPart
+end
+
+local function hideBallPredictionVisuals()
+    for i = 1, #predBeams do
+        if predBeams[i] then
+            predBeams[i].Enabled = false
+        end
+    end
+    if predLandingOuterRing then
+        predLandingOuterRing.Visible = false
+    end
+    if predLandingInnerDot then
+        predLandingInnerDot.Visible = false
+    end
+end
+
+local function hideAllHeadAimLines()
+    for _, entry in pairs(headAimPool) do
+        if entry and entry.Beam then
+            entry.Beam.Enabled = false
+        end
+    end
+end
+
+local function getActiveBallVelocity(ballModel, primaryPart)
+    -- 1. Try reading directly from the game's client Ball wrapper (`BallClassMod.All` / `BallControllerMod.ActiveBalls`)
+    if BallClassMod and type(BallClassMod.All) == "table" then
+        for _, wrapper in pairs(BallClassMod.All) do
+            if type(wrapper) == "table" and wrapper.Ball == ballModel and typeof(wrapper.Velocity) == "Vector3" then
+                if wrapper.Velocity.Magnitude > 0.05 then
+                    return wrapper.Velocity
+                end
+            end
+        end
+    end
+    if BallControllerMod and type(BallControllerMod.ActiveBalls) == "table" then
+        for _, wrapper in pairs(BallControllerMod.ActiveBalls) do
+            if type(wrapper) == "table" and wrapper.Ball == ballModel and typeof(wrapper.Velocity) == "Vector3" then
+                if wrapper.Velocity.Magnitude > 0.05 then
+                    return wrapper.Velocity
+                end
+            end
+        end
+    end
+
+    -- 2. Fallback: frame-to-frame smoothed position derivative
+    local now = os.clock()
+    local curPos = primaryPart.Position
+    local tracker = ballVelHistory[ballModel]
+    if not tracker then
+        ballVelHistory[ballModel] = {
+            lastPos = curPos,
+            lastTime = now,
+            vel = primaryPart.AssemblyLinearVelocity
+        }
+        return primaryPart.AssemblyLinearVelocity
+    end
+
+    local dt = now - tracker.lastTime
+    if dt >= 0.008 then
+        local rawVel = (curPos - tracker.lastPos) / dt
+        if dt < 0.25 and rawVel.Magnitude < 500 then
+            tracker.vel = tracker.vel:Lerp(rawVel, 0.55)
+        else
+            tracker.vel = rawVel
+        end
+        tracker.lastPos = curPos
+        tracker.lastTime = now
+    end
+    return tracker.vel
+end
+
+local function queryFloorHeightAt(pos)
+    if PhysicsMod and type(PhysicsMod.calculateFloorHeight) == "function" then
+        local ok, h = pcall(withNormalIdentity, PhysicsMod.calculateFloorHeight, pos)
+        if ok and type(h) == "number" then
+            return h
+        end
+    end
+    return 0
+end
+
+local function updateBallPredictionVisual()
+    if not Config.BallPredictionEnabled then
+        hideBallPredictionVisuals()
+        return
+    end
+
+    local balls = CollectionService:GetTagged("Ball")
+    if #balls == 0 then
+        hideBallPredictionVisuals()
+        return
+    end
+
+    -- Pick the primary active ball (closest moving ball or first valid ball)
+    local bestBall = nil
+    local bestPrimary = nil
+    local bestVel = nil
+    for _, ballModel in ipairs(balls) do
+        local primary = ballModel.PrimaryPart or ballModel:FindFirstChildWhichIsA("BasePart")
+        if primary then
+            local vel = getActiveBallVelocity(ballModel, primary)
+            if not bestBall or (vel and vel.Magnitude > (bestVel and bestVel.Magnitude or 0)) then
+                bestBall = ballModel
+                bestPrimary = primary
+                bestVel = vel
+            end
+        end
+    end
+
+    if not (bestBall and bestPrimary and bestVel) or bestVel.Magnitude < 2.2 then
+        hideBallPredictionVisuals()
+        return
+    end
+
+    ensureVisualsOrigin()
+
+    local timeScale = ReplicatedStorage:GetAttribute("GlobalTimeScale") or 1
+    local stepDt = PRED_STEP_DT * timeScale
+    local curPos = bestPrimary.Position
+    local curVel = bestVel
+    local ballRadius = math.max(bestPrimary.Size.Y * 0.5, 1.1)
+
+    local points = { curPos }
+    local landingPos = nil
+    local dummyBallCtx = {
+        Ball = bestBall,
+        Velocity = curVel
+    }
+
+    for step = 1, PRED_MAX_STEPS do
+        local nextPos = nil
+        local nextVel = nil
+        local hitDetected = false
+
+        if PhysicsMod and type(PhysicsMod.calculateBallPhysics) == "function" then
+            dummyBallCtx.Velocity = curVel
+            local ok, res = pcall(withNormalIdentity, PhysicsMod.calculateBallPhysics, stepDt, curVel, curPos, dummyBallCtx)
+            if ok and type(res) == "table" and typeof(res.Goal) == "Vector3" and typeof(res.Velocity) == "Vector3" then
+                nextPos = curPos + res.Goal
+                nextVel = res.Velocity
+                if res.Hit then
+                    hitDetected = true
+                end
+            end
+        end
+
+        if not nextPos then
+            -- Smooth parabolic fallback matching Volleyball Legends gravity
+            local grav = Vector3.new(0, -workspace.Gravity * 0.36, 0)
+            nextVel = curVel + grav * stepDt
+            nextPos = curPos + ((curVel + nextVel) * 0.5) * stepDt
+        end
+
+        local floorY = queryFloorHeightAt(nextPos)
+        local floorContactY = floorY + ballRadius
+
+        if nextPos.Y <= floorContactY then
+            local dy = curPos.Y - nextPos.Y
+            local alpha = (dy > 0.0001) and math.clamp((curPos.Y - floorContactY) / dy, 0, 1) or 1
+            local hitPoint = curPos:Lerp(nextPos, alpha)
+            table.insert(points, hitPoint)
+            landingPos = Vector3.new(hitPoint.X, floorY + 0.06, hitPoint.Z)
+            break
+        end
+
+        table.insert(points, nextPos)
+
+        if hitDetected and nextPos.Y <= (floorY + ballRadius + 1.5) then
+            landingPos = Vector3.new(nextPos.X, floorY + 0.06, nextPos.Z)
+            break
+        end
+
+        curPos = nextPos
+        curVel = nextVel
+        if curVel.Magnitude < 1.0 then
+            break
+        end
+    end
+
+    local numSegments = math.min(#points - 1, PRED_MAX_STEPS)
+    if numSegments < 1 then
+        hideBallPredictionVisuals()
+        return
+    end
+
+    for i = 1, numSegments + 1 do
+        predAttachments[i].WorldPosition = points[i]
+    end
+
+    for i = 1, PRED_MAX_STEPS do
+        local beam = predBeams[i]
+        if i <= numSegments then
+            local a0 = (i - 1) / numSegments
+            local a1 = i / numSegments
+            beam.Color = ColorSequence.new(
+                lerpColor3(COLOR_PRED_START, COLOR_PRED_END, a0),
+                lerpColor3(COLOR_PRED_START, COLOR_PRED_END, a1)
+            )
+            beam.Transparency = NumberSequence.new(0.12 + a0 * 0.55, 0.12 + a1 * 0.55)
+            beam.Enabled = true
+        else
+            beam.Enabled = false
+        end
+    end
+
+    if landingPos and predLandingOuterRing and predLandingInnerDot then
+        local ringCF = CFrame.new(landingPos) * CFrame.Angles(math.rad(90), 0, 0)
+        local pulse = 1.0 + 0.08 * math.sin(os.clock() * 7.0)
+        predLandingOuterRing.InnerRadius = 1.30 * pulse
+        predLandingOuterRing.Radius = 1.60 * pulse
+        predLandingOuterRing.CFrame = ringCF
+        predLandingOuterRing.Visible = true
+
+        predLandingInnerDot.CFrame = ringCF
+        predLandingInnerDot.Visible = true
+    else
+        if predLandingOuterRing then predLandingOuterRing.Visible = false end
+        if predLandingInnerDot then predLandingInnerDot.Visible = false end
+    end
+end
+
+local function applyAimBeamStyle(beam)
+    if not beam then return end
+    local vis = math.clamp(tonumber(Config.HeadLookLineVisibility) or 0.85, 0, 1)
+    local thick = math.clamp(tonumber(Config.HeadLookLineThickness) or 0.18, 0.04, 1.0)
+    local baseTrans = 1.0 - vis
+    local midTrans = math.clamp(baseTrans + (1.0 - baseTrans) * 0.25, 0, 1)
+    beam.Width0 = thick
+    beam.Width1 = math.max(0.02, thick * 0.22)
+    beam.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, baseTrans),
+        NumberSequenceKeypoint.new(0.75, midTrans),
+        NumberSequenceKeypoint.new(1, 1.0)
+    })
+end
+
+local function refreshAllAimBeamStyles()
+    for _, entry in pairs(headAimPool) do
+        if entry and entry.Beam then
+            applyAimBeamStyle(entry.Beam)
+        end
+    end
+end
+
+local function getOrCreateHeadAimEntry(player)
+    ensureVisualsOrigin()
+    local entry = headAimPool[player]
+    if entry and entry.Beam and entry.Beam.Parent then
+        return entry
+    end
+
+    local att0 = Instance.new("Attachment")
+    att0.Name = "AimAtt0_" .. tostring(player.UserId)
+    att0.Parent = visualsOriginPart
+
+    local att1 = Instance.new("Attachment")
+    att1.Name = "AimAtt1_" .. tostring(player.UserId)
+    att1.Parent = visualsOriginPart
+
+    local beam = Instance.new("Beam")
+    beam.Name = "AimBeam_" .. tostring(player.UserId)
+    beam.Attachment0 = att0
+    beam.Attachment1 = att1
+    beam.FaceCamera = true
+    beam.Segments = 1
+    beam.LightEmission = 0.90
+    beam.LightInfluence = 0
+    beam.Color = ColorSequence.new(COLOR_AIM_START, COLOR_AIM_END)
+    applyAimBeamStyle(beam)
+    beam.Enabled = false
+    beam.Parent = visualsOriginPart
+
+    entry = {
+        Att0 = att0,
+        Att1 = att1,
+        Beam = beam,
+        SmoothedDir = nil
+    }
+    headAimPool[player] = entry
+    return entry
+end
+
+-- Computes the true whole-body aim/hit direction of a character instead of relying on
+-- the animated Head part (which twists sideways during Spike/Set/Block animations!).
+-- Combines HumanoidRootPart + UpperTorso + LowerTorso horizontal facing vectors so it
+-- always points in the true direction the player's body will hit the ball.
+local function computeCharacterBodyAimDirection(char, root, head)
+    local sumX, sumZ = 0, 0
+
+    local function addPartFlatLook(part, weight)
+        if part and part:IsA("BasePart") then
+            local lv = part.CFrame.LookVector
+            local flat = Vector3.new(lv.X, 0, lv.Z)
+            local mag = flat.Magnitude
+            if mag > 0.001 then
+                sumX = sumX + (flat.X / mag) * weight
+                sumZ = sumZ + (flat.Z / mag) * weight
+            end
+        end
+    end
+
+    -- HumanoidRootPart is the authoritative physics/server hit direction in Volleyball Legends (weight 3.0)
+    -- LowerTorso & UpperTorso/Torso anchor the full body posture (weight 1.25 each)
+    addPartFlatLook(root, 3.0)
+    addPartFlatLook(char:FindFirstChild("LowerTorso"), 1.25)
+    addPartFlatLook(char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"), 1.0)
+
+    local combined = Vector3.new(sumX, 0, sumZ)
+    if combined.Magnitude < 0.001 then
+        local fallback = (root and root.CFrame.LookVector) or (head and head.CFrame.LookVector) or Vector3.new(0, 0, -1)
+        local flatFb = Vector3.new(fallback.X, 0, fallback.Z)
+        if flatFb.Magnitude > 0.001 then
+            return flatFb.Unit
+        end
+        return Vector3.new(0, 0, -1)
+    end
+    return combined.Unit
+end
+
+local function updatePlayerHeadAimLines()
+    local vis = math.clamp(tonumber(Config.HeadLookLineVisibility) or 0.85, 0, 1)
+    if not Config.HeadLookDirectionEnabled or vis <= 0 then
+        hideAllHeadAimLines()
+        return
+    end
+
+    ensureVisualsOrigin()
+    local lineLen = math.clamp(tonumber(Config.HeadLookLineLength) or 22.0, 6.0, 50.0)
+    local activePlayers = {}
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local char = p.Character
+            local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+            local head = char and char:FindFirstChild("Head")
+            local upperTorso = char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local anchorPart = head or upperTorso or root
+            if anchorPart and anchorPart:IsA("BasePart") and (not hum or hum.Health > 0) then
+                activePlayers[p] = true
+                local entry = getOrCreateHeadAimEntry(p)
+                local rawDir = computeCharacterBodyAimDirection(char, root or anchorPart, head)
+                local lookDir = rawDir
+                if entry.SmoothedDir then
+                    -- Fast interpolation so jump snaps are instant, while filtering micro-jitter
+                    if entry.SmoothedDir:Dot(rawDir) < 0.75 then
+                        lookDir = rawDir
+                    else
+                        local lerped = entry.SmoothedDir:Lerp(rawDir, 0.55)
+                        if lerped.Magnitude > 0.001 then
+                            lookDir = lerped.Unit
+                        end
+                    end
+                end
+                entry.SmoothedDir = lookDir
+
+                -- Anchor the line origin cleanly at head/chest height along the body center axis
+                local baseOrigin = (root and (root.Position + Vector3.new(0, 1.45, 0))) or anchorPart.Position
+                local startPos = baseOrigin + lookDir * 0.65
+                local endPos = baseOrigin + lookDir * lineLen
+                entry.Att0.WorldPosition = startPos
+                entry.Att1.WorldPosition = endPos
+                applyAimBeamStyle(entry.Beam)
+                entry.Beam.Enabled = true
+            end
+        end
+    end
+
+    for p, entry in pairs(headAimPool) do
+        if not activePlayers[p] and entry and entry.Beam then
+            entry.Beam.Enabled = false
+        end
+    end
+end
+
+table.insert(Connections, Players.PlayerRemoving:Connect(function(p)
+    local entry = headAimPool[p]
+    if entry then
+        pcall(function() if entry.Beam then entry.Beam:Destroy() end end)
+        pcall(function() if entry.Att0 then entry.Att0:Destroy() end end)
+        pcall(function() if entry.Att1 then entry.Att1:Destroy() end end)
+        headAimPool[p] = nil
+    end
+    peerPhysicsState[p] = nil
+    peerLeadFeetLastTrigger[p] = nil
+end))
+
+-- ============================================================================
+-- 6. Octohook UI Library (Auto-Saving Config + Hitbox + Lead Feet + Jump Shift)
+-- ============================================================================
+local guiParent = (gethui and gethui()) or CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+local oldGui = guiParent:FindFirstChild("YDX_VBL_HitboxGui")
+if oldGui then
+    pcall(function() oldGui:Destroy() end)
+end
+
+if getgenv and getgenv().library and type(getgenv().library.Unload) == "function" then
+    pcall(function() getgenv().library:Unload() end)
+end
+
+-- Clean up any half-drawn objects if a previous Octohook execution crashed mid-window
+if type(cleardrawcache) == "function" then
+    pcall(cleardrawcache)
+end
+
+-- Ensure syn.crypt.base64.decode and syn.request exist on non-Synapse executors (e.g. Potassium)
+do
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local function pureBase64Decode(data)
+        if type(data) ~= "string" then return "" end
+        data = data:gsub("[^" .. b64chars .. "=]", "")
+        return (data:gsub(".", function(x)
+            if x == "=" then return "" end
+            local r, f = "", (b64chars:find(x) - 1)
+            for i = 6, 1, -1 do
+                r = r .. (f % 2 ^ i - f % 2 ^ (i - 1) > 0 and "1" or "0")
+            end
+            return r
+        end):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
+            if #x ~= 8 then return "" end
+            local c = 0
+            for i = 1, 8 do
+                c = c + (x:sub(i, i) == "1" and 2 ^ (8 - i) or 0)
+            end
+            return string.char(c)
+        end))
+    end
+
+    local nativeDecode = (type(crypt) == "table" and (crypt.base64decode or crypt.base64_decode or (type(crypt.base64) == "table" and crypt.base64.decode)))
+        or (type(base64) == "table" and base64.decode)
+        or base64_decode
+        or base64decode
+        or pureBase64Decode
+
+    env.syn = type(env.syn) == "table" and env.syn or {}
+    env.syn.crypt = type(env.syn.crypt) == "table" and env.syn.crypt or {}
+    env.syn.crypt.base64 = type(env.syn.crypt.base64) == "table" and env.syn.crypt.base64 or {}
+    if type(env.syn.crypt.base64.decode) ~= "function" then
+        env.syn.crypt.base64.decode = nativeDecode
+    end
+    if type(env.syn.request) ~= "function" then
+        env.syn.request = httpRequest or function() return { Success = false } end
+    end
+    if type(env.syn.protect_gui) ~= "function" then
+        env.syn.protect_gui = function() end
+    end
+end
+
+local isInitializingUI = true
+
+local OCTOHOOK_SIGNAL_SHIM = [=[
+(function()
+    local Signal = {}
+    Signal.__index = Signal
+    function Signal.new()
+        return setmetatable({ _listeners = {} }, Signal)
+    end
+    function Signal:Connect(fn)
+        local conn = { Connected = true, _fn = fn }
+        table.insert(self._listeners, conn)
+        function conn:Disconnect()
+            self.Connected = false
+            self._fn = nil
+        end
+        return conn
+    end
+    function Signal:Fire(...)
+        local snapshot = table.clone(self._listeners)
+        for _, conn in ipairs(snapshot) do
+            if conn.Connected and conn._fn then
+                task.spawn(conn._fn, ...)
+            end
+        end
+    end
+    function Signal:Wait()
+        local thread = coroutine.running()
+        local c
+        c = self:Connect(function(...)
+            c:Disconnect()
+            task.spawn(thread, ...)
+        end)
+        return coroutine.yield()
+    end
+    function Signal:Destroy()
+        table.clear(self._listeners)
+    end
+    return Signal
+end)()
+]=]
+
+local octoSource = game:HttpGet("https://raw.githubusercontent.com/cueshut/saves/main/octohook%20ui%20lib")
+octoSource = octoSource:gsub(
+    "loadstring%(game:HttpGet%('https://raw%.githubusercontent%.com/Quenty/NevermoreEngine/main/src/signal/src/Shared/Signal%.lua'%)%)%(%)",
+    OCTOHOOK_SIGNAL_SHIM
+)
+
+local library = loadstring(octoSource)({
+    cheatname = "ydx_vbl",
+    gamename = "Volleyball Legends"
+})
+library:init()
+
+local menu = library.NewWindow({
+    title = "YDX | Volleyball Legends [Hitbox + Lead Feet]",
+    size = UDim2.new(0, 525, 0, 565)
+})
+
+-- Tabs
+local MainTab = menu:AddTab("Main")
+local SettingsTab = library:CreateSettingsTab(menu)
+
+-- Sections
+local HitboxSection = MainTab:AddSection("Ball Hitbox Expander", 1)
+local VisualSection = MainTab:AddSection("Hitbox Visuals & Mode", 1)
+local LeadFeetSection = MainTab:AddSection("Lead Feet (Instant Slam)", 2)
+local ShiftLockSection = MainTab:AddSection("Jump ShiftLock (Snap on Jump)", 2)
+
+-- 1. Ball Hitbox Section
+local hitboxToggle = HitboxSection:AddToggle({
+    text = "Ball Hitbox Expander",
+    flag = "vbl_hitbox_enabled",
+    state = Config.Enabled,
+    callback = function(bool)
+        Config.Enabled = bool
+        flushCachedHitbox()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+hitboxToggle:AddBind({
+    text = "Hitbox Expander",
+    flag = "vbl_hitbox_toggle_bind",
+    bind = Enum.KeyCode.H,
+    mode = "toggle",
+    callback = function(bool)
+        if isInitializingUI then return end
+        if hitboxToggle.state ~= bool then
+            hitboxToggle:SetState(bool)
+        end
+    end
+})
+
+local reachSlider = HitboxSection:AddSlider({
+    text = "Hit Reach",
+    flag = "vbl_hitbox_reach",
+    suffix = " studs",
+    min = 2,
+    max = 30,
+    increment = 0.5,
+    value = math.clamp(Config.SphereDiameter * 0.5, 2, 30),
+    callback = function(val)
+        Config.SphereDiameter = math.clamp((tonumber(val) or 11) * 2.0, 4.0, 60.0)
+        flushCachedHitbox()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+HitboxSection:AddToggle({
+    text = "Bypass Physics.canInteract",
+    flag = "vbl_bypass_interact",
+    state = Config.BypassCanInteract,
+    callback = function(bool)
+        Config.BypassCanInteract = bool
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+-- 2. Visuals & Mode Section
+local ballVisToggle = VisualSection:AddToggle({
+    text = "Show Ball Sphere",
+    flag = "vbl_show_ball_visual",
+    state = Config.ShowBallVisual,
+    callback = function(bool)
+        Config.ShowBallVisual = bool
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+ballVisToggle:AddBind({
+    text = "Ball Sphere Visual",
+    flag = "vbl_ball_vis_bind",
+    bind = Enum.KeyCode.V,
+    mode = "toggle",
+    callback = function(bool)
+        if isInitializingUI then return end
+        if ballVisToggle.state ~= bool then
+            ballVisToggle:SetState(bool)
+        end
+    end
+})
+
+VisualSection:AddSlider({
+    text = "Ball Sphere Visibility",
+    flag = "vbl_ball_sphere_vis",
+    suffix = "",
+    min = 0,
+    max = 1,
+    increment = 0.05,
+    value = math.clamp(tonumber(Config.BallSphereVisibility) or 0.25, 0, 1),
+    callback = function(val)
+        Config.BallSphereVisibility = math.clamp(tonumber(val) or 0.25, 0, 1)
+        for ball, part in pairs(BallExpanderParts) do
+            updateBallExpanderPart(ball, part)
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddToggle({
+    text = "Ball Trajectory Predict",
+    flag = "vbl_ball_predict",
+    state = Config.BallPredictionEnabled,
+    callback = function(bool)
+        Config.BallPredictionEnabled = bool
+        if not bool then
+            hideBallPredictionVisuals()
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddToggle({
+    text = "Player Body Aim Lines",
+    flag = "vbl_head_aim_lines",
+    state = Config.HeadLookDirectionEnabled,
+    callback = function(bool)
+        Config.HeadLookDirectionEnabled = bool
+        if not bool then
+            hideAllHeadAimLines()
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddSlider({
+    text = "Aim Line Visibility",
+    flag = "vbl_head_aim_vis",
+    suffix = "",
+    min = 0,
+    max = 1,
+    increment = 0.05,
+    value = math.clamp(tonumber(Config.HeadLookLineVisibility) or 0.85, 0, 1),
+    callback = function(val)
+        Config.HeadLookLineVisibility = math.clamp(tonumber(val) or 0.85, 0, 1)
+        refreshAllAimBeamStyles()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddSlider({
+    text = "Aim Line Thickness",
+    flag = "vbl_head_aim_thick",
+    suffix = " studs",
+    min = 0.05,
+    max = 0.80,
+    increment = 0.05,
+    value = math.clamp(tonumber(Config.HeadLookLineThickness) or 0.18, 0.05, 0.80),
+    callback = function(val)
+        Config.HeadLookLineThickness = math.clamp(tonumber(val) or 0.18, 0.05, 0.80)
+        refreshAllAimBeamStyles()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddSlider({
+    text = "Aim Line Length",
+    flag = "vbl_head_aim_len",
+    suffix = " studs",
+    min = 8,
+    max = 45,
+    increment = 1,
+    value = math.clamp(tonumber(Config.HeadLookLineLength) or 22, 8, 45),
+    callback = function(val)
+        Config.HeadLookLineLength = math.clamp(tonumber(val) or 22, 8, 45)
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddToggle({
+    text = "100% Real Edge (True Sphere)",
+    flag = "vbl_true_sphere_mode",
+    state = Config.TrueSphereMode,
+    callback = function(bool)
+        Config.TrueSphereMode = bool
+        flushCachedHitbox()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+VisualSection:AddToggle({
+    text = "Show Native Move Hitboxes",
+    flag = "vbl_show_move_hitbox",
+    state = Config.ShowMoveHitbox,
+    callback = function(bool)
+        Config.ShowMoveHitbox = bool
+        flushCachedHitbox()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+-- 3. Lead Feet Section
+LeadFeetSection:AddToggle({
+    text = "Enable Lead Feet (Air Slam)",
+    flag = "vbl_leadfeet_enabled",
+    state = Config.LeadFeetEnabled,
+    callback = function(bool)
+        Config.LeadFeetEnabled = bool
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+LeadFeetSection:AddBind({
+    text = "Lead Feet Key",
+    flag = "vbl_leadfeet_key",
+    bind = Config.LeadFeetKey or Config.LeadFeetMouseBtn or Enum.KeyCode.X,
+    mode = "toggle",
+    noindicator = true,
+    keycallback = function(newBind)
+        if typeof(newBind) == "EnumItem" then
+            if newBind.EnumType == Enum.KeyCode then
+                Config.LeadFeetKey = newBind
+                Config.LeadFeetMouseBtn = nil
+            elseif newBind.EnumType == Enum.UserInputType then
+                Config.LeadFeetKey = nil
+                Config.LeadFeetMouseBtn = newBind
+            end
+        elseif newBind == "none" then
+            Config.LeadFeetKey = nil
+            Config.LeadFeetMouseBtn = nil
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end,
+    callback = function()
+        if isInitializingUI then return end
+        if Config.LeadFeetEnabled then
+            activateLeadFeet()
+        end
+    end
+})
+
+LeadFeetSection:AddSlider({
+    text = "Slam Velocity",
+    flag = "vbl_leadfeet_vel",
+    suffix = " st/s",
+    min = 100,
+    max = 600,
+    increment = 25,
+    value = math.clamp(math.abs(Config.LeadFeetTerminalVelocity or 300), 100, 600),
+    callback = function(val)
+        Config.LeadFeetTerminalVelocity = -math.clamp(math.abs(tonumber(val) or 300), 100, 600)
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+-- 4. Jump ShiftLock Section
+local freeShiftToggle = ShiftLockSection:AddToggle({
+    text = "Free ShiftLock + Jump Snap",
+    flag = "vbl_freeshift_enabled",
+    state = Config.FreeShiftLockEnabled,
+    callback = function(bool)
+        Config.FreeShiftLockEnabled = bool
+        if not Config.FreeShiftLockEnabled and UserGameSettings and isShiftLockActive() then
+            pcall(function()
+                UserGameSettings.RotationType = Enum.RotationType.CameraRelative
+            end)
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+            if library and type(library.SendNotification) == "function" then
+                pcall(function()
+                    library:SendNotification("Jump ShiftLock: " .. (bool and "ENABLED" or "DISABLED"), 2)
+                end)
+            end
+        end
+    end
+})
+
+freeShiftToggle:AddBind({
+    text = "Jump ShiftLock",
+    flag = "vbl_freeshift_bind",
+    bind = Config.FreeShiftLockKey or Config.FreeShiftLockMouseBtn or Enum.KeyCode.Z,
+    mode = "toggle",
+    keycallback = function(newBind)
+        if typeof(newBind) == "EnumItem" then
+            if newBind.EnumType == Enum.KeyCode then
+                Config.FreeShiftLockKey = newBind
+                Config.FreeShiftLockMouseBtn = nil
+            elseif newBind.EnumType == Enum.UserInputType then
+                Config.FreeShiftLockKey = nil
+                Config.FreeShiftLockMouseBtn = newBind
+            end
+        elseif newBind == "none" then
+            Config.FreeShiftLockKey = nil
+            Config.FreeShiftLockMouseBtn = nil
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end,
+    callback = function(bool)
+        if isInitializingUI then return end
+        if freeShiftToggle.state ~= bool then
+            freeShiftToggle:SetState(bool)
+        end
+    end
+})
+
+-- Refresh section positions after all options are added (Octohook only recalculates section Y offsets inside tab:UpdateSections())
+pcall(function()
+    HitboxSection:UpdateOptions()
+    VisualSection:UpdateOptions()
+    LeadFeetSection:UpdateOptions()
+    ShiftLockSection:UpdateOptions()
+    MainTab:UpdateSections()
+end)
+
+-- Also allow RightShift to toggle the Octohook menu open/closed (in addition to Octohook's Settings bind)
+table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gp)
+    if gp or UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        if library and type(library.SetOpen) == "function" then
+            library:SetOpen(not library.open)
+            Config.MenuVisible = library.open
+            saveHitboxConfig()
+        end
+    end
+end))
+
+isInitializingUI = false
+flushCachedHitbox()
+
+-- Keep the expander sphere, ball trajectory prediction, and player head aim lines updated every frame
+table.insert(Connections, RunService.RenderStepped:Connect(function()
+    for _, ball in ipairs(CollectionService:GetTagged("Ball")) do
+        local part = BallExpanderParts[ball]
+        if not (part and part.Parent) then
+            attachExpanderToBall(ball)
+            part = BallExpanderParts[ball]
+        end
+        if part then
+            updateBallExpanderPart(ball, part)
+        end
+    end
+    updateBallPredictionVisual()
+    updatePlayerHeadAimLines()
+end))
+
+-- Cleanup handler if re-executed
+_G.YDX_VBL_HitboxCleanup = function()
+    _G.__YDX_VBL_HitboxToken = nil
+    pcall(function()
+        RunService:UnbindFromRenderStep("YDX_VBL_FreeShiftLock")
+    end)
+    if UserGameSettings and isShiftLockActive() then
+        pcall(function()
+            UserGameSettings.RotationType = Enum.RotationType.CameraRelative
+        end)
+    end
+    if JumpValidationMod and OriginalEnterJumpState then
+        JumpValidationMod.enterJumpState = OriginalEnterJumpState
+    end
+    if activeLeadFeetConn then
+        pcall(function() activeLeadFeetConn:Disconnect() end)
+        activeLeadFeetConn = nil
+    end
+    for _, conn in ipairs(Connections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(Connections)
+
+    for _, part in pairs(BallExpanderParts) do
+        pcall(function() part:Destroy() end)
+    end
+    table.clear(BallExpanderParts)
+
+    if visualsContainer then
+        pcall(function() visualsContainer:Destroy() end)
+        visualsContainer = nil
+        visualsOriginPart = nil
+    end
+    table.clear(predAttachments)
+    table.clear(predBeams)
+    table.clear(headAimPool)
+    table.clear(ballVelHistory)
+
+    if HitboxMod and OriginalHitboxGet then
+        HitboxMod.get = OriginalHitboxGet
+    end
+    if ClientHitboxMod and OriginalClientHitboxNew then
+        ClientHitboxMod.new = OriginalClientHitboxNew
+    end
+    if StyleSpecialMod and OriginalComputeSpecialHitbox then
+        StyleSpecialMod.computeSpecialHitboxParams = OriginalComputeSpecialHitbox
+    end
+    if PhysicsMod and OriginalCanInteract then
+        PhysicsMod.canInteract = OriginalCanInteract
+    end
+    if GameConfig then
+        GameConfig._DebugHitboxes = false
+    end
+    if library and type(library.Unload) == "function" then
+        pcall(function() library:Unload() end)
+    end
+end
+
+print("[YDX VBL True Hitbox + Lead Feet + Jump ShiftLock (Octohook UI)] Loaded! Reach:", Config.SphereDiameter * 0.5, "studs")
