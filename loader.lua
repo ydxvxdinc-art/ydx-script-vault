@@ -23,6 +23,7 @@ local SCRIPTS_BY_ID = {
     ["sidespin-unlock"]   = "scripts/sidespin_unlock_all.lua",
     ["towers-unlock"]     = "scripts/towers_unlock_all.lua",
     ["pingapong-unlock"]  = "scripts/pingapong_unlock_all.lua",
+    ["kart-autodrive"]    = "scripts/kart_autodrive.lua",
 }
 
 local PLACE_TO_SCRIPT = {
@@ -91,6 +92,9 @@ local PLACE_TO_SCRIPT = {
     [101010704658437] = "pingapong-unlock",  -- AFK Lobby
     [108891632460750] = "pingapong-unlock",  -- PONG Dev
     [118630959216600] = "pingapong-unlock",  -- Map
+
+    -- Kart Racing
+    [80562843988763]  = "kart-autodrive",    -- Kart Racing
 }
 
 -- Universe GameId fallback (detects any future sub-place created inside the same game universe!)
@@ -106,6 +110,7 @@ local GAME_TO_SCRIPT = {
     [10771094670] = "sidespin-unlock",   -- Sidespin 8 Ball Pool & Sinuca Universe
     [10773001670] = "towers-unlock",     -- Towers of Fortune Universe
     [10768996872] = "pingapong-unlock",  -- PING A PONG Universe
+    [10775131515] = "kart-autodrive",    -- Kart Racing Universe
 }
 
 local forcedId = (getgenv and getgenv().YDX_SCRIPT) or _G.YDX_SCRIPT
