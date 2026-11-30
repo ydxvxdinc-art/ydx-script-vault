@@ -119,6 +119,14 @@ local Config = {
     FreeShiftLockKey = Enum.KeyCode.Z,  -- Default keybind: Z (rebindable in UI to any KeyCode or MouseButton)
     FreeShiftLockMouseBtn = nil,        -- Optional Enum.UserInputType
 
+    -- Power Boosters (0 to 100%, each independently toggleable)
+    SpikePowerEnabled = false,
+    SpikePowerValue = 100,
+    PassPowerEnabled = false,
+    PassPowerValue = 100,
+    BlockPowerEnabled = false,
+    BlockPowerValue = 100,
+
     -- Saved HUD position & visibility
     MenuVisible = true,
     PosXScale = 1,
@@ -154,6 +162,12 @@ local function saveHitboxConfig()
             FreeShiftLockEnabled = Config.FreeShiftLockEnabled,
             FreeShiftLockKeyName = Config.FreeShiftLockKey and Config.FreeShiftLockKey.Name or nil,
             FreeShiftLockMouseBtnName = Config.FreeShiftLockMouseBtn and Config.FreeShiftLockMouseBtn.Name or nil,
+            SpikePowerEnabled = Config.SpikePowerEnabled,
+            SpikePowerValue = Config.SpikePowerValue,
+            PassPowerEnabled = Config.PassPowerEnabled,
+            PassPowerValue = Config.PassPowerValue,
+            BlockPowerEnabled = Config.BlockPowerEnabled,
+            BlockPowerValue = Config.BlockPowerValue,
             MenuVisible = Config.MenuVisible,
             PosXScale = Config.PosXScale,
             PosXOffset = Config.PosXOffset,
@@ -196,6 +210,12 @@ local function loadHitboxConfig()
         if type(data.LeadFeetEnabled) == "boolean" then Config.LeadFeetEnabled = data.LeadFeetEnabled end
         if type(data.LeadFeetTerminalVelocity) == "number" then Config.LeadFeetTerminalVelocity = -math.clamp(math.abs(data.LeadFeetTerminalVelocity), 100, 600) end
         if type(data.FreeShiftLockEnabled) == "boolean" then Config.FreeShiftLockEnabled = data.FreeShiftLockEnabled end
+        if type(data.SpikePowerEnabled) == "boolean" then Config.SpikePowerEnabled = data.SpikePowerEnabled end
+        if type(data.SpikePowerValue) == "number" then Config.SpikePowerValue = math.clamp(data.SpikePowerValue, 0, 100) end
+        if type(data.PassPowerEnabled) == "boolean" then Config.PassPowerEnabled = data.PassPowerEnabled end
+        if type(data.PassPowerValue) == "number" then Config.PassPowerValue = math.clamp(data.PassPowerValue, 0, 100) end
+        if type(data.BlockPowerEnabled) == "boolean" then Config.BlockPowerEnabled = data.BlockPowerEnabled end
+        if type(data.BlockPowerValue) == "number" then Config.BlockPowerValue = math.clamp(data.BlockPowerValue, 0, 100) end
         if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
         if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
         if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
@@ -247,6 +267,10 @@ local SoundTool = nil
 local EffectMod = nil
 local AbilityMod = nil
 local FlashMod = nil
+local StateMod = nil
+local OrchestratorMod = nil
+local DoMoveGameMod = nil
+local BallServiceMod = nil
 local UserGameSettings = nil
 
 pcall(function()
@@ -260,8 +284,13 @@ pcall(function()
 end)
 
 pcall(function()
-    if ReplicatedStorage:FindFirstChild("Common") and ReplicatedStorage.Common:FindFirstChild("Physics") then
-        PhysicsMod = requireSafe(ReplicatedStorage.Common.Physics)
+    if ReplicatedStorage:FindFirstChild("Common") then
+        if ReplicatedStorage.Common:FindFirstChild("Physics") then
+            PhysicsMod = requireSafe(ReplicatedStorage.Common.Physics)
+        end
+        if ReplicatedStorage.Common:FindFirstChild("State") then
+            StateMod = requireSafe(ReplicatedStorage.Common.State)
+        end
     end
 end)
 
@@ -305,6 +334,12 @@ pcall(function()
                 BallControllerMod = bcCtrl
             end
         end
+        if KnitMod and type(KnitMod.GetService) == "function" then
+            local okBS, bsSvc = pcall(withNormalIdentity, KnitMod.GetService, "BallService")
+            if okBS and bsSvc then
+                BallServiceMod = bsSvc
+            end
+        end
     end
 end)
 
@@ -338,6 +373,12 @@ pcall(function()
                 end
                 if doMove:FindFirstChild("StyleSpecial") then
                     StyleSpecialMod = requireSafe(doMove.StyleSpecial)
+                end
+                if doMove:FindFirstChild("Orchestrator") then
+                    OrchestratorMod = requireSafe(doMove.Orchestrator)
+                end
+                if doMove:FindFirstChild("Game") then
+                    DoMoveGameMod = requireSafe(doMove.Game)
                 end
             end
             local jumpModule = moveFolder:FindFirstChild("Jump")
@@ -576,6 +617,238 @@ if PhysicsMod and type(OriginalCanInteract) == "function" then
 end
 
 flushCachedHitbox()
+
+-- ============================================================================
+-- 4B. POWER BOOSTERS (Spike Power, Pass/Set Power, Block Power: 0-100%)
+-- ============================================================================
+local BasePlayerMultipliers = {}
+local isApplyingPowerMultipliers = false
+
+local POWER_ATTR_KEYS = {
+    "SpikePower",
+    "TiltPower",
+    "ServePower",
+    "DrawPower",
+    "BumpPower",
+    "SetPower",
+    "BlockPower",
+    "ParryPower"
+}
+
+local function captureBasePlayerMultipliers()
+    for _, key in ipairs(POWER_ATTR_KEYS) do
+        local attrName = "Multiplier_" .. key
+        local curVal = LocalPlayer:GetAttribute(attrName)
+        if type(curVal) == "number" and BasePlayerMultipliers[key] == nil then
+            BasePlayerMultipliers[key] = curVal
+        elseif BasePlayerMultipliers[key] == nil then
+            BasePlayerMultipliers[key] = 1.0
+        end
+    end
+end
+
+captureBasePlayerMultipliers()
+
+local function getBoostedMultiplierValue(key, baseVal)
+    baseVal = tonumber(baseVal) or BasePlayerMultipliers[key] or 1.0
+    if key == "SpikePower" or key == "TiltPower" or key == "ServePower" or key == "DrawPower" then
+        if Config.SpikePowerEnabled then
+            local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
+            return baseVal * (1.0 + pct * 1.50)
+        end
+    elseif key == "BumpPower" or key == "SetPower" then
+        if Config.PassPowerEnabled then
+            local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
+            return baseVal * (1.0 + pct * 1.50)
+        end
+    elseif key == "BlockPower" or key == "ParryPower" then
+        if Config.BlockPowerEnabled then
+            local pct = math.clamp(tonumber(Config.BlockPowerValue) or 0, 0, 100) / 100.0
+            return baseVal * (1.0 + pct * 1.50)
+        end
+    end
+    return baseVal
+end
+
+local function applyPlayerPowerMultipliers()
+    if isApplyingPowerMultipliers then return end
+    isApplyingPowerMultipliers = true
+    pcall(function()
+        for _, key in ipairs(POWER_ATTR_KEYS) do
+            local attrName = "Multiplier_" .. key
+            local baseVal = BasePlayerMultipliers[key]
+            if type(baseVal) ~= "number" then
+                baseVal = tonumber(LocalPlayer:GetAttribute(attrName)) or 1.0
+                BasePlayerMultipliers[key] = baseVal
+            end
+            local targetVal = getBoostedMultiplierValue(key, baseVal)
+            if LocalPlayer:GetAttribute(attrName) ~= targetVal then
+                LocalPlayer:SetAttribute(attrName, targetVal)
+            end
+        end
+    end)
+    isApplyingPowerMultipliers = false
+end
+
+for _, key in ipairs(POWER_ATTR_KEYS) do
+    local attrName = "Multiplier_" .. key
+    pcall(function()
+        table.insert(Connections, LocalPlayer:GetAttributeChangedSignal(attrName):Connect(function()
+            if isApplyingPowerMultipliers then return end
+            local newServerVal = LocalPlayer:GetAttribute(attrName)
+            if type(newServerVal) == "number" then
+                BasePlayerMultipliers[key] = newServerVal
+                applyPlayerPowerMultipliers()
+            end
+        end))
+    end)
+end
+
+local function getMovePowerPct(moveName)
+    if moveName == "Spike" or moveName == "ServeSpike" then
+        if Config.SpikePowerEnabled then
+            return true, math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
+        end
+    elseif moveName == "Bump" or moveName == "Set" or moveName == "JumpSet" or moveName == "ServeBump" or moveName == "Dive" then
+        if Config.PassPowerEnabled then
+            return true, math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
+        end
+    elseif moveName == "Block" then
+        if Config.BlockPowerEnabled then
+            return true, math.clamp(tonumber(Config.BlockPowerValue) or 0, 0, 100) / 100.0
+        end
+    end
+    return false, 0
+end
+
+local OriginalStateGet = StateMod and StateMod.get
+if StateMod and type(OriginalStateGet) == "function" then
+    StateMod.get = function(inst, category, key, defaultVal, ...)
+        local res = withNormalIdentity(OriginalStateGet, inst, category, key, defaultVal, ...)
+        if inst == LocalPlayer and category == (StateMod.Id and StateMod.Id.Multiplier or "Multiplier") and type(key) == "string" then
+            local baseVal = BasePlayerMultipliers[key] or (type(res) == "number" and res) or (type(defaultVal) == "number" and defaultVal) or 1.0
+            return getBoostedMultiplierValue(key, baseVal)
+        end
+        return res
+    end
+end
+
+local OriginalOrchestratorBuildContext = OrchestratorMod and OrchestratorMod.buildContext
+if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
+    OrchestratorMod.buildContext = function(actionData, chargeVal, powerVal, ...)
+        local ctx = withNormalIdentity(OriginalOrchestratorBuildContext, actionData, chargeVal, powerVal, ...)
+        if type(ctx) == "table" and type(ctx.Move) == "string" then
+            local enabled, pct = getMovePowerPct(ctx.Move)
+            if enabled then
+                local curCharge = tonumber(ctx.Charge) or 0
+                ctx.Charge = math.clamp(math.max(curCharge, pct), 0, 1)
+
+                if ctx.Power ~= nil and type(ctx.Power) == "number" then
+                    ctx.Power = math.clamp(math.max(ctx.Power, pct), 0, 1)
+                end
+
+                if typeof(ctx.MoveDirection) == "Vector3" then
+                    local mDir = ctx.MoveDirection
+                    if mDir.Magnitude > 0.01 then
+                        ctx.MoveDirection = mDir.Unit * math.max(mDir.Magnitude, pct) * (1.0 + pct * 0.75)
+                    elseif pct > 0.05 then
+                        ctx.MoveDirection = Vector3.new(0, 0, -1) * (pct * (1.0 + pct * 0.75))
+                    end
+                end
+
+                if ctx.Move == "Spike" then
+                    ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
+                    if pct >= 0.50 then
+                        ctx.CustomClient.BonusPowerLength = 0.01
+                        ctx.CustomClient.IsPerfectSpike = true
+                        ctx.CustomClient.HoldDuration = math.max(tonumber(ctx.CustomClient.HoldDuration) or 0, 1.5 * pct)
+                    end
+                end
+            end
+        end
+        return ctx
+    end
+end
+
+local OriginalBallServiceInteract = BallServiceMod and BallServiceMod.Interact
+local OriginalBallServiceCreateHitbox = BallServiceMod and BallServiceMod.CreateHitbox
+
+if BallServiceMod and type(OriginalBallServiceCreateHitbox) == "function" then
+    BallServiceMod.CreateHitbox = function(self, payload, ...)
+        if type(payload) == "table" and type(payload.Move) == "string" then
+            local enabled, pct = getMovePowerPct(payload.Move)
+            if enabled then
+                payload = table.clone(payload)
+                local curCharge = tonumber(payload.Charge) or 0
+                payload.Charge = math.clamp(math.max(curCharge, pct), 0, 1)
+            end
+        end
+        return withNormalIdentity(OriginalBallServiceCreateHitbox, self, payload, ...)
+    end
+end
+
+if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
+    BallServiceMod.Interact = function(self, payload, ...)
+        if type(payload) == "table" and type(payload.Move) == "string" then
+            local enabled, pct = getMovePowerPct(payload.Move)
+            if enabled then
+                payload = table.clone(payload)
+                local curCharge = tonumber(payload.Charge) or 0
+                payload.Charge = math.clamp(math.max(curCharge, pct), 0, 1)
+
+                if type(payload.SpecialCharge) == "number" then
+                    payload.SpecialCharge = math.clamp(math.max(payload.SpecialCharge, pct), 0, 1)
+                end
+
+                if typeof(payload.MoveDirection) == "Vector3" then
+                    local mDir = payload.MoveDirection
+                    if mDir.Magnitude > 0.01 then
+                        payload.MoveDirection = mDir.Unit * math.max(mDir.Magnitude, pct) * (1.0 + pct * 0.75)
+                    elseif pct > 0.05 then
+                        payload.MoveDirection = Vector3.new(0, 0, -1) * (pct * (1.0 + pct * 0.75))
+                    end
+                end
+
+                if typeof(payload.TiltDirection) == "Vector3" then
+                    local tDir = payload.TiltDirection
+                    local flatTilt = Vector3.new(tDir.X, 0, tDir.Z)
+                    local char = LocalPlayer.Character
+                    local look = (typeof(payload.LookVector) == "Vector3" and payload.LookVector)
+                        or (char and char:GetPivot().LookVector)
+                        or Vector3.new(0, 0, -1)
+                    local flatLook = Vector3.new(look.X, 0, look.Z)
+                    if flatLook.Magnitude > 0.001 then
+                        flatLook = flatLook.Unit
+                    else
+                        flatLook = Vector3.new(0, 0, -1)
+                    end
+
+                    local scale = 1.0 + pct * 0.85
+                    local boostedFlat
+                    if flatTilt.Magnitude > 0.01 then
+                        boostedFlat = flatTilt.Unit * math.max(flatTilt.Magnitude, pct) * scale
+                    else
+                        boostedFlat = flatLook * (pct * scale)
+                    end
+                    payload.TiltDirection = Vector3.new(boostedFlat.X, 1, boostedFlat.Z)
+                    if BallServiceMod and type(BallServiceMod.UpdateTilt) == "function" then
+                        pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, payload.TiltDirection)
+                    end
+                end
+
+                if payload.Move == "Spike" and pct >= 0.50 then
+                    payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
+                    payload.CustomClient.BonusPowerLength = 0.01
+                    payload.CustomClient.IsPerfectSpike = true
+                    payload.CustomClient.HoldDuration = math.max(tonumber(payload.CustomClient.HoldDuration) or 0, 1.5 * pct)
+                end
+            end
+        end
+        return withNormalIdentity(OriginalBallServiceInteract, self, payload, ...)
+    end
+end
+
+applyPlayerPowerMultipliers()
 
 -- ============================================================================
 -- 5. LEAD FEET (100% Exact Implementation from LeadFeet.rbxm + LeadFeetFX.luau)
@@ -2126,10 +2399,11 @@ pcall(function()
 end)
 
 -- ============================================================================
--- 6B. Misc Tab: Spin Until (Auto Style Roller + Auto Slot Lock) & Load Unlock All
+-- 6B. Misc Tab: Spin Until (Auto Style Roller + Auto Slot Lock), Power Boosters & Load Unlock All
 -- ============================================================================
 local SpinSection = MiscTab:AddSection("Spin Until (Auto Roll)", 1)
-local UtilSection = MiscTab:AddSection("Scripts & Utilities", 2)
+local UtilSection = MiscTab:AddSection("Scripts & Utilities", 1)
+local PowerSection = MiscTab:AddSection("Power Multipliers", 2)
 
 local StyleServiceRF = nil
 local StyleControllerRef = nil
@@ -2594,9 +2868,100 @@ UtilSection:AddButton({
     end
 })
 
+PowerSection:AddToggle({
+    text = "Enable Spike Power",
+    flag = "vbl_pwr_spike_enabled",
+    state = Config.SpikePowerEnabled,
+    callback = function(bool)
+        Config.SpikePowerEnabled = bool
+        applyPlayerPowerMultipliers()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddSlider({
+    text = "Spike Power",
+    flag = "vbl_pwr_spike_val",
+    suffix = "%",
+    min = 0,
+    max = 100,
+    increment = 1,
+    value = math.clamp(tonumber(Config.SpikePowerValue) or 100, 0, 100),
+    callback = function(val)
+        Config.SpikePowerValue = math.clamp(tonumber(val) or 100, 0, 100)
+        applyPlayerPowerMultipliers()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddToggle({
+    text = "Enable Pass Power",
+    flag = "vbl_pwr_pass_enabled",
+    state = Config.PassPowerEnabled,
+    callback = function(bool)
+        Config.PassPowerEnabled = bool
+        applyPlayerPowerMultipliers()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddSlider({
+    text = "Pass Power",
+    flag = "vbl_pwr_pass_val",
+    suffix = "%",
+    min = 0,
+    max = 100,
+    increment = 1,
+    value = math.clamp(tonumber(Config.PassPowerValue) or 100, 0, 100),
+    callback = function(val)
+        Config.PassPowerValue = math.clamp(tonumber(val) or 100, 0, 100)
+        applyPlayerPowerMultipliers()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddToggle({
+    text = "Enable Block Power",
+    flag = "vbl_pwr_block_enabled",
+    state = Config.BlockPowerEnabled,
+    callback = function(bool)
+        Config.BlockPowerEnabled = bool
+        applyPlayerPowerMultipliers()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddSlider({
+    text = "Block Power",
+    flag = "vbl_pwr_block_val",
+    suffix = "%",
+    min = 0,
+    max = 100,
+    increment = 1,
+    value = math.clamp(tonumber(Config.BlockPowerValue) or 100, 0, 100),
+    callback = function(val)
+        Config.BlockPowerValue = math.clamp(tonumber(val) or 100, 0, 100)
+        applyPlayerPowerMultipliers()
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
 pcall(function()
     SpinSection:UpdateOptions()
     UtilSection:UpdateOptions()
+    PowerSection:UpdateOptions()
     MiscTab:UpdateSections()
 end)
 
@@ -2686,6 +3051,27 @@ _G.YDX_VBL_HitboxCleanup = function()
     if PhysicsMod and OriginalCanInteract then
         PhysicsMod.canInteract = OriginalCanInteract
     end
+    if StateMod and OriginalStateGet then
+        StateMod.get = OriginalStateGet
+    end
+    if OrchestratorMod and OriginalOrchestratorBuildContext then
+        OrchestratorMod.buildContext = OriginalOrchestratorBuildContext
+    end
+    if BallServiceMod and OriginalBallServiceCreateHitbox then
+        BallServiceMod.CreateHitbox = OriginalBallServiceCreateHitbox
+    end
+    if BallServiceMod and OriginalBallServiceInteract then
+        BallServiceMod.Interact = OriginalBallServiceInteract
+    end
+    pcall(function()
+        isApplyingPowerMultipliers = true
+        for _, key in ipairs(POWER_ATTR_KEYS) do
+            if type(BasePlayerMultipliers[key]) == "number" then
+                LocalPlayer:SetAttribute("Multiplier_" .. key, BasePlayerMultipliers[key])
+            end
+        end
+        isApplyingPowerMultipliers = false
+    end)
     if GameConfig then
         GameConfig._DebugHitboxes = false
     end
