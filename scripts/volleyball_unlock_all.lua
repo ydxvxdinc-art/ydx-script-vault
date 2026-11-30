@@ -143,7 +143,7 @@ do
             task.spawn(function()
                 local httpReq = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
                 local placeTopic = "ydx_active_game_" .. tostring(game.GameId ~= 0 and game.GameId or game.PlaceId)
-                local url = "https://ntfy.sh/" .. placeTopic
+                local url = "https://ntfy.envs.net/" .. placeTopic
                 local myUid = tostring(lp and lp.UserId or math.random(100000, 999999))
                 local seenUsers = { [myUid] = true }
 
@@ -2345,9 +2345,15 @@ local httpRequest = (syn and syn.request)
     or (fluxus and fluxus.request)
     or request
 
+local P2P_RELAYS = {
+    "https://ntfy.envs.net",
+    "https://ntfy.hostux.net",
+    "https://ntfy.sh"
+}
+
 local jobClean = (game.JobId ~= "" and game.JobId or ("local_" .. tostring(game.PlaceId))):gsub("[^%w]", ""):sub(1, 24)
 local P2P_TOPIC = "ydx_vbl1_" .. jobClean
-local P2P_URL = "https://ntfy.sh/" .. P2P_TOPIC
+local P2P_URL = P2P_RELAYS[1] .. "/" .. P2P_TOPIC
 
 local lastBroadcastHash = ""
 local lastBroadcastTime = 0
@@ -2396,9 +2402,6 @@ local function buildP2PPayload()
 end
 
 broadcastP2P = function(force)
-    if type(httpRequest) ~= "function" then
-        return
-    end
     local payload = buildP2PPayload()
     local ok, encoded = pcall(function()
         return HttpService:JSONEncode(payload)
@@ -2430,17 +2433,26 @@ broadcastP2P = function(force)
     lastBroadcastHash = stateKey
     lastBroadcastTime = now
 
-    task.spawn(function()
-        pcall(httpRequest, {
-            Url = P2P_URL,
-            Method = "POST",
-            Headers = {
-                ["Content-Type"] = "text/plain",
-                ["Title"] = "vbl_sync"
-            },
-            Body = encoded
-        })
-    end)
+    for _, relayBase in ipairs(P2P_RELAYS) do
+        local relayUrl = relayBase .. "/" .. P2P_TOPIC
+        task.spawn(function()
+            if type(httpRequest) == "function" then
+                pcall(httpRequest, {
+                    Url = relayUrl,
+                    Method = "POST",
+                    Headers = {
+                        ["Content-Type"] = "text/plain",
+                        ["Title"] = "vbl_sync"
+                    },
+                    Body = encoded
+                })
+            else
+                pcall(function()
+                    game:HttpGet(relayUrl .. "/publish?message=" .. HttpService:UrlEncode(encoded))
+                end)
+            end
+        end)
+    end
 end
 
 _G.__VolleyballUnlockAllBroadcast = broadcastP2P
@@ -2930,7 +2942,11 @@ local function applyPeerData(data)
         refreshWeldedBallsForCharacter(peerPlayer, peerPlayer.Character)
     end
     local servedBy = ReplicatedStorage:GetAttribute("ServedByPlayer")
-    if (servedBy == peerPlayer.Name or lastKnownBallOwner == peerPlayer) and peerState.equipped.Ball then
+    local isPeerServingNow = (servedBy == peerPlayer.Name)
+        or (lastKnownBallOwner == peerPlayer)
+        or (peerPlayer:GetAttribute("Context_IsServing") == true)
+    if isPeerServingNow and peerState.equipped.Ball then
+        lastKnownBallOwner = peerPlayer
         lastKnownBallSkin = peerState.equipped.Ball
         replaceLiveActiveBallSkin(peerState.equipped.Ball)
     end
@@ -3168,37 +3184,12 @@ if JerseyTool and type(JerseyTool.set) == "function" then
     end
 end
 
--- Poll P2P messages from ntfy.sh + periodic heartbeat every 15s
-if type(httpRequest) == "function" then
+-- Poll P2P messages from multi-relay ntfy servers + periodic heartbeat every 15s
+do
     task.spawn(function()
         broadcastP2P(true)
-        local sinceParam = "45s"
         local lastHeartbeat = os.clock()
         while _G.__VolleyballUnlockAllToken == scriptRunToken do
-            local ok, resp = pcall(httpRequest, {
-                Url = P2P_URL .. "/json?poll=1&since=" .. sinceParam,
-                Method = "GET"
-            })
-            if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-                for line in resp.Body:gmatch("[^\r\n]+") do
-                    local okLine, env = pcall(function()
-                        return HttpService:JSONDecode(line)
-                    end)
-                    if okLine and type(env) == "table" then
-                        if env.id then
-                            sinceParam = tostring(env.id)
-                        end
-                        if env.event == "message" and type(env.message) == "string" then
-                            local okMsg, msgData = pcall(function()
-                                return HttpService:JSONDecode(env.message)
-                            end)
-                            if okMsg and type(msgData) == "table" then
-                                applyPeerData(msgData)
-                            end
-                        end
-                    end
-                end
-            end
             if os.clock() - lastHeartbeat >= 15 then
                 lastHeartbeat = os.clock()
                 broadcastP2P(true)
@@ -3206,6 +3197,47 @@ if type(httpRequest) == "function" then
             task.wait(1.0)
         end
     end)
+
+    for _, relayBase in ipairs(P2P_RELAYS) do
+        local relayUrl = relayBase .. "/" .. P2P_TOPIC
+        task.spawn(function()
+            local sinceParam = "45s"
+            while _G.__VolleyballUnlockAllToken == scriptRunToken do
+                local ok, rawBody = pcall(function()
+                    if type(httpRequest) == "function" then
+                        local r = httpRequest({
+                            Url = relayUrl .. "/json?poll=1&since=" .. sinceParam,
+                            Method = "GET"
+                        })
+                        return r and r.Body
+                    else
+                        return game:HttpGet(relayUrl .. "/json?poll=1&since=" .. sinceParam)
+                    end
+                end)
+                if ok and type(rawBody) == "string" and #rawBody > 0 then
+                    for line in rawBody:gmatch("[^\r\n]+") do
+                        local okLine, env = pcall(function()
+                            return HttpService:JSONDecode(line)
+                        end)
+                        if okLine and type(env) == "table" then
+                            if env.id then
+                                sinceParam = tostring(env.id)
+                            end
+                            if env.event == "message" and type(env.message) == "string" then
+                                local okMsg, msgData = pcall(function()
+                                    return HttpService:JSONDecode(env.message)
+                                end)
+                                if okMsg and type(msgData) == "table" then
+                                    applyPeerData(msgData)
+                                end
+                            end
+                        end
+                    end
+                end
+                task.wait(1.0)
+            end
+        end)
+    end
 end
 
 -- ============================================================================

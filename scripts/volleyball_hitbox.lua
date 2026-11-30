@@ -56,9 +56,14 @@ local httpRequest = (syn and syn.request)
     or (fluxus and fluxus.request)
     or request
 
+local P2P_RELAYS = {
+    "https://ntfy.envs.net",
+    "https://ntfy.hostux.net",
+    "https://ntfy.sh"
+}
 local rawJobId = tostring(game.JobId ~= "" and game.JobId or (" place_" .. tostring(game.PlaceId))):gsub("[^%w]", "")
 local P2P_LEADFEET_TOPIC = "vbl_lf_p2p_v1_" .. rawJobId:sub(1, 24)
-local P2P_LEADFEET_URL = "https://ntfy.sh/" .. P2P_LEADFEET_TOPIC
+local P2P_LEADFEET_URL = P2P_RELAYS[1] .. "/" .. P2P_LEADFEET_TOPIC
 
 -- Safe thread identity wrapper (prevents RobloxScript require errors)
 local getIdentity = getthreadidentity or getidentity or getthreadcontext
@@ -119,13 +124,15 @@ local Config = {
     FreeShiftLockKey = Enum.KeyCode.Z,  -- Default keybind: Z (rebindable in UI to any KeyCode or MouseButton)
     FreeShiftLockMouseBtn = nil,        -- Optional Enum.UserInputType
 
-    -- Power Boosters (0 to 100%, each independently toggleable)
+    -- Hitbox Reach Step Binds (+0.5 / -0.5 studs without opening menu)
+    ReachUpKey = Enum.KeyCode.Equals,
+    ReachUpMouseBtn = nil,
+    ReachDownKey = Enum.KeyCode.Minus,
+    ReachDownMouseBtn = nil,
+
+    -- Spike / Serve Power Booster (0 to 100%)
     SpikePowerEnabled = false,
     SpikePowerValue = 100,
-    PassPowerEnabled = false,
-    PassPowerValue = 100,
-    BlockPowerEnabled = false,
-    BlockPowerValue = 100,
 
     -- Saved HUD position & visibility
     MenuVisible = true,
@@ -162,12 +169,12 @@ local function saveHitboxConfig()
             FreeShiftLockEnabled = Config.FreeShiftLockEnabled,
             FreeShiftLockKeyName = Config.FreeShiftLockKey and Config.FreeShiftLockKey.Name or nil,
             FreeShiftLockMouseBtnName = Config.FreeShiftLockMouseBtn and Config.FreeShiftLockMouseBtn.Name or nil,
+            ReachUpKeyName = Config.ReachUpKey and Config.ReachUpKey.Name or nil,
+            ReachUpMouseBtnName = Config.ReachUpMouseBtn and Config.ReachUpMouseBtn.Name or nil,
+            ReachDownKeyName = Config.ReachDownKey and Config.ReachDownKey.Name or nil,
+            ReachDownMouseBtnName = Config.ReachDownMouseBtn and Config.ReachDownMouseBtn.Name or nil,
             SpikePowerEnabled = Config.SpikePowerEnabled,
             SpikePowerValue = Config.SpikePowerValue,
-            PassPowerEnabled = Config.PassPowerEnabled,
-            PassPowerValue = Config.PassPowerValue,
-            BlockPowerEnabled = Config.BlockPowerEnabled,
-            BlockPowerValue = Config.BlockPowerValue,
             MenuVisible = Config.MenuVisible,
             PosXScale = Config.PosXScale,
             PosXOffset = Config.PosXOffset,
@@ -212,10 +219,6 @@ local function loadHitboxConfig()
         if type(data.FreeShiftLockEnabled) == "boolean" then Config.FreeShiftLockEnabled = data.FreeShiftLockEnabled end
         if type(data.SpikePowerEnabled) == "boolean" then Config.SpikePowerEnabled = data.SpikePowerEnabled end
         if type(data.SpikePowerValue) == "number" then Config.SpikePowerValue = math.clamp(data.SpikePowerValue, 0, 100) end
-        if type(data.PassPowerEnabled) == "boolean" then Config.PassPowerEnabled = data.PassPowerEnabled end
-        if type(data.PassPowerValue) == "number" then Config.PassPowerValue = math.clamp(data.PassPowerValue, 0, 100) end
-        if type(data.BlockPowerEnabled) == "boolean" then Config.BlockPowerEnabled = data.BlockPowerEnabled end
-        if type(data.BlockPowerValue) == "number" then Config.BlockPowerValue = math.clamp(data.BlockPowerValue, 0, 100) end
         if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
         if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
         if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
@@ -236,6 +239,22 @@ local function loadHitboxConfig()
         elseif type(data.FreeShiftLockMouseBtnName) == "string" and Enum.UserInputType[data.FreeShiftLockMouseBtnName] then
             Config.FreeShiftLockKey = nil
             Config.FreeShiftLockMouseBtn = Enum.UserInputType[data.FreeShiftLockMouseBtnName]
+        end
+
+        if type(data.ReachUpKeyName) == "string" and Enum.KeyCode[data.ReachUpKeyName] then
+            Config.ReachUpKey = Enum.KeyCode[data.ReachUpKeyName]
+            Config.ReachUpMouseBtn = nil
+        elseif type(data.ReachUpMouseBtnName) == "string" and Enum.UserInputType[data.ReachUpMouseBtnName] then
+            Config.ReachUpKey = nil
+            Config.ReachUpMouseBtn = Enum.UserInputType[data.ReachUpMouseBtnName]
+        end
+
+        if type(data.ReachDownKeyName) == "string" and Enum.KeyCode[data.ReachDownKeyName] then
+            Config.ReachDownKey = Enum.KeyCode[data.ReachDownKeyName]
+            Config.ReachDownMouseBtn = nil
+        elseif type(data.ReachDownMouseBtnName) == "string" and Enum.UserInputType[data.ReachDownMouseBtnName] then
+            Config.ReachDownKey = nil
+            Config.ReachDownMouseBtn = Enum.UserInputType[data.ReachDownMouseBtnName]
         end
     end)
 end
@@ -726,16 +745,6 @@ local function getBoostedMultiplierValue(key, baseVal)
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
             return baseVal * (1.0 + pct * 2.0)
         end
-    elseif key == "BumpPower" or key == "SetPower" then
-        if Config.PassPowerEnabled then
-            local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (1.0 + pct * 2.0)
-        end
-    elseif key == "BlockPower" or key == "ParryPower" then
-        if Config.BlockPowerEnabled then
-            local pct = math.clamp(tonumber(Config.BlockPowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (1.0 + pct * 2.0)
-        end
     end
     return baseVal
 end
@@ -784,14 +793,6 @@ local function getMovePowerPct(moveName)
     if moveName == "Spike" or moveName == "ServeSpike" then
         if Config.SpikePowerEnabled then
             return true, math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-        end
-    elseif moveName == "Bump" or moveName == "Set" or moveName == "JumpSet" or moveName == "ServeBump" or moveName == "Dive" then
-        if Config.PassPowerEnabled then
-            return true, math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
-        end
-    elseif moveName == "Block" then
-        if Config.BlockPowerEnabled then
-            return true, math.clamp(tonumber(Config.BlockPowerValue) or 0, 0, 100) / 100.0
         end
     end
     return false, 0
@@ -870,16 +871,13 @@ local function computeControlledDirections(moveName, pct, origMoveDir, origTiltD
 end
 
 -- Hook Wiring.power, Registry_Toss.getSpecialChargeAndReset, Registry_Toss.executeToss, and GameService:Serve
--- so Spike Power / Pass Power ALSO boosts your Serve power (Forca do Saque)!
+-- so Spike Power ALSO boosts your Serve power (Forca do Saque)!
 local OriginalWiringPower = WiringMod and WiringMod.power
 if WiringMod and type(OriginalWiringPower) == "function" then
     WiringMod.power = function(...)
         local rawPwr = withNormalIdentity(OriginalWiringPower, ...)
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-            return computeBoostedServePower(rawPwr, pct)
-        elseif Config.PassPowerEnabled then
-            local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
             return computeBoostedServePower(rawPwr, pct)
         end
         return rawPwr
@@ -893,9 +891,6 @@ if RegistryTossMod and type(OriginalTossGetCharge) == "function" then
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
             return computeBoostedServePower(rawPwr, pct)
-        elseif Config.PassPowerEnabled then
-            local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
-            return computeBoostedServePower(rawPwr, pct)
         end
         return rawPwr
     end
@@ -907,9 +902,6 @@ if GameServiceMod and type(OriginalGameServiceServe) == "function" then
         if type(servePower) == "number" then
             if Config.SpikePowerEnabled then
                 local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-                servePower = computeBoostedServePower(servePower, pct)
-            elseif Config.PassPowerEnabled then
-                local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
                 servePower = computeBoostedServePower(servePower, pct)
             end
         end
@@ -950,7 +942,7 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
     end
 end
 
--- Hook DoMove.Game.getPowerAndReset so ServeSpike / ServeBump always get boosted serve power on top of your toss timing
+-- Hook DoMove.Game.getPowerAndReset so ServeSpike always gets boosted serve power on top of your toss timing
 local OriginalGetPowerAndReset = DoMoveGameMod and DoMoveGameMod.getPowerAndReset
 if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
     DoMoveGameMod.getPowerAndReset = function(...)
@@ -958,9 +950,6 @@ if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
         if origPwr ~= nil then
             if Config.SpikePowerEnabled then
                 local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-                return computeBoostedServePower(origPwr, pct)
-            elseif Config.PassPowerEnabled then
-                local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
                 return computeBoostedServePower(origPwr, pct)
             end
         end
@@ -1392,22 +1381,25 @@ local function broadcastLeadFeetP2P()
         return
     end
     local seq = localLeadFeetSeq
-    task.spawn(function()
-        local payload = HttpService:JSONEncode({
-            uid = tostring(LocalPlayer.UserId),
-            lfSeq = seq
-        })
-        pcall(httpRequest, {
-            Url = P2P_LEADFEET_URL,
-            Method = "POST",
-            Headers = {
-                ["Content-Type"] = "text/plain",
-                ["Title"] = "VBLLF",
-                ["Priority"] = "default"
-            },
-            Body = payload
-        })
-    end)
+    local payload = HttpService:JSONEncode({
+        uid = tostring(LocalPlayer.UserId),
+        lfSeq = seq
+    })
+    for _, relayBase in ipairs(P2P_RELAYS) do
+        local relayUrl = relayBase .. "/" .. P2P_LEADFEET_TOPIC
+        task.spawn(function()
+            pcall(httpRequest, {
+                Url = relayUrl,
+                Method = "POST",
+                Headers = {
+                    ["Content-Type"] = "text/plain",
+                    ["Title"] = "VBLLF",
+                    ["Priority"] = "default"
+                },
+                Body = payload
+            })
+        end)
+    end
 end
 
 -- 1. Zero-latency replicated position delta + velocity detector (with Spawn/Round Teleport Filter):
@@ -1530,46 +1522,49 @@ table.insert(Connections, RunService.Heartbeat:Connect(function(dt)
     end
 end))
 
--- 2. P2P network listener via ntfy.sh (guarantees delivery even if a peer slams from very low height where replication is 1 frame)
+-- 2. P2P network listener via multi-relay ntfy (guarantees delivery even if a peer slams from very low height where replication is 1 frame)
 if type(httpRequest) == "function" then
-    task.spawn(function()
-        local sinceParam = "10s"
-        while _G.__YDX_VBL_HitboxToken == scriptRunToken do
-            local ok, resp = pcall(httpRequest, {
-                Url = P2P_LEADFEET_URL .. "/json?poll=1&since=" .. sinceParam,
-                Method = "GET"
-            })
-            if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-                for line in resp.Body:gmatch("[^\r\n]+") do
-                    local okLine, env = pcall(function()
-                        return HttpService:JSONDecode(line)
-                    end)
-                    if okLine and type(env) == "table" then
-                        if env.id then
-                            sinceParam = tostring(env.id)
-                        end
-                        if env.event == "message" and type(env.message) == "string" then
-                            local okMsg, msgData = pcall(function()
-                                return HttpService:JSONDecode(env.message)
-                            end)
-                            if okMsg and type(msgData) == "table" and msgData.uid and msgData.lfSeq then
-                                local uidStr = tostring(msgData.uid)
-                                local seq = tonumber(msgData.lfSeq) or 0
-                                if uidStr ~= tostring(LocalPlayer.UserId) and seq > (peerLeadFeetLastSeq[uidStr] or 0) then
-                                    peerLeadFeetLastSeq[uidStr] = seq
-                                    local peerPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
-                                    if peerPlayer then
-                                        triggerPeerLeadFeetFX(peerPlayer)
+    for _, relayBase in ipairs(P2P_RELAYS) do
+        local relayUrl = relayBase .. "/" .. P2P_LEADFEET_TOPIC
+        task.spawn(function()
+            local sinceParam = "10s"
+            while _G.__YDX_VBL_HitboxToken == scriptRunToken do
+                local ok, resp = pcall(httpRequest, {
+                    Url = relayUrl .. "/json?poll=1&since=" .. sinceParam,
+                    Method = "GET"
+                })
+                if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
+                    for line in resp.Body:gmatch("[^\r\n]+") do
+                        local okLine, env = pcall(function()
+                            return HttpService:JSONDecode(line)
+                        end)
+                        if okLine and type(env) == "table" then
+                            if env.id then
+                                sinceParam = tostring(env.id)
+                            end
+                            if env.event == "message" and type(env.message) == "string" then
+                                local okMsg, msgData = pcall(function()
+                                    return HttpService:JSONDecode(env.message)
+                                end)
+                                if okMsg and type(msgData) == "table" and msgData.uid and msgData.lfSeq then
+                                    local uidStr = tostring(msgData.uid)
+                                    local seq = tonumber(msgData.lfSeq) or 0
+                                    if uidStr ~= tostring(LocalPlayer.UserId) and seq > (peerLeadFeetLastSeq[uidStr] or 0) then
+                                        peerLeadFeetLastSeq[uidStr] = seq
+                                        local peerPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+                                        if peerPlayer then
+                                            triggerPeerLeadFeetFX(peerPlayer)
+                                        end
                                     end
                                 end
                             end
                         end
                     end
                 end
+                task.wait(0.8)
             end
-            task.wait(0.6)
-        end
-    end)
+        end)
+    end
 end
 
 local function activateLeadFeet()
@@ -2368,7 +2363,7 @@ library:init()
 
 local menu = library.NewWindow({
     title = "yDxHook | Volleyball Legends",
-    size = UDim2.new(0, 485, 0, 325)
+    size = UDim2.new(0, 485, 0, 355)
 })
 
 -- Tabs
@@ -2409,7 +2404,7 @@ hitboxToggle:AddBind({
     end
 })
 
-HitboxSection:AddSlider({
+local hitReachSlider = HitboxSection:AddSlider({
     text = "Hit Reach",
     flag = "vbl_hitbox_reach",
     suffix = " studs",
@@ -2423,6 +2418,81 @@ HitboxSection:AddSlider({
         if not isInitializingUI then
             saveHitboxConfig()
         end
+    end
+})
+
+local function stepHitboxReach(delta)
+    local curReach = (hitReachSlider and tonumber(hitReachSlider.value)) or math.clamp(Config.SphereDiameter * 0.5, 2, 30)
+    local newReach = math.clamp(math.floor((curReach + delta) * 2 + 0.5) / 2, 2, 30)
+    if hitReachSlider and type(hitReachSlider.SetValue) == "function" then
+        hitReachSlider:SetValue(newReach)
+    else
+        Config.SphereDiameter = math.clamp(newReach * 2.0, 4.0, 60.0)
+        flushCachedHitbox()
+        saveHitboxConfig()
+    end
+    if library and type(library.SendNotification) == "function" then
+        pcall(function()
+            library:SendNotification(string.format("Hit Reach: %.1f studs", newReach), 1.5)
+        end)
+    end
+end
+
+HitboxSection:AddBind({
+    text = "Increase Reach (+0.5)",
+    flag = "vbl_hitbox_reach_up_bind",
+    bind = Config.ReachUpKey or Config.ReachUpMouseBtn or Enum.KeyCode.Equals,
+    mode = "toggle",
+    noindicator = true,
+    keycallback = function(newBind)
+        if typeof(newBind) == "EnumItem" then
+            if newBind.EnumType == Enum.KeyCode then
+                Config.ReachUpKey = newBind
+                Config.ReachUpMouseBtn = nil
+            elseif newBind.EnumType == Enum.UserInputType then
+                Config.ReachUpKey = nil
+                Config.ReachUpMouseBtn = newBind
+            end
+        elseif newBind == "none" then
+            Config.ReachUpKey = nil
+            Config.ReachUpMouseBtn = nil
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end,
+    callback = function()
+        if isInitializingUI then return end
+        stepHitboxReach(0.5)
+    end
+})
+
+HitboxSection:AddBind({
+    text = "Decrease Reach (-0.5)",
+    flag = "vbl_hitbox_reach_down_bind",
+    bind = Config.ReachDownKey or Config.ReachDownMouseBtn or Enum.KeyCode.Minus,
+    mode = "toggle",
+    noindicator = true,
+    keycallback = function(newBind)
+        if typeof(newBind) == "EnumItem" then
+            if newBind.EnumType == Enum.KeyCode then
+                Config.ReachDownKey = newBind
+                Config.ReachDownMouseBtn = nil
+            elseif newBind.EnumType == Enum.UserInputType then
+                Config.ReachDownKey = nil
+                Config.ReachDownMouseBtn = newBind
+            end
+        elseif newBind == "none" then
+            Config.ReachDownKey = nil
+            Config.ReachDownMouseBtn = nil
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end,
+    callback = function()
+        if isInitializingUI then return end
+        stepHitboxReach(-0.5)
     end
 })
 
@@ -3181,66 +3251,6 @@ PowerSection:AddSlider({
     value = math.clamp(tonumber(Config.SpikePowerValue) or 100, 0, 100),
     callback = function(val)
         Config.SpikePowerValue = math.clamp(tonumber(val) or 100, 0, 100)
-        applyPlayerPowerMultipliers()
-        if not isInitializingUI then
-            saveHitboxConfig()
-        end
-    end
-})
-
-PowerSection:AddToggle({
-    text = "Enable Pass Power",
-    flag = "vbl_pwr_pass_enabled",
-    state = Config.PassPowerEnabled,
-    callback = function(bool)
-        Config.PassPowerEnabled = bool
-        applyPlayerPowerMultipliers()
-        if not isInitializingUI then
-            saveHitboxConfig()
-        end
-    end
-})
-
-PowerSection:AddSlider({
-    text = "Pass Power",
-    flag = "vbl_pwr_pass_val",
-    suffix = "%",
-    min = 0,
-    max = 100,
-    increment = 1,
-    value = math.clamp(tonumber(Config.PassPowerValue) or 100, 0, 100),
-    callback = function(val)
-        Config.PassPowerValue = math.clamp(tonumber(val) or 100, 0, 100)
-        applyPlayerPowerMultipliers()
-        if not isInitializingUI then
-            saveHitboxConfig()
-        end
-    end
-})
-
-PowerSection:AddToggle({
-    text = "Enable Block Power",
-    flag = "vbl_pwr_block_enabled",
-    state = Config.BlockPowerEnabled,
-    callback = function(bool)
-        Config.BlockPowerEnabled = bool
-        applyPlayerPowerMultipliers()
-        if not isInitializingUI then
-            saveHitboxConfig()
-        end
-    end
-})
-
-PowerSection:AddSlider({
-    text = "Block Power",
-    flag = "vbl_pwr_block_val",
-    suffix = "%",
-    min = 0,
-    max = 100,
-    increment = 1,
-    value = math.clamp(tonumber(Config.BlockPowerValue) or 100, 0, 100),
-    callback = function(val)
-        Config.BlockPowerValue = math.clamp(tonumber(val) or 100, 0, 100)
         applyPlayerPowerMultipliers()
         if not isInitializingUI then
             saveHitboxConfig()
