@@ -1935,24 +1935,29 @@ BallVisSection:AddToggle({
 })
 
 -- 3. Movement & Slam Section (Right Top)
+local leadFeetBind = nil
 LeadFeetSection:AddToggle({
     text = "Lead Feet (Air Slam)",
     flag = "vbl_leadfeet_enabled",
     state = Config.LeadFeetEnabled,
     callback = function(bool)
         Config.LeadFeetEnabled = bool
+        if leadFeetBind and type(leadFeetBind.SetActive) == "function" then
+            leadFeetBind:SetActive(bool)
+        end
         if not isInitializingUI then
             saveHitboxConfig()
         end
     end
 })
 
-LeadFeetSection:AddBind({
-    text = "Slam Key",
+leadFeetBind = LeadFeetSection:AddBind({
+    text = "Lead Feet",
     flag = "vbl_leadfeet_key",
     bind = Config.LeadFeetKey or Config.LeadFeetMouseBtn or Enum.KeyCode.X,
     mode = "toggle",
-    noindicator = true,
+    noindicator = false,
+    state = Config.LeadFeetEnabled,
     keycallback = function(newBind)
         if typeof(newBind) == "EnumItem" then
             if newBind.EnumType == Enum.KeyCode then
@@ -1971,12 +1976,18 @@ LeadFeetSection:AddBind({
         end
     end,
     callback = function()
+        if leadFeetBind and type(leadFeetBind.SetActive) == "function" then
+            leadFeetBind:SetActive(Config.LeadFeetEnabled)
+        end
         if isInitializingUI then return end
         if Config.LeadFeetEnabled then
             activateLeadFeet()
         end
     end
 })
+if leadFeetBind and type(leadFeetBind.SetActive) == "function" then
+    leadFeetBind:SetActive(Config.LeadFeetEnabled)
+end
 
 LeadFeetSection:AddSlider({
     text = "Slam Speed",

@@ -939,8 +939,8 @@ function library:init()
 
     local function updateCursor()
         local pos = inputservice:GetMouseLocation();
-        local hoverObj = self.open and utility:GetHoverObject() or nil;
-        local isInteractingUI = self.open and ((hoverObj ~= nil) or (library.draggingSlider ~= nil));
+        local hoverObj = utility:GetHoverObject();
+        local isInteractingUI = (hoverObj ~= nil) or (library.draggingSlider ~= nil);
 
         if inputBlocker then
             if isInteractingUI then
@@ -952,9 +952,10 @@ function library:init()
             end
         end
 
-        self.cursor1.Visible = isInteractingUI;
-        self.cursor2.Visible = isInteractingUI;
-        if isInteractingUI then
+        local showCursor = self.open and isInteractingUI;
+        self.cursor1.Visible = showCursor;
+        self.cursor2.Visible = showCursor;
+        if showCursor then
             self.cursor1.PointA = pos;
             self.cursor1.PointB = pos + newVector2(16,5);
             self.cursor1.PointC = pos + newVector2(5,16);
@@ -978,9 +979,9 @@ function library:init()
                     library.opening = false;
                 end)
             end
-            if library.open then
-                local hoverObj = utility:GetHoverObject();
-                local hoverObjData = library.drawings[hoverObj];
+            local hoverObj = utility:GetHoverObject();
+            local hoverObjData = library.drawings[hoverObj];
+            if library.open or (hoverObj and hoverObjData) then
                 if input.UserInputType == Enum.UserInputType.MouseButton1 then
                     mb1down = true;
                     button1down:Fire()
@@ -989,7 +990,7 @@ function library:init()
                     end
 
                     -- // Update Sliders Click
-                    if library.draggingSlider ~= nil then
+                    if library.open and library.draggingSlider ~= nil then
                         local rel = inputservice:GetMouseLocation() - library.draggingSlider.objects.background.Object.Position;
                         local val = utility:ConvertNumberRange(rel.X, 0 , library.draggingSlider.objects.background.Object.Size.X, library.draggingSlider.min, library.draggingSlider.max);
                         library.draggingSlider:SetValue(val)
@@ -1005,7 +1006,7 @@ function library:init()
     end)
 
     utility:Connection(inputservice.InputEnded, function(input, gpe)
-        if self.hasInit and library.open then
+        if self.hasInit then
             local hoverObj = utility:GetHoverObject();
             local hoverObjData = library.drawings[hoverObj];
 
@@ -1025,10 +1026,10 @@ function library:init()
 
     utility:Connection(inputservice.InputChanged, function(input, gpe)
         if input.UserInputType == Enum.UserInputType.MouseMovement then
-            if library.open then
-                mousemove:Fire(inputservice:GetMouseLocation());
-                updateCursor();
+            mousemove:Fire(inputservice:GetMouseLocation());
+            updateCursor();
 
+            if library.open then
                 if library.CurrentTooltip ~= nil then
                     local mousePos = inputservice:GetMouseLocation()
                     tooltipObjects.background.Position = UDim2.new(0,mousePos.X + 15,0,mousePos.Y + 15)
@@ -1063,7 +1064,7 @@ function library:init()
     
     function self:SetOpen(bool)
         self.open = bool;
-        screenGui.Enabled = bool;
+        screenGui.Enabled = true;
 
         if bool and library.flags.disablemenumovement then
             actionservice:BindAction(
@@ -1214,13 +1215,36 @@ function library:init()
         local indicator = {
             title = data.title or 'indicator',
             enabled = data.enabled or false,
-            position = data.position or newUDim2(0,15,0,300),
+            position = data.position or data.pos or newUDim2(0,15,0,325),
             values = {},
             objects = {valueObjects = {}},
             spacing = '   ',
         };
 
         table.insert(self.indicators, indicator)
+
+        local draggingInd, indMouseStart, indObjStart = false, nil, nil
+        local function startIndicatorDrag(pos)
+            if indicator.enabled then
+                draggingInd = true
+                indMouseStart = newUDim2(0, pos.X, 0, pos.Y)
+                indObjStart = indicator.position
+            end
+        end
+
+        utility:Connection(button1up, function()
+            draggingInd = false
+        end)
+
+        utility:Connection(mousemove, function(pos)
+            if draggingInd then
+                if indicator.enabled then
+                    indicator:SetPosition(indObjStart + newUDim2(0, pos.X, 0, pos.Y) - indMouseStart)
+                else
+                    draggingInd = false
+                end
+            end
+        end)
 
         -- Create Objects --
         do
@@ -1269,6 +1293,9 @@ function library:init()
                 Parent = objs.background;
             });
 
+            utility:Connection(objs.background.MouseButton1Down, startIndicatorDrag)
+            utility:Connection(objs.topborder.MouseButton1Down, startIndicatorDrag)
+
         end
         --------------------
 
@@ -1279,17 +1306,33 @@ function library:init()
                 return a.order < b.order;
             end)
 
+            local activeColor = fromrgb(65, 255, 130)
+            local inactiveKeyColor = library.theme['Option Text 2'] or fromrgb(200, 208, 222)
+            local inactiveValColor = library.theme['Option Text 3'] or fromrgb(145, 155, 172)
+
             for _,v in next, self.values do
                 v.objects.keyLabel.Text = tostring(v.key);
                 v.objects.valueLabel.Text = tostring(v.value);
-            
-                v.objects.valueLabel.Position = newUDim2(1,-(v.objects.valueLabel.TextBounds.X + 3),0,0)
+
+                if v.active then
+                    v.objects.keyLabel.ThemeColor = '';
+                    v.objects.valueLabel.ThemeColor = '';
+                    v.objects.keyLabel.Color = activeColor;
+                    v.objects.valueLabel.Color = activeColor;
+                else
+                    v.objects.keyLabel.ThemeColor = 'Option Text 2';
+                    v.objects.valueLabel.ThemeColor = 'Option Text 3';
+                    v.objects.keyLabel.Color = inactiveKeyColor;
+                    v.objects.valueLabel.Color = inactiveValColor;
+                end
+
+                v.objects.valueLabel.Position = newUDim2(1,-(v.objects.valueLabel.TextBounds.X + 3),0,1)
                 v.objects.background.Position = newUDim2(0,0,1,3 + yPos)
-                v.objects.background.Visible = v.enabled
+                v.objects.background.Visible = (self.enabled and v.enabled) and true or false
 
                 if v.enabled then
                     yPos = yPos + 16 + 3
-                    local x = (v.objects.keyLabel.TextBounds.X + 10 + v.objects.valueLabel.TextBounds.X)
+                    local x = (v.objects.keyLabel.TextBounds.X + 14 + v.objects.valueLabel.TextBounds.X)
                     if x > xSize then
                         xSize = x
                     end
@@ -1306,6 +1349,7 @@ function library:init()
                 value = data.value or '',
                 order = data.order or #self.values+1,
                 enabled = data.enabled == nil and true or data.enabled,
+                active = data.active or false,
                 objects = {},
             }
 
@@ -1351,13 +1395,15 @@ function library:init()
 
                 objs.valueLabel = utility:Draw('Text', {
                     Position = newUDim2(0,0,0,1);
-                    ThemeColor = 'Option Text 2';
+                    ThemeColor = 'Option Text 3';
                     Size = 13;
                     Font = 2;
                     ZIndex = z+2;
                     Outline = true;
                     Parent = objs.background;
                 });
+
+                utility:Connection(objs.background.MouseButton1Down, startIndicatorDrag)
 
             end
             --------------------
@@ -1372,6 +1418,13 @@ function library:init()
             function value:SetEnabled(bool)
                 if typeof(bool) == 'boolean' then
                     self.enabled = bool
+                    indicator:Update()
+                end
+            end
+
+            function value:SetActive(bool)
+                if typeof(bool) == 'boolean' then
+                    self.active = bool
                     indicator:Update()
                 end
             end
@@ -2438,6 +2491,14 @@ function library:init()
                             self.objects.background.ThemeColor = bool and 'Accent' or 'Option Background';
                             self.objects.background.ThemeColorOffset = bool and -55 or 0
 
+                            for _, opt in next, self.options do
+                                if opt.class == 'bind' and opt.indicatorValue then
+                                    opt.state = bool;
+                                    local display = bool; if opt.invertindicator then display = not bool; end
+                                    opt.indicatorValue:SetActive(display);
+                                end
+                            end
+
                             if not nocallback then
                                 self.callback(bool);
                             end
@@ -2717,31 +2778,31 @@ function library:init()
                             self.bind = (keybind and keybind) or keybind or self.bind
                             if self.bind == Enum.KeyCode.Backspace then
                                 self.bind = 'none';
-                                bind.state = true
+                                bind.state = toggle.state
                                 if bind.flag then
                                     library.flags[bind.flag] = bind.state;
                                 end
-                                self.callback(true)
                                 local display = bind.state; if bind.invertindicator then display = not bind.state; end
-                                bind.indicatorValue:SetEnabled(display and not bind.noindicator);
+                                bind.indicatorValue:SetEnabled(false);
+                                bind.indicatorValue:SetActive(display);
                             else
                                 keyName = keyNames[keybind] or keybind.Name or keybind
                             end
                             if self.bind ~= 'none' then
-                                bind.state = false
+                                bind.state = toggle.state
                                 if bind.flag then
                                     library.flags[bind.flag] = bind.state;
                                 end
-                                self.callback(false)
                                 local display = bind.state; if bind.invertindicator then display = not bind.state; end
-                                bind.indicatorValue:SetEnabled(display and not bind.noindicator);
+                                bind.indicatorValue:SetEnabled(not bind.noindicator);
+                                bind.indicatorValue:SetActive(display);
                             end
                             self.keycallback(self.bind);
                             self:SetKeyText(keyName:upper());
-                            self.indicatorValue:SetKey((self.text == nil or self.text == '') and (self.flag == nil and 'unknown' or self.flag) or self.text); -- this is so dumb
+                            self.indicatorValue:SetKey((self.text == nil or self.text == '') and (toggle.text == '' and (self.flag == nil and 'unknown' or self.flag) or toggle.text) or self.text);
                             self.indicatorValue:SetValue('['..keyName:upper()..']');
                             if self.bind == 'none' then
-                                self.indicatorValue:SetValue('[Always]');
+                                self.indicatorValue:SetValue('[NONE]');
                             end
                             self.objects.keyText.ThemeColor = self.objects.holder.Hover and 'Accent' or 'Option Text 3';
                         end
@@ -2762,24 +2823,23 @@ function library:init()
                                 bind:SetBind(key or (not table.find(blacklistedKeys, inp.KeyCode)) and inp.KeyCode)
                                 bind.binding = false
                             elseif not bind.binding and self.bind == 'none' then
-                                bind.state = true
-                                library.flags[bind.flag] = bind.state
-                                local display = bind.state; if bind.invertindicator then display = not bind.state; end
-                                bind.indicatorValue:SetEnabled(display and not bind.noindicator)
+                                return
                             elseif (inp.KeyCode == bind.bind or inp.UserInputType == bind.bind) and not bind.binding then
                                 if bind.mode == 'toggle' then
-                                    bind.state = not bind.state
+                                    bind.state = not toggle.state
                                     if bind.flag then
                                         library.flags[bind.flag] = bind.state;
                                     end
                                     bind.callback(bind.state)
                                     local display = bind.state; if bind.invertindicator then display = not bind.state; end
-                                    bind.indicatorValue:SetEnabled(display and not bind.noindicator);
+                                    bind.indicatorValue:SetEnabled(not bind.noindicator);
+                                    bind.indicatorValue:SetActive(display);
                                 elseif bind.mode == 'hold' then
                                     if bind.flag then
                                         library.flags[bind.flag] = true;
                                     end
-                                    bind.indicatorValue:SetEnabled((not bind.invertindicator and true or false) and not bind.noindicator);
+                                    bind.indicatorValue:SetEnabled(not bind.noindicator);
+                                    bind.indicatorValue:SetActive(not bind.invertindicator and true or false);
                                     c = utility:Connection(runservice.RenderStepped, function()
                                         if bind.callback then
                                             bind.callback(true);
@@ -2800,7 +2860,7 @@ function library:init()
                                         if bind.callback then
                                             bind.callback(false);
                                         end
-                                        bind.indicatorValue:SetEnabled(bind.invertindicator and true or false);
+                                        bind.indicatorValue:SetActive(bind.invertindicator and true or false);
                                     end
                                 end
                             end
@@ -4306,6 +4366,13 @@ function library:init()
                         end
                     end
 
+                    function bind:SetActive(bool)
+                        if typeof(bool) == 'boolean' then
+                            self.state = bool;
+                            self.indicatorValue:SetActive(bool);
+                        end
+                    end
+
                     function bind:SetBind(keybind)
                         if c then
                             c:Disconnect();
@@ -4323,8 +4390,10 @@ function library:init()
                         end
                         self.keycallback(self.bind);
                         self:SetKeyText(keyName:upper());
-                        self.indicatorValue:SetKey((self.text == nil or self.text == '') and (self.flag == nil and 'unknown' or self.flag) or self.text); -- this is so dumb
+                        self.indicatorValue:SetKey((self.text == nil or self.text == '') and (self.flag == nil and 'unknown' or self.flag) or self.text);
                         self.indicatorValue:SetValue('['..keyName:upper()..']');
+                        self.indicatorValue:SetEnabled(self.bind ~= 'none' and not self.noindicator);
+                        self.indicatorValue:SetActive(self.state and true or false);
                         self.objects.keyText.ThemeColor = self.objects.holder.Hover and 'Accent' or 'Option Text 3';
                     end
 
@@ -4342,8 +4411,7 @@ function library:init()
                             bind:SetBind(key or (not table.find(blacklistedKeys, inp.KeyCode)) and inp.KeyCode)
                             bind.binding = false
                         elseif not bind.binding and self.bind == 'none' then
-                            bind.state = true
-                            library.flags[bind.flag] = bind.state
+                            return
                         elseif (inp.KeyCode == bind.bind or inp.UserInputType == bind.bind) and not bind.binding then
                             if bind.mode == 'toggle' then
                                 bind.state = not bind.state
@@ -4351,12 +4419,14 @@ function library:init()
                                     library.flags[bind.flag] = bind.state;
                                 end
                                 bind.callback(bind.state)
-                                bind.indicatorValue:SetEnabled(bind.state and not bind.noindicator);
+                                bind.indicatorValue:SetEnabled(not bind.noindicator);
+                                bind.indicatorValue:SetActive(bind.state);
                             elseif bind.mode == 'hold' then
                                 if bind.flag then
                                     library.flags[bind.flag] = true;
                                 end
-                                bind.indicatorValue:SetEnabled(true and not bind.noindicator);
+                                bind.indicatorValue:SetEnabled(not bind.noindicator);
+                                bind.indicatorValue:SetActive(true);
                                 c = utility:Connection(runservice.RenderStepped, function()
                                     bind.callback(true);
                                 end)
@@ -4366,14 +4436,14 @@ function library:init()
 
                     utility:Connection(inputservice.InputEnded, function(inp)
                         if bind.bind ~= 'none' then
-                            if inp.KeyCode == bind.bind or inp.UserInputType == bind.key then
+                            if inp.KeyCode == bind.bind or inp.UserInputType == bind.bind then
                                 if c then
                                     c:Disconnect();
                                     if bind.flag then
                                         library.flags[bind.flag] = false;
                                     end
                                     bind.callback(false);
-                                    bind.indicatorValue:SetEnabled(false);
+                                    bind.indicatorValue:SetActive(false);
                                 end
                             end
                         end
@@ -4816,13 +4886,45 @@ function library:init()
                 {'00:00:00', true},
                 {'M, D, Y', true},
             };
-            lock = 'custom';
-            position = newUDim2(0,0,0,0);
+            lock = 'Top';
+            position = newUDim2(0,0,0,15);
+            customPosition = newUDim2(0,15,0,15);
             refreshrate = 25;
         }
 
+        local draggingWm, wmMouseStart, wmObjStart = false, nil, nil
+        local function startWatermarkDrag(pos)
+            if library.flags.watermark_enabled then
+                draggingWm = true
+                wmMouseStart = newUDim2(0, pos.X, 0, pos.Y)
+                wmObjStart = self.watermark.objects.background.Position
+                self.watermark.customPosition = wmObjStart
+                self.watermark.lock = 'Custom'
+                if library.options.watermark_pos and library.options.watermark_pos.selected ~= 'Custom' then
+                    library.options.watermark_pos:Select('Custom', true)
+                end
+            end
+        end
+
+        utility:Connection(button1up, function()
+            draggingWm = false
+        end)
+
+        utility:Connection(mousemove, function(pos)
+            if draggingWm then
+                if library.flags.watermark_enabled then
+                    local newPos = wmObjStart + newUDim2(0, pos.X, 0, pos.Y) - wmMouseStart
+                    self.watermark.customPosition = newPos
+                    self.watermark.position = newPos
+                    self.watermark.objects.background.Position = newPos
+                else
+                    draggingWm = false
+                end
+            end
+        end)
+
         function self.watermark:Update()
-            self.objects.background.Visible = library.flags.watermark_enabled
+            self.objects.background.Visible = library.flags.watermark_enabled and true or false
             if library.flags.watermark_enabled then
                 local date = {os.date('%b',os.time()), os.date('%d',os.time()), os.date('%Y',os.time())}
                 local daySuffix = math.floor(date[2]%10)
@@ -4846,16 +4948,17 @@ function library:init()
                 local size = self.objects.background.Object.Size;
                 local screensize = workspace.CurrentCamera.ViewportSize;
 
-                self.position = (
-                    self.lock == 'Top Right' and newUDim2(0, screensize.X - size.X - 15, 0, 15) or
-                    self.lock == 'Top Left' and newUDim2(0, 15, 0, 15) or
-                    self.lock == 'Bottom Right' and newUDim2(0, screensize.X - size.X - 15, 0, screensize.Y - size.Y - 15) or
-                    self.lock == 'Bottom Left' and newUDim2(0, 15, 0, screensize.Y - size.Y - 15) or
-                    self.lock == 'Top' and newUDim2(0, screensize.X / 2 - size.X / 2, 0, 15) or
-                    newUDim2(library.flags.watermark_x / 100, 0, library.flags.watermark_y / 100, 0)
-                )
-
-                self.objects.background.Position = self.position
+                if not draggingWm then
+                    self.position = (
+                        self.lock == 'Top Right' and newUDim2(0, screensize.X - size.X - 15, 0, 15) or
+                        self.lock == 'Top Left' and newUDim2(0, 15, 0, 15) or
+                        self.lock == 'Bottom Right' and newUDim2(0, screensize.X - size.X - 15, 0, screensize.Y - size.Y - 15) or
+                        self.lock == 'Bottom Left' and newUDim2(0, 15, 0, screensize.Y - size.Y - 15) or
+                        self.lock == 'Top' and newUDim2(0, screensize.X / 2 - size.X / 2, 0, 15) or
+                        self.customPosition
+                    )
+                    self.objects.background.Position = self.position
+                end
             end
         end
 
@@ -4866,7 +4969,7 @@ function library:init()
             objs.background = utility:Draw('Square', {
                 Visible = false;
                 Size = newUDim2(0, 200, 0, 17);
-                Position = newUDim2(0,800,0,100);
+                Position = newUDim2(0,800,0,15);
                 ThemeColor = 'Background';
                 ZIndex = z;
             })
@@ -4906,6 +5009,9 @@ function library:init()
                 Parent = objs.background;
             })
 
+            utility:Connection(objs.background.MouseButton1Down, startWatermarkDrag)
+            utility:Connection(objs.topbar.MouseButton1Down, startWatermarkDrag)
+
         end
     end
 
@@ -4942,6 +5048,8 @@ function library:CreateSettingsTab(menu)
     local mainSection = settingsTab:AddSection('Menu & Controls', 1);
     local configSection = settingsTab:AddSection('Config', 2);
 
+    local autoloadPath = self.cheatname..'/'..self.gamename..'/configs/autoload.txt';
+
     configSection:AddBox({text = 'Config Name', flag = 'configinput'})
     configSection:AddList({text = 'Config', flag = 'selectedconfig'})
 
@@ -4975,7 +5083,41 @@ function library:CreateSettingsTab(menu)
         end
     end})
 
+    configSection:AddButton({text = 'Set as Autoload', confirm = false, callback = function()
+        local selected = library.flags.selectedconfig;
+        if not selected or selected == '' or not library:GetConfig(selected) then
+            library:SendNotification('Error: Select a valid config first.', 4, c3new(1,0,0));
+            return
+        end
+        writefile(autoloadPath, tostring(selected));
+        library:SendNotification('Set as autoload: '..tostring(selected), 4, fromrgb(65, 255, 130));
+    end}):AddButton({text = 'Remove Autoload', confirm = false, callback = function()
+        if isfile(autoloadPath) then
+            delfile(autoloadPath);
+            library:SendNotification('Removed autoload config.', 4, fromrgb(255, 185, 50));
+        else
+            library:SendNotification('No autoload config set.', 3, fromrgb(255, 185, 50));
+        end
+    end})
+
     refreshConfigs()
+
+    if isfile(autoloadPath) then
+        local ok, autoName = pcall(readfile, autoloadPath)
+        if ok and type(autoName) == 'string' then
+            autoName = autoName:gsub('^%s+', ''):gsub('%s+$', '')
+            if autoName ~= '' and library:GetConfig(autoName) then
+                pcall(function()
+                    library.options.selectedconfig:Select(autoName, true)
+                end)
+                task.defer(function()
+                    pcall(function()
+                        library:LoadConfig(autoName)
+                    end)
+                end)
+            end
+        end
+    end
 
     mainSection:AddBind({text = 'Open / Close', flag = 'togglebind', nomouse = true, noindicator = true, bind = Enum.KeyCode.End, callback = function()
         library:SetOpen(not library.open)
@@ -5001,9 +5143,13 @@ function library:CreateSettingsTab(menu)
     end})
 
     mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
-        library.watermark.lock = 'Top Right';
         library.watermark:Update();
     end});
+
+    mainSection:AddList({text = 'Watermark Preset', flag = 'watermark_pos', selected = 'Top', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
+        library.watermark.lock = val;
+        library.watermark:Update();
+    end})
 
     mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
         game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
