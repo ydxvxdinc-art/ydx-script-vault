@@ -143,7 +143,7 @@ do
             task.spawn(function()
                 local httpReq = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
                 local placeTopic = "ydx_active_game_" .. tostring(game.GameId ~= 0 and game.GameId or game.PlaceId)
-                local url = "https://ntfy.envs.net/" .. placeTopic
+                local url = "https://ntfy.hostux.net/" .. placeTopic
                 local myUid = tostring(lp and lp.UserId or math.random(100000, 999999))
                 local seenUsers = { [myUid] = true }
 
@@ -2346,8 +2346,9 @@ local httpRequest = (syn and syn.request)
     or request
 
 local P2P_RELAYS = {
-    "https://ntfy.envs.net",
     "https://ntfy.hostux.net",
+    "https://ntfy.adminforge.de",
+    "https://ntfy.envs.net",
     "https://ntfy.sh"
 }
 
@@ -3184,13 +3185,13 @@ if JerseyTool and type(JerseyTool.set) == "function" then
     end
 end
 
--- Poll P2P messages from multi-relay ntfy servers + periodic heartbeat every 15s
+-- Poll P2P messages from multi-relay ntfy servers + periodic heartbeat every 20s
 do
     task.spawn(function()
         broadcastP2P(true)
         local lastHeartbeat = os.clock()
         while _G.__VolleyballUnlockAllToken == scriptRunToken do
-            if os.clock() - lastHeartbeat >= 15 then
+            if os.clock() - lastHeartbeat >= 20 then
                 lastHeartbeat = os.clock()
                 broadcastP2P(true)
             end
@@ -3198,8 +3199,9 @@ do
         end
     end)
 
-    for _, relayBase in ipairs(P2P_RELAYS) do
+    for idx, relayBase in ipairs(P2P_RELAYS) do
         local relayUrl = relayBase .. "/" .. P2P_TOPIC
+        local pollInterval = (idx <= 2) and 1.8 or 3.5
         task.spawn(function()
             local sinceParam = "45s"
             while _G.__VolleyballUnlockAllToken == scriptRunToken do
@@ -3234,7 +3236,7 @@ do
                         end
                     end
                 end
-                task.wait(1.0)
+                task.wait(pollInterval)
             end
         end)
     end

@@ -57,8 +57,9 @@ local httpRequest = (syn and syn.request)
     or request
 
 local P2P_RELAYS = {
-    "https://ntfy.envs.net",
     "https://ntfy.hostux.net",
+    "https://ntfy.adminforge.de",
+    "https://ntfy.envs.net",
     "https://ntfy.sh"
 }
 local rawJobId = tostring(game.JobId ~= "" and game.JobId or (" place_" .. tostring(game.PlaceId))):gsub("[^%w]", "")
@@ -1524,8 +1525,9 @@ end))
 
 -- 2. P2P network listener via multi-relay ntfy (guarantees delivery even if a peer slams from very low height where replication is 1 frame)
 if type(httpRequest) == "function" then
-    for _, relayBase in ipairs(P2P_RELAYS) do
+    for idx, relayBase in ipairs(P2P_RELAYS) do
         local relayUrl = relayBase .. "/" .. P2P_LEADFEET_TOPIC
+        local pollInterval = (idx <= 2) and 1.5 or 3.0
         task.spawn(function()
             local sinceParam = "10s"
             while _G.__YDX_VBL_HitboxToken == scriptRunToken do
@@ -1561,7 +1563,7 @@ if type(httpRequest) == "function" then
                         end
                     end
                 end
-                task.wait(0.8)
+                task.wait(pollInterval)
             end
         end)
     end
