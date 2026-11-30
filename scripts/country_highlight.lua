@@ -224,9 +224,27 @@ local function norm(s)
     res = string.gsub(res, "\195\173", "I")
     res = string.gsub(res, "\195\141", "I")
     res = string.gsub(res, "!", "")
+    res = string.gsub(res, "%?", "")
     res = string.gsub(res, "^%s+", "")
     res = string.gsub(res, "%s+$", "")
     return res
+end
+
+local function decodeFlagEmoji(txt)
+    if type(txt) ~= "string" or txt == "" then return nil end
+    local ok, codes = pcall(function()
+        local t = {}
+        for _, c in utf8.codes(txt) do
+            if c >= 127462 and c <= 127487 then
+                table.insert(t, string.char(c - 127462 + 65))
+            end
+        end
+        return table.concat(t)
+    end)
+    if ok and codes and #codes == 2 then
+        return codes
+    end
+    return nil
 end
 
 for _, c in ipairs(COUNTRIES) do
@@ -257,6 +275,22 @@ ByName["USA"] = ById["USA"]
 ByName["UK"] = ById["GBR"]
 ByName["UAE"] = ById["ARE"]
 
+-- Also index any translated country names from the live IndexGui if open/loaded!
+pcall(function()
+    local countriesFrame = PlayerGui:FindFirstChild("Countries", true)
+    if countriesFrame then
+        for _, card in ipairs(countriesFrame:GetChildren()) do
+            if card:IsA("Frame") and ById[card.Name] then
+                local found = card:FindFirstChild("Found")
+                local cLbl = found and found:FindFirstChild("Country")
+                if cLbl and cLbl:IsA("TextLabel") and cLbl.Text ~= "" then
+                    ByName[norm(cLbl.Text)] = ById[card.Name]
+                end
+            end
+        end
+    end
+end)
+
 local ShapeCache = (getgenv and getgenv()._YDX_SHAPE_CACHE) or {}
 if getgenv then
     getgenv()._YDX_SHAPE_CACHE = ShapeCache
@@ -273,11 +307,84 @@ local State = {
     markers = {},
     shapes = {},
     connections = {},
-    statusText = "Waiting for round..."
+    statusText = "Waiting for round...",
+    matchMapView = nil,
+    lastKey = ""
 }
 
+-- Resolve MatchClient's true MapView instance (not SpectateGui's MapView.Last!)
+local function getMatchMapView()
+    if State.matchMapView and State.matchMapView.Frame and State.matchMapView.Frame.Parent then
+        return State.matchMapView
+    end
+    pcall(function()
+        if getconnections and debug and debug.getupvalue then
+            for _, conn in ipairs(getconnections(Remotes.RoundStart.OnClientEvent)) do
+                local fn = conn.Function
+                if fn then
+                    for i = 1, 40 do
+                        local ok, val = pcall(debug.getupvalue, fn, i)
+                        if ok and type(val) == "table" and val.Frame and val.Canvas and val.Overlay then
+                            if string.find(val.Frame:GetFullName(), "MatchGui") then
+                                State.matchMapView = val
+                                return
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    if State.matchMapView then
+        return State.matchMapView
+    end
+    pcall(function()
+        if getgc then
+            for _, obj in ipairs(getgc(true)) do
+                if type(obj) == "table" and rawget(obj, "Frame") and rawget(obj, "Canvas") and rawget(obj, "Overlay") then
+                    local okF, fullName = pcall(function()
+                        local fr = rawget(obj, "Frame")
+                        return typeof(fr) == "Instance" and fr:GetFullName() or ""
+                    end)
+                    if okF and string.find(fullName, "MatchGui") then
+                        State.matchMapView = obj
+                        break
+                    end
+                end
+            end
+        end
+    end)
+    return State.matchMapView or MapView.Last
+end
+
+-- Extract live u153 round state directly from MatchClient upvalues
+local function getLiveRoundState()
+    local foundState = nil
+    local foundPhase = nil
+    pcall(function()
+        if getconnections and debug and debug.getupvalue then
+            for _, conn in ipairs(getconnections(Remotes.RoundStart.OnClientEvent)) do
+                local fn = conn.Function
+                if fn then
+                    for i = 1, 35 do
+                        local ok, val = pcall(debug.getupvalue, fn, i)
+                        if ok then
+                            if type(val) == "table" and rawget(val, "round") and rawget(val, "seconds") then
+                                foundState = val
+                            elseif val == "Round" or val == "Locked" or val == "Reveal" or val == "Idle" or val == "Intro" or val == "Result" then
+                                foundPhase = val
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    return foundState, foundPhase
+end
+
 -- Clean Floating HUD
-local GuiParent = (gethui and gethui()) or CoreGui
+local GuiParent = PlayerGui
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "yDxCountryHighlight"
 ScreenGui.ResetOnSpawn = false
@@ -288,7 +395,7 @@ ScreenGui.Parent = GuiParent
 local Panel = Instance.new("Frame")
 Panel.Name = "Panel"
 Panel.Size = UDim2.fromOffset(290, 96)
-Panel.Position = UDim2.new(0.5, -145, 0, 110)
+Panel.Position = UDim2.new(0.5, 165, 0, 10)
 Panel.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
 Panel.BackgroundTransparency = 0.08
 Panel.BorderSizePixel = 0
@@ -365,16 +472,16 @@ local function createTargetMarkerGui(labelStr, color, isSecond)
     holder.Name = "yDxTargetMarker"
     holder.BackgroundTransparency = 1
     holder.Size = UDim2.fromOffset(0, 0)
-    holder.ZIndex = 15
+    holder.ZIndex = 25
 
     -- Outer pulsing ring
     local outer = Instance.new("Frame")
     outer.Name = "OuterRing"
     outer.AnchorPoint = Vector2.new(0.5, 0.5)
     outer.Position = UDim2.fromOffset(0, 0)
-    outer.Size = UDim2.fromOffset(52, 52)
+    outer.Size = UDim2.fromOffset(56, 56)
     outer.BackgroundTransparency = 1
-    outer.ZIndex = 15
+    outer.ZIndex = 25
     outer.Parent = holder
 
     local outerCorner = Instance.new("UICorner")
@@ -383,7 +490,7 @@ local function createTargetMarkerGui(labelStr, color, isSecond)
 
     local outerStroke = Instance.new("UIStroke")
     outerStroke.Color = color
-    outerStroke.Thickness = 3.5
+    outerStroke.Thickness = 4
     outerStroke.Parent = outer
 
     -- Inner ring
@@ -391,10 +498,10 @@ local function createTargetMarkerGui(labelStr, color, isSecond)
     inner.Name = "InnerRing"
     inner.AnchorPoint = Vector2.new(0.5, 0.5)
     inner.Position = UDim2.fromOffset(0, 0)
-    inner.Size = UDim2.fromOffset(22, 22)
+    inner.Size = UDim2.fromOffset(24, 24)
     inner.BackgroundColor3 = color
-    inner.BackgroundTransparency = 0.65
-    inner.ZIndex = 15
+    inner.BackgroundTransparency = 0.55
+    inner.ZIndex = 25
     inner.Parent = holder
 
     local innerCorner = Instance.new("UICorner")
@@ -403,18 +510,37 @@ local function createTargetMarkerGui(labelStr, color, isSecond)
 
     local innerStroke = Instance.new("UIStroke")
     innerStroke.Color = Color3.fromRGB(255, 255, 255)
-    innerStroke.Thickness = 2
+    innerStroke.Thickness = 2.5
     innerStroke.Parent = inner
+
+    -- Crosshair lines
+    local hLine = Instance.new("Frame")
+    hLine.AnchorPoint = Vector2.new(0.5, 0.5)
+    hLine.Position = UDim2.fromOffset(0, 0)
+    hLine.Size = UDim2.fromOffset(36, 2)
+    hLine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    hLine.BorderSizePixel = 0
+    hLine.ZIndex = 26
+    hLine.Parent = holder
+
+    local vLine = Instance.new("Frame")
+    vLine.AnchorPoint = Vector2.new(0.5, 0.5)
+    vLine.Position = UDim2.fromOffset(0, 0)
+    vLine.Size = UDim2.fromOffset(2, 36)
+    vLine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    vLine.BorderSizePixel = 0
+    vLine.ZIndex = 26
+    vLine.Parent = holder
 
     -- Center dot
     local dot = Instance.new("Frame")
     dot.Name = "CenterDot"
     dot.AnchorPoint = Vector2.new(0.5, 0.5)
     dot.Position = UDim2.fromOffset(0, 0)
-    dot.Size = UDim2.fromOffset(8, 8)
+    dot.Size = UDim2.fromOffset(9, 9)
     dot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     dot.BorderSizePixel = 0
-    dot.ZIndex = 16
+    dot.ZIndex = 27
     dot.Parent = holder
 
     local dotCorner = Instance.new("UICorner")
@@ -425,11 +551,11 @@ local function createTargetMarkerGui(labelStr, color, isSecond)
     local badge = Instance.new("Frame")
     badge.Name = "Badge"
     badge.AnchorPoint = Vector2.new(0.5, 1)
-    badge.Position = UDim2.fromOffset(0, isSecond and 44 or -28)
-    badge.Size = UDim2.fromOffset(170, 24)
+    badge.Position = UDim2.fromOffset(0, isSecond and 52 or -32)
+    badge.Size = UDim2.fromOffset(180, 26)
     badge.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
-    badge.BackgroundTransparency = 0.15
-    badge.ZIndex = 17
+    badge.BackgroundTransparency = 0.1
+    badge.ZIndex = 28
     badge.Parent = holder
 
     local badgeCorner = Instance.new("UICorner")
@@ -448,9 +574,9 @@ local function createTargetMarkerGui(labelStr, color, isSecond)
     lbl.Font = Enum.Font.GothamBlack
     lbl.TextSize = 13
     lbl.TextColor3 = color
-    lbl.TextStrokeTransparency = 0.2
+    lbl.TextStrokeTransparency = 0.15
     lbl.Text = labelStr
-    lbl.ZIndex = 18
+    lbl.ZIndex = 29
     lbl.Parent = badge
 
     return holder
@@ -460,7 +586,6 @@ local function getTargetCoords(c, mode)
     if mode == "Capitals" and c.cLon and c.cLat then
         return c.cLon, c.cLat
     elseif mode == "Farthest" then
-        -- Antipode (opposite side of the Earth!)
         local antiLon = ((c.lon + 180 + 180) % 360) - 180
         local antiLat = -c.lat
         return antiLon, antiLat
@@ -469,7 +594,7 @@ local function getTargetCoords(c, mode)
 end
 
 local function pinTargets(autoLock)
-    local mv = MapView.Last
+    local mv = getMatchMapView()
     if not mv or #State.targets == 0 then return end
     if State.mode == "Double" and #State.targets >= 2 then
         local c1 = State.targets[1]
@@ -505,14 +630,14 @@ local function pinTargets(autoLock)
     end
 end
 
-local function renderHighlights()
+local function renderHighlights(doZoom)
     clearHighlights()
     if not State.enabled then
         TargetLabel.Text = "Highlight Disabled"
         return
     end
 
-    local mv = MapView.Last
+    local mv = getMatchMapView()
     if not mv then
         TargetLabel.Text = "Waiting for MapView..."
         return
@@ -552,7 +677,6 @@ local function renderHighlights()
                 table.insert(State.markers, marker)
             end
 
-            -- If exact country silhouette shape was cached from earlier rounds, render it too!
             local cachedShape = ShapeCache[c.id] or ShapeCache[norm(c.name)]
             if type(cachedShape) == "table" and cachedShape.image and State.mode ~= "Farthest" then
                 local okS, img = pcall(function()
@@ -576,11 +700,11 @@ local function renderHighlights()
     if #State.targets > 4 then
         TargetLabel.Text = string.format("%d Candidates (%s...)", #State.targets, names[1] or "?")
     else
-        TargetLabel.Text = table.concat(names, " & ")
+        TargetLabel.Text = "Target: " .. table.concat(names, " & ")
     end
 
-    if State.autoZoom and #State.targets >= 1 and #State.targets <= 2 then
-        task.delay(0.15, function()
+    if doZoom and State.autoZoom and #State.targets >= 1 and #State.targets <= 2 then
+        task.delay(0.12, function()
             pcall(function()
                 local cx, cy, zoom = mv:ViewFor(minU, minV, maxU, maxV, 0.45)
                 mv:FlyTo(cx, cy, math.min(zoom, 5.5), 0.45)
@@ -588,8 +712,8 @@ local function renderHighlights()
         end)
     end
 
-    if State.autoPin and (#State.targets == 1 or (State.mode == "Double" and #State.targets == 2)) then
-        task.delay(0.25, function()
+    if doZoom and State.autoPin and (#State.targets == 1 or (State.mode == "Double" and #State.targets == 2)) then
+        task.delay(0.22, function()
             pinTargets(true)
         end)
     end
@@ -664,16 +788,28 @@ end
 
 local function processRoundData(data)
     if type(data) ~= "table" then return end
+    local key = string.format("%s|%s|%s|%s|%s",
+        tostring(data.round or 0),
+        tostring(data.mode or ""),
+        tostring(data.name or ""),
+        tostring(data.name2 or ""),
+        tostring(data.iso or "")
+    )
+    local isNew = (key ~= State.lastKey)
+    State.lastKey = key
+
     State.round = tonumber(data.round) or State.round
     if type(data.mode) == "string" then
         State.mode = data.mode
     end
-    State.clues = {}
+    if isNew then
+        State.clues = {}
+    end
     State.targets = {}
 
     if data.pick then
         State.statusText = "Pick Mode: Choose any country!"
-        renderHighlights()
+        renderHighlights(isNew)
         return
     end
 
@@ -683,18 +819,21 @@ local function processRoundData(data)
         if c1 then table.insert(State.targets, c1) end
         if c2 then table.insert(State.targets, c2) end
     elseif State.mode == "Flag" then
-        local c = data.iso and ByIso[string.upper(tostring(data.iso))] or ByName[norm(data.name)]
+        local c = (data.iso and ByIso[string.upper(tostring(data.iso))]) or ByName[norm(data.name)]
         if c then table.insert(State.targets, c) end
     elseif State.mode == "Neighbors" then
         State.targets = solveNeighbors(data.neighbours)
     elseif State.mode == "Mystery" then
-        State.statusText = "Mystery: Waiting for clues..."
+        if next(State.clues) then
+            State.targets = solveMystery()
+        else
+            State.statusText = "Mystery: Waiting for clues..."
+        end
     else
-        local c = ByName[norm(data.name)] or (data.iso and ByIso[string.upper(tostring(data.iso))])
+        local c = (data.iso and ByIso[string.upper(tostring(data.iso))]) or ByName[norm(data.name)]
         if c then
             table.insert(State.targets, c)
         elseif type(data.silhouette) == "table" then
-            -- Check if silhouette matches a cached shape
             for cid, sh in pairs(ShapeCache) do
                 if type(sh) == "table" and sh.image == data.silhouette.image and sh.x == data.silhouette.x and sh.y == data.silhouette.y then
                     local foundC = ById[cid] or ByName[cid]
@@ -705,7 +844,7 @@ local function processRoundData(data)
                 end
             end
             if #State.targets == 0 then
-                State.statusText = "Shape Mode (Use Reveal/Hint)"
+                State.statusText = "Shape Mode (Use Reveal)"
             end
         end
     end
@@ -728,7 +867,61 @@ local function processRoundData(data)
         end
     end
 
-    renderHighlights()
+    renderHighlights(isNew)
+end
+
+-- Fallback: inspect Banner UI directly (Flag emoji or Country text) if RoundStart event was missed
+local function inspectBannerFallback()
+    local matchGui = PlayerGui:FindFirstChild("MatchGui")
+    if not matchGui or not matchGui.Enabled then return end
+    local banner = matchGui:FindFirstChild("Banner", true)
+    if not banner or not banner.Visible then return end
+
+    local flagLbl = banner:FindFirstChild("Flag", true)
+    local countryLbl = banner:FindFirstChild("Country", true)
+
+    -- Check flag emoji first (works in Flag mode AND Normal mode regardless of language!)
+    if flagLbl and flagLbl:IsA("TextLabel") and flagLbl.Visible and flagLbl.Text ~= "" then
+        local iso = decodeFlagEmoji(flagLbl.Text)
+        if iso and ByIso[iso] then
+            local c = ByIso[iso]
+            local key = "BANNER_ISO|" .. iso
+            if State.lastKey ~= key and #State.targets == 0 then
+                State.lastKey = key
+                State.targets = { c }
+                renderHighlights(true)
+                return
+            end
+        end
+    end
+
+    -- Check country text label
+    if countryLbl and countryLbl:IsA("TextLabel") and countryLbl.Visible and countryLbl.Text ~= "" then
+        local rawTxt = norm(countryLbl.Text)
+        if rawTxt ~= "" and rawTxt ~= "???" then
+            if string.find(rawTxt, " & ") then
+                local parts = {}
+                for p in string.gmatch(rawTxt, "([^&]+)") do
+                    local c = ByName[norm(p)]
+                    if c then table.insert(parts, c) end
+                end
+                if #parts == 2 and #State.targets == 0 then
+                    State.lastKey = "BANNER_DBL|" .. rawTxt
+                    State.targets = parts
+                    renderHighlights(true)
+                    return
+                end
+            else
+                local c = ByName[rawTxt]
+                if c and #State.targets == 0 then
+                    State.lastKey = "BANNER_TXT|" .. rawTxt
+                    State.targets = { c }
+                    renderHighlights(true)
+                    return
+                end
+            end
+        end
+    end
 end
 
 -- Hook RoundStart
@@ -736,6 +929,26 @@ table.insert(State.connections, Remotes.RoundStart.OnClientEvent:Connect(functio
     task.defer(function()
         processRoundData(data)
     end)
+end))
+
+-- Hook TrollState (in case player uses Reveal troll in Shape/Mystery mode!)
+table.insert(State.connections, Remotes.TrollState.OnClientEvent:Connect(function(data)
+    if type(data) == "table" and type(data.reveal) == "table" and data.reveal.u0 then
+        local u = (data.reveal.u0 + data.reveal.u1) / 2
+        local v = (data.reveal.v0 + data.reveal.v1) / 2
+        local lon, lat = MapProjection.ToLonLat(u, v)
+        State.targets = {{
+            id = "REV",
+            iso = "",
+            name = "REVEALED TARGET",
+            lon = lon,
+            lat = lat,
+            cLon = lon,
+            cLat = lat,
+            b = {}
+        }}
+        renderHighlights(true)
+    end
 end))
 
 -- Hook Clue (for Mystery mode)
@@ -761,7 +974,7 @@ table.insert(State.connections, Remotes.Clue.OnClientEvent:Connect(function(data
         local c = ByCapital[norm(tostring(text))]
         if c then
             State.targets = { c }
-            renderHighlights()
+            renderHighlights(true)
             return
         end
     elseif kind == "letter" then
@@ -771,50 +984,79 @@ table.insert(State.connections, Remotes.Clue.OnClientEvent:Connect(function(data
         local c = ByIso[string.upper(tostring(text))]
         if c then
             State.targets = { c }
-            renderHighlights()
+            renderHighlights(true)
             return
         end
     end
     State.targets = solveMystery()
-    renderHighlights()
+    renderHighlights(#State.targets <= 2)
 end))
 
 -- Hook RoundReveal to cache shapes and clear markers
 table.insert(State.connections, Remotes.RoundReveal.OnClientEvent:Connect(function(data)
     if type(data) == "table" then
         if type(data.shape) == "table" and data.name then
-            local c = ByName[norm(data.name)]
+            local c = ByName[norm(data.name)] or (data.iso and ByIso[string.upper(tostring(data.iso))])
             if c then
                 ShapeCache[c.id] = data.shape
             end
             ShapeCache[norm(data.name)] = data.shape
         end
     end
+    State.lastKey = ""
+    State.targets = {}
     clearHighlights()
     TargetLabel.Text = "Round Ended"
 end))
 
 table.insert(State.connections, Remotes.MatchResult.OnClientEvent:Connect(function()
+    State.lastKey = ""
+    State.targets = {}
     clearHighlights()
     TargetLabel.Text = "Match Finished"
 end))
 
 table.insert(State.connections, Remotes.MatchClosed.OnClientEvent:Connect(function()
+    State.lastKey = ""
+    State.targets = {}
     clearHighlights()
     TargetLabel.Text = "Waiting for round..."
 end))
 
--- Pulse animation for highlight markers
+-- Continuous background sync (polls MatchClient upvalues & Banner every 0.25s so it NEVER misses a round!)
+local lastPoll = 0
 table.insert(State.connections, RunService.RenderStepped:Connect(function()
     local t = os.clock()
-    local pulse = (math.sin(t * 6) + 1) * 0.5
-    local size = 38 + pulse * 26
+    local pulse = (math.sin(t * 7) + 1) * 0.5
+    local size = 40 + pulse * 28
     for _, m in ipairs(State.markers) do
         local gui = m.gui
         if gui and gui.Parent then
             local outer = gui:FindFirstChild("OuterRing")
             if outer then
                 outer.Size = UDim2.fromOffset(size, size)
+            end
+        end
+    end
+
+    if t - lastPoll >= 0.25 then
+        lastPoll = t
+        local liveData, livePhase = getLiveRoundState()
+        if livePhase == "Round" or livePhase == "Locked" then
+            if liveData then
+                local key = string.format("%s|%s|%s|%s|%s",
+                    tostring(liveData.round or 0),
+                    tostring(liveData.mode or ""),
+                    tostring(liveData.name or ""),
+                    tostring(liveData.name2 or ""),
+                    tostring(liveData.iso or "")
+                )
+                if key ~= State.lastKey or (#State.targets > 0 and #State.markers == 0) then
+                    processRoundData(liveData)
+                end
+            end
+            if #State.targets == 0 then
+                inspectBannerFallback()
             end
         end
     end
@@ -847,40 +1089,18 @@ table.insert(State.connections, UserInputService.InputBegan:Connect(function(inp
     elseif input.KeyCode == Enum.KeyCode.RightControl then
         State.enabled = not State.enabled
         TitleLabel.Text = State.enabled and "yDx Country Highlighter [ESP ON]" or "yDx Country Highlighter [ESP OFF]"
-        renderHighlights()
+        renderHighlights(false)
     end
 end))
 
--- Read active round immediately if script is executed mid-round!
-pcall(function()
-    if getconnections then
-        for _, conn in ipairs(getconnections(Remotes.RoundStart.OnClientEvent)) do
-            local fn = conn.Function
-            if fn and debug and debug.getupvalue then
-                for i = 1, 20 do
-                    local ok, val = pcall(debug.getupvalue, fn, i)
-                    if ok and type(val) == "table" and val.round then
-                        processRoundData(val)
-                        break
-                    end
-                end
-            end
-        end
+-- Immediate sync on startup
+task.defer(function()
+    local liveData = getLiveRoundState()
+    if liveData then
+        processRoundData(liveData)
     end
-end)
-
--- Fallback: also watch Banner text in case a round is active
-pcall(function()
-    local matchGui = PlayerGui:FindFirstChild("MatchGui")
-    local banner = matchGui and matchGui:FindFirstChild("Banner", true)
-    local countryLbl = banner and banner:FindFirstChild("Country", true)
-    if countryLbl and countryLbl:IsA("TextLabel") and #State.targets == 0 then
-        local txt = norm(countryLbl.Text)
-        local c = ByName[txt]
-        if c then
-            State.targets = { c }
-            renderHighlights()
-        end
+    if #State.targets == 0 then
+        inspectBannerFallback()
     end
 end)
 
