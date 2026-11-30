@@ -270,6 +270,9 @@ local FlashMod = nil
 local StateMod = nil
 local OrchestratorMod = nil
 local DoMoveGameMod = nil
+local RegistryDoMoveMod = nil
+local InterfaceControllerMod = nil
+local ComponentsMod = nil
 local BallServiceMod = nil
 local UserGameSettings = nil
 
@@ -333,6 +336,10 @@ pcall(function()
             if okBC and bcCtrl then
                 BallControllerMod = bcCtrl
             end
+            local okIC, icCtrl = pcall(withNormalIdentity, KnitMod.GetController, "InterfaceController")
+            if okIC and icCtrl then
+                InterfaceControllerMod = icCtrl
+            end
         end
         if KnitMod and type(KnitMod.GetService) == "function" then
             local okBS, bsSvc = pcall(withNormalIdentity, KnitMod.GetService, "BallService")
@@ -364,7 +371,16 @@ pcall(function()
         if gc:FindFirstChild("Handlers") then
             HandlersMod = requireSafe(gc.Handlers)
         end
-        local moveFolder = gc:FindFirstChild("Actions") and gc.Actions:FindFirstChild("Move")
+        if gc:FindFirstChild("Components") then
+            ComponentsMod = requireSafe(gc.Components)
+        end
+        local actionsFolder = gc:FindFirstChild("Actions")
+        local bindFolder = actionsFolder and actionsFolder:FindFirstChild("Binding")
+        local regFolder = bindFolder and bindFolder:FindFirstChild("Registry")
+        if regFolder and regFolder:FindFirstChild("DoMove") then
+            RegistryDoMoveMod = requireSafe(regFolder.DoMove)
+        end
+        local moveFolder = actionsFolder and actionsFolder:FindFirstChild("Move")
         if moveFolder then
             local doMove = moveFolder:FindFirstChild("DoMove")
             if doMove then
@@ -623,6 +639,7 @@ flushCachedHitbox()
 -- ============================================================================
 local BasePlayerMultipliers = {}
 local isApplyingPowerMultipliers = false
+local lastWrittenPowerMultipliers = {}
 
 local POWER_ATTR_KEYS = {
     "SpikePower",
@@ -635,36 +652,70 @@ local POWER_ATTR_KEYS = {
     "ParryPower"
 }
 
+local StyleModuleForBase = nil
+pcall(function()
+    local content = ReplicatedStorage:FindFirstChild("Content")
+    if content and content:FindFirstChild("Style") then
+        StyleModuleForBase = requireSafe(content.Style)
+    end
+end)
+
+local function getCleanStyleBaseMultiplier(key)
+    local val = nil
+    pcall(function()
+        if StyleModuleForBase and type(StyleModuleForBase.Get) == "function" then
+            local curStyleId = LocalPlayer:GetAttribute("Gameplay_Style")
+            if type(curStyleId) == "string" and curStyleId ~= "" then
+                local st = withNormalIdentity(StyleModuleForBase.Get, StyleModuleForBase, curStyleId)
+                if type(st) == "table" and type(st.Multipliers) == "table" and type(st.Multipliers[key]) == "number" then
+                    val = st.Multipliers[key]
+                end
+            end
+        end
+    end)
+    if type(val) == "number" and val > 0 and val < 10 then
+        return val
+    end
+    local attrVal = LocalPlayer:GetAttribute("Multiplier_" .. key)
+    if type(attrVal) == "number" and attrVal > 0 and attrVal < 10 then
+        return attrVal
+    end
+    return 1.0
+end
+
 local function captureBasePlayerMultipliers()
     for _, key in ipairs(POWER_ATTR_KEYS) do
-        local attrName = "Multiplier_" .. key
-        local curVal = LocalPlayer:GetAttribute(attrName)
-        if type(curVal) == "number" and BasePlayerMultipliers[key] == nil then
-            BasePlayerMultipliers[key] = curVal
-        elseif BasePlayerMultipliers[key] == nil then
-            BasePlayerMultipliers[key] = 1.0
-        end
+        BasePlayerMultipliers[key] = getCleanStyleBaseMultiplier(key)
     end
 end
 
 captureBasePlayerMultipliers()
 
+pcall(function()
+    table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("Gameplay_Style"):Connect(function()
+        captureBasePlayerMultipliers()
+    end))
+end)
+
 local function getBoostedMultiplierValue(key, baseVal)
-    baseVal = tonumber(baseVal) or BasePlayerMultipliers[key] or 1.0
+    baseVal = tonumber(baseVal)
+    if not baseVal or baseVal <= 0 or baseVal >= 10 then
+        baseVal = BasePlayerMultipliers[key] or 1.0
+    end
     if key == "SpikePower" or key == "TiltPower" or key == "ServePower" or key == "DrawPower" then
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (1.0 + pct * 1.50)
+            return baseVal * (0.25 + pct * 2.75)
         end
     elseif key == "BumpPower" or key == "SetPower" then
         if Config.PassPowerEnabled then
             local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (1.0 + pct * 1.50)
+            return baseVal * (0.25 + pct * 2.75)
         end
     elseif key == "BlockPower" or key == "ParryPower" then
         if Config.BlockPowerEnabled then
             local pct = math.clamp(tonumber(Config.BlockPowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (1.0 + pct * 1.50)
+            return baseVal * (0.25 + pct * 2.75)
         end
     end
     return baseVal
@@ -677,12 +728,14 @@ local function applyPlayerPowerMultipliers()
         for _, key in ipairs(POWER_ATTR_KEYS) do
             local attrName = "Multiplier_" .. key
             local baseVal = BasePlayerMultipliers[key]
-            if type(baseVal) ~= "number" then
-                baseVal = tonumber(LocalPlayer:GetAttribute(attrName)) or 1.0
+            if type(baseVal) ~= "number" or baseVal <= 0 or baseVal >= 10 then
+                baseVal = getCleanStyleBaseMultiplier(key)
                 BasePlayerMultipliers[key] = baseVal
             end
             local targetVal = getBoostedMultiplierValue(key, baseVal)
-            if LocalPlayer:GetAttribute(attrName) ~= targetVal then
+            local curAttr = LocalPlayer:GetAttribute(attrName)
+            if type(curAttr) ~= "number" or math.abs(curAttr - targetVal) > 1e-5 then
+                lastWrittenPowerMultipliers[key] = targetVal
                 LocalPlayer:SetAttribute(attrName, targetVal)
             end
         end
@@ -696,10 +749,14 @@ for _, key in ipairs(POWER_ATTR_KEYS) do
         table.insert(Connections, LocalPlayer:GetAttributeChangedSignal(attrName):Connect(function()
             if isApplyingPowerMultipliers then return end
             local newServerVal = LocalPlayer:GetAttribute(attrName)
-            if type(newServerVal) == "number" then
-                BasePlayerMultipliers[key] = newServerVal
-                applyPlayerPowerMultipliers()
+            if type(newServerVal) ~= "number" or newServerVal <= 0 or newServerVal >= 10 then
+                return
             end
+            if lastWrittenPowerMultipliers[key] and math.abs(newServerVal - lastWrittenPowerMultipliers[key]) < 1e-4 then
+                return
+            end
+            BasePlayerMultipliers[key] = newServerVal
+            applyPlayerPowerMultipliers()
         end))
     end)
 end
@@ -721,47 +778,211 @@ local function getMovePowerPct(moveName)
     return false, 0
 end
 
+-- Exact control over Charge, Power, MoveDirection, and TiltDirection from 0% to 100%!
+-- When enabled:
+--   0%   -> Charge = 0.0 (minimum power), zero forward MoveDirection, back-tilt / damped TiltDirection (soft touch)
+--   50%  -> Charge = 0.5 (balanced mid power), normal MoveDirection & TiltDirection
+--   100% -> Charge = 1.0 (instant 100% full charge without holding!), strong forward MoveDirection & forward TiltDirection (maximum smash/pass/block velocity!)
+local function computeControlledDirections(moveName, pct, origMoveDir, origTiltDir, lookVec)
+    local char = LocalPlayer.Character
+    local pivot = char and char:GetPivot()
+    local forwardWorld = (typeof(lookVec) == "Vector3" and lookVec.Magnitude > 0.001 and lookVec)
+        or (pivot and pivot.LookVector)
+        or Vector3.new(0, 0, -1)
+    local flatForward = Vector3.new(forwardWorld.X, 0, forwardWorld.Z)
+    if flatForward.Magnitude > 0.001 then
+        flatForward = flatForward.Unit
+    else
+        flatForward = Vector3.new(0, 0, -1)
+    end
+
+    -- 1. MoveDirection is in Character ObjectSpace (where (0, 0, -1) is forward, (0, 0, +1) is backward)
+    -- Scale smoothly from -1.0 (at 0% slider -> soft/damped hit) to +2.0 forward (at 100% slider -> maximum forward drive)
+    local driveFactor = (pct * 2.0) - 0.5 -- -0.5 at 0%, +0.5 at 50%, +1.5 at 100%
+    local newMoveDir
+    if typeof(origMoveDir) == "Vector3" and origMoveDir.Magnitude > 0.05 then
+        if pct < 0.25 then
+            -- Damp or reverse forward momentum at low slider values (0% - 25%)
+            newMoveDir = origMoveDir.Unit * (pct * 2.0)
+        else
+            newMoveDir = origMoveDir.Unit * (0.3 + pct * 1.4)
+        end
+    else
+        -- Even when standing/jumping completely still without pressing W, apply forward drive proportional to slider!
+        if pct >= 0.30 then
+            newMoveDir = Vector3.new(0, 0, -1) * driveFactor
+        elseif pct <= 0.15 then
+            newMoveDir = Vector3.new(0, 0, 1) * ((0.20 - pct) * 2.5)
+        else
+            newMoveDir = Vector3.new(0, 0, 0)
+        end
+    end
+
+    -- 2. TiltDirection is in WorldSpace with Y = 1 (Handlers.Values.TiltDirection = Humanoid.MoveDirection + Vector3.new(0, 1, 0))
+    -- On the server:
+    --   TiltDot = LookVector:Dot(TiltDirection * Vector3(1,0,1))
+    --   Positive TiltDot (tilting forward) increases Spike/Block/Set horizontal velocity and steepness!
+    --   Negative TiltDot (tilting backward) reduces speed / lobs!
+    local flatTilt = (typeof(origTiltDir) == "Vector3") and Vector3.new(origTiltDir.X, 0, origTiltDir.Z) or Vector3.new(0, 0, 0)
+    local newFlatTilt
+    if pct <= 0.20 then
+        -- 0% to 20%: back-tilt / neutral tilt to minimize hit power
+        local backScale = (0.20 - pct) * 5.0 -- 1.0 at 0%, 0.0 at 20%
+        newFlatTilt = -flatForward * backScale
+    else
+        local powerAlpha = (pct - 0.20) / 0.80 -- 0.0 at 20%, 1.0 at 100%
+        local mag = 0.25 + powerAlpha * 1.35   -- up to 1.60 magnitude at 100%
+        if flatTilt.Magnitude > 0.05 then
+            newFlatTilt = flatTilt.Unit * mag
+        else
+            newFlatTilt = flatForward * mag
+        end
+    end
+    local newTiltDir = Vector3.new(newFlatTilt.X, 1, newFlatTilt.Z)
+
+    return newMoveDir, newTiltDir
+end
+
+-- Hook Registry_DoMove.isAdvanced so when Pass Power is enabled, Bump / Set / JumpSet / Dive fire INSTANTLY on key press
+-- with the exact slider Charge (no need to hold & wait for the charge bar to decay!)
+local OriginalRegistryIsAdvanced = RegistryDoMoveMod and RegistryDoMoveMod.isAdvanced
+if RegistryDoMoveMod and type(OriginalRegistryIsAdvanced) == "function" then
+    RegistryDoMoveMod.isAdvanced = function(actionName, ...)
+        local enabled = getMovePowerPct(actionName)
+        if enabled then
+            return false
+        end
+        return withNormalIdentity(OriginalRegistryIsAdvanced, actionName, ...)
+    end
+end
+
+-- Hook StyleSpecial.getSpecialChargeAndReset & getSpecialChargeSpringed so the active move uses the exact 0-100% slider value
+local OriginalGetSpecialChargeAndReset = StyleSpecialMod and StyleSpecialMod.getSpecialChargeAndReset
+if StyleSpecialMod and type(OriginalGetSpecialChargeAndReset) == "function" then
+    StyleSpecialMod.getSpecialChargeAndReset = function(...)
+        local origCharge = withNormalIdentity(OriginalGetSpecialChargeAndReset, ...)
+        local curMove = HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove
+        if type(curMove) == "string" then
+            local enabled, pct = getMovePowerPct(curMove)
+            if enabled then
+                return math.clamp(pct, 0, 1)
+            end
+        end
+        return origCharge
+    end
+end
+
+local OriginalGetSpecialChargeSpringed = StyleSpecialMod and StyleSpecialMod.getSpecialChargeSpringed
+if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
+    StyleSpecialMod.getSpecialChargeSpringed = function(...)
+        local origSpecialCharge = withNormalIdentity(OriginalGetSpecialChargeSpringed, ...)
+        local curMove = (OrchestratorMod and OrchestratorMod._activeContext and OrchestratorMod._activeContext.Move)
+            or (HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove)
+        if type(curMove) == "string" then
+            local enabled, pct = getMovePowerPct(curMove)
+            if enabled then
+                return math.clamp(pct, 0, 1)
+            end
+        end
+        return origSpecialCharge
+    end
+end
+
+-- Hook DoMove.Game.getPowerAndReset so ServeSpike / ServeBump also scale with the slider if enabled
+local OriginalGetPowerAndReset = DoMoveGameMod and DoMoveGameMod.getPowerAndReset
+if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
+    DoMoveGameMod.getPowerAndReset = function(...)
+        local origPwr = withNormalIdentity(OriginalGetPowerAndReset, ...)
+        if origPwr ~= nil then
+            if Config.SpikePowerEnabled then
+                local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
+                return math.clamp(pct, 0.01, 1.0)
+            elseif Config.PassPowerEnabled then
+                local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
+                return math.clamp(pct, 0.01, 1.0)
+            end
+        end
+        return origPwr
+    end
+end
+
 local OriginalStateGet = StateMod and StateMod.get
 if StateMod and type(OriginalStateGet) == "function" then
     StateMod.get = function(inst, category, key, defaultVal, ...)
         local res = withNormalIdentity(OriginalStateGet, inst, category, key, defaultVal, ...)
         if inst == LocalPlayer and category == (StateMod.Id and StateMod.Id.Multiplier or "Multiplier") and type(key) == "string" then
-            local baseVal = BasePlayerMultipliers[key] or (type(res) == "number" and res) or (type(defaultVal) == "number" and defaultVal) or 1.0
+            local baseVal = BasePlayerMultipliers[key] or (type(res) == "number" and res < 10 and res) or (type(defaultVal) == "number" and defaultVal) or 1.0
             return getBoostedMultiplierValue(key, baseVal)
         end
         return res
     end
 end
 
+local OriginalOrchestratorPrepare = OrchestratorMod and OrchestratorMod.prepare
+if OrchestratorMod and type(OriginalOrchestratorPrepare) == "function" then
+    OrchestratorMod.prepare = function(actionData, ...)
+        local okPrep, chargeVal, powerVal = withNormalIdentity(OriginalOrchestratorPrepare, actionData, ...)
+        if okPrep and type(actionData) == "table" and type(actionData.ActionName) == "string" then
+            local enabled, pct = getMovePowerPct(actionData.ActionName)
+            if enabled then
+                chargeVal = math.clamp(pct, 0, 1)
+                if powerVal ~= nil then
+                    powerVal = math.clamp(pct, 0.01, 1)
+                end
+            end
+        end
+        return okPrep, chargeVal, powerVal
+    end
+end
+
 local OriginalOrchestratorBuildContext = OrchestratorMod and OrchestratorMod.buildContext
 if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
     OrchestratorMod.buildContext = function(actionData, chargeVal, powerVal, ...)
+        if type(actionData) == "table" and type(actionData.ActionName) == "string" then
+            local enabled, pct = getMovePowerPct(actionData.ActionName)
+            if enabled then
+                chargeVal = math.clamp(pct, 0, 1)
+                if powerVal ~= nil then
+                    powerVal = math.clamp(pct, 0.01, 1)
+                end
+            end
+        end
         local ctx = withNormalIdentity(OriginalOrchestratorBuildContext, actionData, chargeVal, powerVal, ...)
         if type(ctx) == "table" and type(ctx.Move) == "string" then
             local enabled, pct = getMovePowerPct(ctx.Move)
             if enabled then
-                local curCharge = tonumber(ctx.Charge) or 0
-                ctx.Charge = math.clamp(math.max(curCharge, pct), 0, 1)
+                -- Force EXACT slider Charge (0% -> 0.0, 100% -> 1.0)!
+                ctx.Charge = math.clamp(pct, 0, 1)
 
                 if ctx.Power ~= nil and type(ctx.Power) == "number" then
-                    ctx.Power = math.clamp(math.max(ctx.Power, pct), 0, 1)
+                    ctx.Power = math.clamp(pct, 0.01, 1)
                 end
 
-                if typeof(ctx.MoveDirection) == "Vector3" then
-                    local mDir = ctx.MoveDirection
-                    if mDir.Magnitude > 0.01 then
-                        ctx.MoveDirection = mDir.Unit * math.max(mDir.Magnitude, pct) * (1.0 + pct * 0.75)
-                    elseif pct > 0.05 then
-                        ctx.MoveDirection = Vector3.new(0, 0, -1) * (pct * (1.0 + pct * 0.75))
-                    end
+                local newMoveDir, newTiltDir = computeControlledDirections(
+                    ctx.Move,
+                    pct,
+                    ctx.MoveDirection,
+                    HandlersMod and HandlersMod.Values and HandlersMod.Values.TiltDirection,
+                    nil
+                )
+                ctx.MoveDirection = newMoveDir
+                if HandlersMod and HandlersMod.Values then
+                    HandlersMod.Values.TiltDirection = newTiltDir
+                end
+                if BallServiceMod and type(BallServiceMod.UpdateTilt) == "function" then
+                    pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, newTiltDir)
                 end
 
+                ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
                 if ctx.Move == "Spike" then
-                    ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
                     if pct >= 0.50 then
                         ctx.CustomClient.BonusPowerLength = 0.01
                         ctx.CustomClient.IsPerfectSpike = true
-                        ctx.CustomClient.HoldDuration = math.max(tonumber(ctx.CustomClient.HoldDuration) or 0, 1.5 * pct)
+                        ctx.CustomClient.HoldDuration = 1.5 * pct
+                    else
+                        ctx.CustomClient.BonusPowerLength = 100
+                        ctx.CustomClient.IsPerfectSpike = false
+                        ctx.CustomClient.HoldDuration = 0
                     end
                 end
             end
@@ -779,8 +1000,8 @@ if BallServiceMod and type(OriginalBallServiceCreateHitbox) == "function" then
             local enabled, pct = getMovePowerPct(payload.Move)
             if enabled then
                 payload = table.clone(payload)
-                local curCharge = tonumber(payload.Charge) or 0
-                payload.Charge = math.clamp(math.max(curCharge, pct), 0, 1)
+                -- Force EXACT slider Charge (0% -> 0.0, 100% -> 1.0)
+                payload.Charge = math.clamp(pct, 0, 1)
             end
         end
         return withNormalIdentity(OriginalBallServiceCreateHitbox, self, payload, ...)
@@ -793,54 +1014,38 @@ if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
             local enabled, pct = getMovePowerPct(payload.Move)
             if enabled then
                 payload = table.clone(payload)
-                local curCharge = tonumber(payload.Charge) or 0
-                payload.Charge = math.clamp(math.max(curCharge, pct), 0, 1)
+                -- Force EXACT slider Charge and SpecialCharge (0% -> 0.0, 100% -> 1.0)
+                payload.Charge = math.clamp(pct, 0, 1)
+                payload.SpecialCharge = math.clamp(pct, 0, 1)
 
-                if type(payload.SpecialCharge) == "number" then
-                    payload.SpecialCharge = math.clamp(math.max(payload.SpecialCharge, pct), 0, 1)
+                local newMoveDir, newTiltDir = computeControlledDirections(
+                    payload.Move,
+                    pct,
+                    payload.MoveDirection,
+                    payload.TiltDirection,
+                    payload.LookVector
+                )
+                payload.MoveDirection = newMoveDir
+                payload.TiltDirection = newTiltDir
+
+                if HandlersMod and HandlersMod.Values then
+                    HandlersMod.Values.TiltDirection = newTiltDir
+                end
+                if BallServiceMod and type(BallServiceMod.UpdateTilt) == "function" then
+                    pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, newTiltDir)
                 end
 
-                if typeof(payload.MoveDirection) == "Vector3" then
-                    local mDir = payload.MoveDirection
-                    if mDir.Magnitude > 0.01 then
-                        payload.MoveDirection = mDir.Unit * math.max(mDir.Magnitude, pct) * (1.0 + pct * 0.75)
-                    elseif pct > 0.05 then
-                        payload.MoveDirection = Vector3.new(0, 0, -1) * (pct * (1.0 + pct * 0.75))
-                    end
-                end
-
-                if typeof(payload.TiltDirection) == "Vector3" then
-                    local tDir = payload.TiltDirection
-                    local flatTilt = Vector3.new(tDir.X, 0, tDir.Z)
-                    local char = LocalPlayer.Character
-                    local look = (typeof(payload.LookVector) == "Vector3" and payload.LookVector)
-                        or (char and char:GetPivot().LookVector)
-                        or Vector3.new(0, 0, -1)
-                    local flatLook = Vector3.new(look.X, 0, look.Z)
-                    if flatLook.Magnitude > 0.001 then
-                        flatLook = flatLook.Unit
+                payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
+                if payload.Move == "Spike" then
+                    if pct >= 0.50 then
+                        payload.CustomClient.BonusPowerLength = 0.01
+                        payload.CustomClient.IsPerfectSpike = true
+                        payload.CustomClient.HoldDuration = 1.5 * pct
                     else
-                        flatLook = Vector3.new(0, 0, -1)
+                        payload.CustomClient.BonusPowerLength = 100
+                        payload.CustomClient.IsPerfectSpike = false
+                        payload.CustomClient.HoldDuration = 0
                     end
-
-                    local scale = 1.0 + pct * 0.85
-                    local boostedFlat
-                    if flatTilt.Magnitude > 0.01 then
-                        boostedFlat = flatTilt.Unit * math.max(flatTilt.Magnitude, pct) * scale
-                    else
-                        boostedFlat = flatLook * (pct * scale)
-                    end
-                    payload.TiltDirection = Vector3.new(boostedFlat.X, 1, boostedFlat.Z)
-                    if BallServiceMod and type(BallServiceMod.UpdateTilt) == "function" then
-                        pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, payload.TiltDirection)
-                    end
-                end
-
-                if payload.Move == "Spike" and pct >= 0.50 then
-                    payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
-                    payload.CustomClient.BonusPowerLength = 0.01
-                    payload.CustomClient.IsPerfectSpike = true
-                    payload.CustomClient.HoldDuration = math.max(tonumber(payload.CustomClient.HoldDuration) or 0, 1.5 * pct)
                 end
             end
         end
@@ -3053,6 +3258,21 @@ _G.YDX_VBL_HitboxCleanup = function()
     end
     if StateMod and OriginalStateGet then
         StateMod.get = OriginalStateGet
+    end
+    if RegistryDoMoveMod and OriginalRegistryIsAdvanced then
+        RegistryDoMoveMod.isAdvanced = OriginalRegistryIsAdvanced
+    end
+    if StyleSpecialMod and OriginalGetSpecialChargeAndReset then
+        StyleSpecialMod.getSpecialChargeAndReset = OriginalGetSpecialChargeAndReset
+    end
+    if StyleSpecialMod and OriginalGetSpecialChargeSpringed then
+        StyleSpecialMod.getSpecialChargeSpringed = OriginalGetSpecialChargeSpringed
+    end
+    if DoMoveGameMod and OriginalGetPowerAndReset then
+        DoMoveGameMod.getPowerAndReset = OriginalGetPowerAndReset
+    end
+    if OrchestratorMod and OriginalOrchestratorPrepare then
+        OrchestratorMod.prepare = OriginalOrchestratorPrepare
     end
     if OrchestratorMod and OriginalOrchestratorBuildContext then
         OrchestratorMod.buildContext = OriginalOrchestratorBuildContext
