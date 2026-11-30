@@ -85,10 +85,10 @@ local Config = {
     AutoDriveMouseBtn = nil,
 
     -- Cornering & Racing Line Tuning
-    CornerAggrPct = 130,      -- 80% - 160%: Scales lateral G limit in Lines.profile (higher = faster cornering)
-    BrakeLatePct = 130,       -- 80% - 160%: Scales braking G limit in Lines.profile (higher = brakes later into corners)
+    CornerAggrPct = 118,      -- 80% - 160%: Scales lateral G limit in Lines.profile (higher = faster cornering)
+    BrakeLatePct = 115,       -- 80% - 160%: Scales braking G limit in Lines.profile (higher = brakes later into corners)
     LookaheadScale = 95,      -- 50% - 150%: Scales dynamic lookahead distance
-    SteerSharpness = 125,     -- 60% - 180%: Steering response gain
+    SteerSharpness = 130,     -- 60% - 180%: Steering response gain
     OvertakeEnabled = true,   -- Automatically shifts racing line to overtake slower karts ahead
     AutoRecoverEnabled = true,-- Automatically recovers if stuck/flipped
     AutoShiftEnabled = true,  -- Automatically shifts gears at optimal RPM when in manual mode
@@ -163,10 +163,10 @@ local function loadKartConfig()
         if type(data) ~= "table" then return end
 
         if type(data.AutoDriveEnabled) == "boolean" then Config.AutoDriveEnabled = data.AutoDriveEnabled end
-        if type(data.CornerAggrPct) == "number" then Config.CornerAggrPct = math.clamp(data.CornerAggrPct, 80, 160) end
-        if type(data.BrakeLatePct) == "number" then Config.BrakeLatePct = math.clamp(data.BrakeLatePct, 80, 160) end
-        if type(data.LookaheadScale) == "number" then Config.LookaheadScale = math.clamp(data.LookaheadScale, 50, 150) end
-        if type(data.SteerSharpness) == "number" then Config.SteerSharpness = math.clamp(data.SteerSharpness, 60, 180) end
+        if type(data.CornerAggrPct) == "number" then Config.CornerAggrPct = math.clamp(data.CornerAggrPct, 85, 132) end
+        if type(data.BrakeLatePct) == "number" then Config.BrakeLatePct = math.clamp(data.BrakeLatePct, 85, 130) end
+        if type(data.LookaheadScale) == "number" then Config.LookaheadScale = math.clamp(data.LookaheadScale, 80, 135) end
+        if type(data.SteerSharpness) == "number" then Config.SteerSharpness = math.clamp(data.SteerSharpness, 85, 150) end
         if type(data.OvertakeEnabled) == "boolean" then Config.OvertakeEnabled = data.OvertakeEnabled end
         if type(data.AutoRecoverEnabled) == "boolean" then Config.AutoRecoverEnabled = data.AutoRecoverEnabled end
         if type(data.AutoShiftEnabled) == "boolean" then Config.AutoShiftEnabled = data.AutoShiftEnabled end
@@ -520,21 +520,7 @@ local function clampPointAndCheckLimits(pt2D, offset, trackModel, line)
     local resPt = pt2D
     local edgeGuardPush = 0
 
-    -- 1. Keep target point safely inside the track centre-line width if line.cpts exists
-    if line and type(line.cpts) == "table" and #line.cpts > 0 then
-        local cIdx = findNearestIndex2D(line.cpts, resPt, ActiveLineState.centerIdx, 8, 16, line.open == true)
-        ActiveLineState.centerIdx = cIdx
-        local cPt = line.cpts[cIdx]
-        if cPt then
-            local deltaC = resPt - cPt
-            local maxSafeFromCenter = math.max(3.0, (line.halfWidth or 14.5) - 4.2)
-            if deltaC.Magnitude > maxSafeFromCenter then
-                resPt = cPt + deltaC.Unit * maxSafeFromCenter
-            end
-        end
-    end
-
-    -- 2. Check proximity to any Track.Race.Limits box and push away from it
+    -- Only nudge the lookahead point if it falls directly inside a Track.Race.Limits box
     local raceFolder = trackModel:FindFirstChild("Race")
     local limitsFolder = raceFolder and raceFolder:FindFirstChild("Limits")
     if limitsFolder then
@@ -543,9 +529,9 @@ local function clampPointAndCheckLimits(pt2D, offset, trackModel, line)
             if lim:IsA("BasePart") then
                 local rel = lim.CFrame:PointToObjectSpace(wPos)
                 local half = lim.Size * 0.5
-                local margin = 4.6
+                local margin = 1.6
                 if math.abs(rel.X) <= half.X + margin and math.abs(rel.Z) <= half.Z + margin then
-                    local pushX = (rel.X >= 0) and (half.X + margin + 0.6) or -(half.X + margin + 0.6)
+                    local pushX = (rel.X >= 0) and (half.X + margin + 0.3) or -(half.X + margin + 0.3)
                     local safeWorld = lim.CFrame:PointToWorldSpace(Vector3.new(pushX, rel.Y, rel.Z))
                     resPt = Vector2.new(safeWorld.X - offset.X, safeWorld.Z - offset.Z)
                 end
@@ -649,11 +635,11 @@ local function computeAutoDriveInputs(dt)
 
     -- Rebuild optimal speed profile whenever kart stats or user corner/brake sliders change
     local stats = sim.stats
-    local wrBonus = (Config.WorldRecordBot ~= false) and 1.18 or 1.0
-    local cornerScale = (math.clamp(tonumber(Config.CornerAggrPct) or 128, 80, 180) / 100.0) * wrBonus
-    local brakeScale = (math.clamp(tonumber(Config.BrakeLatePct) or 130, 80, 180) / 100.0) * wrBonus
-    local latSafe = 0.88 * cornerScale
-    local brakeSafe = 0.82 * brakeScale
+    local wrBonus = (Config.WorldRecordBot ~= false) and 1.06 or 1.0
+    local cornerScale = (math.clamp(tonumber(Config.CornerAggrPct) or 118, 80, 160) / 100.0) * wrBonus
+    local brakeScale = (math.clamp(tonumber(Config.BrakeLatePct) or 118, 80, 160) / 100.0) * wrBonus
+    local latSafe = 0.85 * cornerScale
+    local brakeSafe = 0.78 * brakeScale
 
     local profKey = string.format(
         "%s|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f",
@@ -669,7 +655,7 @@ local function computeAutoDriveInputs(dt)
     if ActiveLineState.profileKey ~= profKey or not ActiveLineState.profile then
         local okP, prof = pcall(withNormalIdentity, RaceLinesMod.profile, line, stats, latSafe, {
             brakeSafe = brakeSafe,
-            win = 3, -- Tighter curvature window so brief chicanes don't over-slow the surrounding straight
+            win = 4, -- Balanced curvature window so chicanes and hairpins brake accurately
         })
         if okP and type(prof) == "table" then
             ActiveLineState.profile = prof
@@ -689,15 +675,6 @@ local function computeAutoDriveInputs(dt)
 
     local idx, distToLine = findNearestIndex2D(line.pts, pos2D, ActiveLineState.nearestIdx, 18, 45, isOpen)
     ActiveLineState.nearestIdx = idx
-
-    -- Track nearest center-line point for physical Track-Limits enforcement
-    if type(line.cpts) == "table" and #line.cpts > 0 then
-        local cIdx = findNearestIndex2D(line.cpts, pos2D, ActiveLineState.centerIdx, 10, 20, isOpen)
-        ActiveLineState.centerIdx = cIdx
-        ActiveLineState.currentCenterPt2D = line.cpts[cIdx]
-    else
-        ActiveLineState.currentCenterPt2D = line.pts[idx]
-    end
     ActiveLineState.currentHalfWidth = line.halfWidth or 14.5
 
     local vel = root.AssemblyLinearVelocity
@@ -743,11 +720,11 @@ local function computeAutoDriveInputs(dt)
         end
     end
 
-    local lookScale = math.clamp(tonumber(Config.LookaheadScale) or 100, 50, 150) / 100.0
-    local cornerTightness = math.clamp(upcomingMaxK / 0.035, 0, 1)
-    local baseLook = 6.5 - cornerTightness * 2.2
-    local speedLook = speed * (0.29 - cornerTightness * 0.11)
-    local lookDist = math.clamp((baseLook + speedLook) * lookScale, 4.5, 42.0)
+    local lookScale = math.clamp(tonumber(Config.LookaheadScale) or 95, 70, 140) / 100.0
+    local cornerTightness = math.clamp(upcomingMaxK / 0.032, 0, 1)
+    local baseLook = 6.2 - cornerTightness * 2.4
+    local speedLook = speed * (0.26 - cornerTightness * 0.11)
+    local lookDist = math.clamp((baseLook + speedLook) * lookScale, 4.2, 38.0)
 
     local okSample, targetPt2D, targetTangent2D = pcall(withNormalIdentity, RaceLinesMod.sample, line, sNow + lookDist)
     if not okSample or typeof(targetPt2D) ~= "Vector2" then
@@ -804,19 +781,28 @@ local function computeAutoDriveInputs(dt)
     local steerCmd = math.clamp(rawSteer, -1, 1)
 
     -- Optimal Speed & Braking Controller
-    -- Check target brake speed slightly ahead to account for brake ramp time
-    local brakePreviewDist = math.clamp(speed * 0.14, 1.5, 11.0)
+    -- Check target brake speed ahead across a preview window to catch tight hairpins early
+    local brakePreviewDist = math.clamp(speed * 0.22, 3.0, 16.0)
     local brakeIdx = math.floor(((sNow + brakePreviewDist) / stepLen))
     if isOpen then
         brakeIdx = math.clamp(brakeIdx + 1, 1, n)
     else
         brakeIdx = brakeIdx % n + 1
     end
+    local midBrakeIdx = math.floor(((sNow + brakePreviewDist * 0.5) / stepLen))
+    if isOpen then
+        midBrakeIdx = math.clamp(midBrakeIdx + 1, 1, n)
+    else
+        midBrakeIdx = midBrakeIdx % n + 1
+    end
 
-    local targetBrakeSpeed = prof.brake[brakeIdx] or stats.topSpeed or 85
+    local targetBrakeSpeed = math.min(
+        prof.brake[brakeIdx] or stats.topSpeed or 85,
+        prof.brake[midBrakeIdx] or stats.topSpeed or 85
+    )
     local targetLiftSpeed = prof.lift[brakeIdx] or targetBrakeSpeed
     local curIdxBrakeSpeed = prof.brake[idx] or targetBrakeSpeed
-    local effectiveTargetSpeed = math.min(targetBrakeSpeed, curIdxBrakeSpeed * 1.03)
+    local effectiveTargetSpeed = math.min(targetBrakeSpeed, curIdxBrakeSpeed * 1.02)
 
     local studKmh = (KartConfigMod and KartConfigMod.STUD_KMH) or 1.008
     ActiveLineState.currentSpeedKmh = speed * studKmh
@@ -826,9 +812,15 @@ local function computeAutoDriveInputs(dt)
     local brakeCmd = 0.0
     local handbrakeCmd = false
 
-    -- Wrong way or reversing recovery
+    -- Wrong way, wall-pin, or reversing recovery
     local dotAlongTrack = look2D:Dot(segDir)
-    if vF < -1.5 and dotAlongTrack > 0.2 then
+    if sim.onWall and speed < 5.0 and math.abs(headingAngle) > 0.35 then
+        -- Pinned against a barrier at an angle: brief reverse with opposite steering lock to unpin!
+        throttleCmd = 0.0
+        brakeCmd = 1.0
+        steerCmd = -steerCmd
+        ActiveLineState.isBraking = true
+    elseif vF < -1.5 and dotAlongTrack > 0.2 then
         -- Rolling backwards while facing forward
         throttleCmd = 1.0
         brakeCmd = 0.0
@@ -839,12 +831,11 @@ local function computeAutoDriveInputs(dt)
         steerCmd = (sinHeading >= 0) and 1.0 or -1.0
     else
         local overSpeed = speed - effectiveTargetSpeed
-        if overSpeed > 1.2 then
-            -- Trail-braking: modulate brake smoothly with overspeed and reduce brake slightly at full steering lock
-            -- so front tyres retain lateral budget (`v.budget`) to rotate into the apex!
-            local rawBrake = math.clamp(overSpeed / 10.5, 0.18, 1.0)
-            local trailFactor = 1.0 - math.clamp(math.abs(steerCmd) - 0.55, 0, 0.45) * 0.55
-            brakeCmd = math.clamp(rawBrake * trailFactor, 0.12, 1.0)
+        if overSpeed > 0.9 then
+            -- Trail-braking: modulate brake smoothly with overspeed
+            local rawBrake = math.clamp(overSpeed / 8.5, 0.22, 1.0)
+            local trailFactor = 1.0 - math.clamp(math.abs(steerCmd) - 0.65, 0, 0.35) * 0.40
+            brakeCmd = math.clamp(rawBrake * trailFactor, 0.15, 1.0)
             throttleCmd = 0.0
             ActiveLineState.isBraking = true
 
@@ -852,10 +843,10 @@ local function computeAutoDriveInputs(dt)
             if stats.handbrake and math.abs(headingAngle) > 0.66 and speed > 18 then
                 handbrakeCmd = true
             end
-        elseif speed > targetLiftSpeed + 0.8 and math.abs(headingAngle) > 0.22 then
+        elseif speed > targetLiftSpeed + 0.6 and math.abs(headingAngle) > 0.18 then
             -- Short coast/partial throttle into medium corners
             local liftAlpha = math.clamp((speed - targetLiftSpeed) / math.max(1.0, effectiveTargetSpeed - targetLiftSpeed), 0, 1)
-            throttleCmd = math.clamp(1.0 - liftAlpha * 0.75, 0.25, 1.0)
+            throttleCmd = math.clamp(1.0 - liftAlpha * 0.80, 0.20, 1.0)
             brakeCmd = 0.0
             ActiveLineState.isBraking = false
         else
@@ -981,10 +972,14 @@ if KartSimMod and type(OriginalSimStep) == "function" then
 
             local okStep, errStep = pcall(withNormalIdentity, OriginalSimStep, simObj, dt, inputTbl, ...)
 
-            -- 3. Post-Step Anti-Drift, World-Record Velocity Vectoring & Physical Track-Limits Wall
+            -- 3. Post-Step Anti-Drift & World-Record Cornering Assist (Safe: only active when moving freely on track)
             pcall(function()
                 local root = simObj and simObj.root
                 if not (root and root.Parent and not root.Anchored) then
+                    return
+                end
+                -- Never interfere with wall-unpinning, reversing, or airborne recovery
+                if simObj.onWall or (simObj.airTime and simObj.airTime > 0.05) then
                     return
                 end
 
@@ -1003,6 +998,8 @@ if KartSimMod and type(OriginalSimStep) == "function" then
                 local vel = root.AssemblyLinearVelocity
                 local flatVel = Vector3.new(vel.X, 0, vel.Z)
                 local horizSpeed = flatVel.Magnitude
+                local fwdSpd = flatVel:Dot(flatLook)
+                local latSpd = flatVel:Dot(flatRight)
 
                 -- A) ANTI-DRIFT: Zero out lateral tyre slip and redirect kinetic energy into forward traction!
                 if Config.AntiDriftEnabled or (Config.AutoDriveEnabled and Config.WorldRecordBot) then
@@ -1018,76 +1015,34 @@ if KartSimMod and type(OriginalSimStep) == "function" then
                     simObj.drifting = false
                     simObj.driftInput = false
 
-                    if horizSpeed > 1.5 then
-                        local fwdSpd = flatVel:Dot(flatLook)
-                        local latSpd = flatVel:Dot(flatRight)
+                    if horizSpeed > 5.0 and fwdSpd > 3.5 then
+                        -- Kill 90% of lateral slip velocity and convert it directly into forward speed along flatLook
+                        local keepLat = latSpd * 0.10
+                        local recoveredFwd = math.sqrt(math.max(0, horizSpeed * horizSpeed - keepLat * keepLat))
+                        local newFlatVel = flatLook * recoveredFwd + flatRight * keepLat
 
-                        if fwdSpd > 0 then
-                            -- World-Record Vectoring: blend velocity vector directly toward the optimal racing line aim vector
-                            if Config.AutoDriveEnabled and Config.WorldRecordBot and ActiveLineState.currentAimDir3D then
-                                local aim3D = ActiveLineState.currentAimDir3D
-                                local tan3D = ActiveLineState.currentTangent3D or aim3D
-                                local desiredDir = (flatLook * 0.42 + aim3D * 0.38 + tan3D * 0.20)
-                                if desiredDir.Magnitude > 0.001 then
-                                    desiredDir = desiredDir.Unit
-                                    -- Preserve 100% of horizontal kinetic energy along the corner arc (zero scrub loss!)
-                                    local newFlatVel = desiredDir * horizSpeed
-                                    vel = Vector3.new(newFlatVel.X, vel.Y, newFlatVel.Z)
-                                    root.AssemblyLinearVelocity = vel
-                                    simObj.vF = vel:Dot(lookVec)
-                                end
-
-                                -- Assist yaw rotation smoothly toward aim3D without any rear-end snap or spin
-                                local sinYaw = flatLook.X * aim3D.Z - flatLook.Z * aim3D.X
-                                local cosYaw = flatLook:Dot(aim3D)
-                                local yawErr = math.atan2(sinYaw, cosYaw)
-                                local angVel = root.AssemblyAngularVelocity
-                                local curYawRate = angVel:Dot(upVec)
-                                local targetYawRate = math.clamp(yawErr * 7.5, -3.4, 3.4)
-                                local newYawRate = curYawRate + (targetYawRate - curYawRate) * 0.65
-                                root.AssemblyAngularVelocity = angVel + upVec * (newYawRate - curYawRate)
-                            else
-                                -- Pure Anti-Drift (Manual or standard Auto-Drive): kill 92% of lateral slip and convert it to forward speed
-                                local keepLat = latSpd * 0.08
-                                local recoveredFwd = math.sqrt(math.max(0, horizSpeed * horizSpeed - keepLat * keepLat))
-                                local newFlatVel = flatLook * recoveredFwd + flatRight * keepLat
-                                vel = Vector3.new(newFlatVel.X, vel.Y, newFlatVel.Z)
-                                root.AssemblyLinearVelocity = vel
-                                simObj.vF = vel:Dot(lookVec)
-
-                                -- Dampen excessive oversteer yaw rate
-                                local angVel = root.AssemblyAngularVelocity
-                                local curYawRate = angVel:Dot(upVec)
-                                local maxAllowedYaw = 2.6
-                                if math.abs(curYawRate) > maxAllowedYaw then
-                                    local clampedYaw = math.clamp(curYawRate, -maxAllowedYaw, maxAllowedYaw)
-                                    root.AssemblyAngularVelocity = angVel + upVec * (clampedYaw - curYawRate)
+                        -- If World Record Bot is active, gently blend 14% of velocity toward the upcoming apex direction
+                        if Config.AutoDriveEnabled and Config.WorldRecordBot and ActiveLineState.currentAimDir3D then
+                            local aim3D = ActiveLineState.currentAimDir3D
+                            if aim3D:Dot(flatLook) > 0.35 then
+                                local blendedDir = (newFlatVel.Unit * 0.86 + aim3D * 0.14)
+                                if blendedDir.Magnitude > 0.001 then
+                                    newFlatVel = blendedDir.Unit * horizSpeed
                                 end
                             end
                         end
-                    end
-                end
 
-                -- B) HARD PHYSICAL TRACK-LIMITS GUARD: Never let all 4 wheels cross the white line or touch Limits boxes!
-                if Config.BypassTrackLimits and ActiveLineState.currentCenterPt2D then
-                    local offset = ActiveLineState.offset
-                    local posW = root.Position
-                    local pos2D = Vector2.new(posW.X - offset.X, posW.Z - offset.Z)
-                    local center2D = ActiveLineState.currentCenterPt2D
-                    local deltaC = pos2D - center2D
-                    local distFromCenter = deltaC.Magnitude
-                    local halfW = ActiveLineState.currentHalfWidth or 14.5
-                    local safeCorridor = math.max(3.5, halfW - 3.4)
+                        vel = Vector3.new(newFlatVel.X, vel.Y, newFlatVel.Z)
+                        root.AssemblyLinearVelocity = vel
+                        simObj.vF = vel:Dot(lookVec)
 
-                    if distFromCenter > safeCorridor and distFromCenter > 0.001 then
-                        local outwardDir2D = deltaC.Unit
-                        local outwardDir3D = Vector3.new(outwardDir2D.X, 0, outwardDir2D.Y)
-                        local curVel = root.AssemblyLinearVelocity
-                        local outwardVel = curVel:Dot(outwardDir3D)
-                        local overshoot = distFromCenter - safeCorridor
-                        local inwardPush = math.clamp(overshoot * 14.0, 2.0, 26.0)
-                        if outwardVel > -inwardPush then
-                            root.AssemblyLinearVelocity = curVel - outwardDir3D * (outwardVel + inwardPush)
+                        -- Dampen excessive oversteer yaw rate so rear never snaps
+                        local angVel = root.AssemblyAngularVelocity
+                        local curYawRate = angVel:Dot(upVec)
+                        local maxAllowedYaw = 2.8
+                        if math.abs(curYawRate) > maxAllowedYaw then
+                            local clampedYaw = math.clamp(curYawRate, -maxAllowedYaw, maxAllowedYaw)
+                            root.AssemblyAngularVelocity = angVel + upVec * (clampedYaw - curYawRate)
                         end
                     end
                 end
@@ -1526,11 +1481,11 @@ if library then
         flag = "kart_corner_aggr",
         suffix = "%",
         min = 80,
-        max = 160,
+        max = 140,
         increment = 1,
-        value = Config.CornerAggrPct,
+        value = math.clamp(Config.CornerAggrPct, 80, 140),
         callback = function(val)
-            Config.CornerAggrPct = math.clamp(tonumber(val) or 115, 80, 160)
+            Config.CornerAggrPct = math.clamp(tonumber(val) or 118, 80, 140)
             ActiveLineState.profileKey = nil
             if not isInitializingUI then saveKartConfig() end
         end
@@ -1541,11 +1496,11 @@ if library then
         flag = "kart_brake_late",
         suffix = "%",
         min = 80,
-        max = 160,
+        max = 140,
         increment = 1,
-        value = Config.BrakeLatePct,
+        value = math.clamp(Config.BrakeLatePct, 80, 140),
         callback = function(val)
-            Config.BrakeLatePct = math.clamp(tonumber(val) or 115, 80, 160)
+            Config.BrakeLatePct = math.clamp(tonumber(val) or 115, 80, 140)
             ActiveLineState.profileKey = nil
             if not isInitializingUI then saveKartConfig() end
         end
@@ -1555,12 +1510,12 @@ if library then
         text = "Apex Lookahead Distance",
         flag = "kart_lookahead_scale",
         suffix = "%",
-        min = 50,
-        max = 150,
+        min = 75,
+        max = 140,
         increment = 1,
-        value = Config.LookaheadScale,
+        value = math.clamp(Config.LookaheadScale, 75, 140),
         callback = function(val)
-            Config.LookaheadScale = math.clamp(tonumber(val) or 100, 50, 150)
+            Config.LookaheadScale = math.clamp(tonumber(val) or 95, 75, 140)
             if not isInitializingUI then saveKartConfig() end
         end
     })
@@ -1569,13 +1524,33 @@ if library then
         text = "Steering Sharpness",
         flag = "kart_steer_sharpness",
         suffix = "%",
-        min = 60,
-        max = 180,
+        min = 80,
+        max = 160,
         increment = 1,
-        value = Config.SteerSharpness,
+        value = math.clamp(Config.SteerSharpness, 80, 160),
         callback = function(val)
-            Config.SteerSharpness = math.clamp(tonumber(val) or 115, 60, 180)
+            Config.SteerSharpness = math.clamp(tonumber(val) or 130, 80, 160)
             if not isInitializingUI then saveKartConfig() end
+        end
+    })
+
+    TuneSection:AddButton({
+        text = "Reset AI Tuning to Optimal Preset",
+        callback = function()
+            Config.CornerAggrPct = 118
+            Config.BrakeLatePct = 115
+            Config.LookaheadScale = 95
+            Config.SteerSharpness = 130
+            ActiveLineState.profileKey = nil
+            saveKartConfig()
+            pcall(function()
+                if library and library.options then
+                    if library.options.kart_corner_aggr then library.options.kart_corner_aggr:SetValue(118) end
+                    if library.options.kart_brake_late then library.options.kart_brake_late:SetValue(115) end
+                    if library.options.kart_lookahead_scale then library.options.kart_lookahead_scale:SetValue(95) end
+                    if library.options.kart_steer_sharpness then library.options.kart_steer_sharpness:SetValue(130) end
+                end
+            end)
         end
     })
 
