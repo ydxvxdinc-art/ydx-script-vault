@@ -183,11 +183,11 @@ local function loadHitboxConfig()
 
         if type(data.Enabled) == "boolean" then Config.Enabled = data.Enabled end
         if type(data.SphereDiameter) == "number" then Config.SphereDiameter = math.clamp(data.SphereDiameter, 4.0, 60.0) end
-        if type(data.TrueSphereMode) == "boolean" then Config.TrueSphereMode = data.TrueSphereMode end
+        Config.TrueSphereMode = true
         if type(data.ShowBallVisual) == "boolean" then Config.ShowBallVisual = data.ShowBallVisual end
         if type(data.BallSphereVisibility) == "number" then Config.BallSphereVisibility = math.clamp(data.BallSphereVisibility, 0, 1) end
         if type(data.ShowMoveHitbox) == "boolean" then Config.ShowMoveHitbox = data.ShowMoveHitbox end
-        if type(data.BypassCanInteract) == "boolean" then Config.BypassCanInteract = data.BypassCanInteract end
+        Config.BypassCanInteract = true
         if type(data.BallPredictionEnabled) == "boolean" then Config.BallPredictionEnabled = data.BallPredictionEnabled end
         if type(data.HeadLookDirectionEnabled) == "boolean" then Config.HeadLookDirectionEnabled = data.HeadLookDirectionEnabled end
         if type(data.HeadLookLineLength) == "number" then Config.HeadLookLineLength = math.clamp(data.HeadLookLineLength, 6.0, 50.0) end
@@ -1854,19 +1854,6 @@ HitboxSection:AddSlider({
     value = math.clamp(Config.SphereDiameter * 0.5, 2, 30),
     callback = function(val)
         Config.SphereDiameter = math.clamp((tonumber(val) or 11) * 2.0, 4.0, 60.0)
-        flushCachedHitbox()
-        if not isInitializingUI then
-            saveHitboxConfig()
-        end
-    end
-})
-
-HitboxSection:AddToggle({
-    text = "True Sphere Edge",
-    flag = "vbl_true_sphere_mode",
-    state = Config.TrueSphereMode,
-    callback = function(bool)
-        Config.TrueSphereMode = bool
         flushCachedHitbox()
         if not isInitializingUI then
             saveHitboxConfig()
