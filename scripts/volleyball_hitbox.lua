@@ -271,9 +271,12 @@ local StateMod = nil
 local OrchestratorMod = nil
 local DoMoveGameMod = nil
 local RegistryDoMoveMod = nil
+local RegistryTossMod = nil
 local InterfaceControllerMod = nil
 local ComponentsMod = nil
+local WiringMod = nil
 local BallServiceMod = nil
+local GameServiceMod = nil
 local UserGameSettings = nil
 
 pcall(function()
@@ -346,6 +349,10 @@ pcall(function()
             if okBS and bsSvc then
                 BallServiceMod = bsSvc
             end
+            local okGS, gsSvc = pcall(withNormalIdentity, KnitMod.GetService, "GameService")
+            if okGS and gsSvc then
+                GameServiceMod = gsSvc
+            end
         end
     end
 end)
@@ -362,6 +369,12 @@ pcall(function()
     if ReplicatedFirst:FindFirstChild("Components") and ReplicatedFirst.Components:FindFirstChild("Flash") then
         FlashMod = requireSafe(ReplicatedFirst.Components.Flash)
     end
+    local uiFolder = ReplicatedFirst:FindFirstChild("UI")
+    local screensFolder = uiFolder and uiFolder:FindFirstChild("Screens")
+    local gameScreen = screensFolder and screensFolder:FindFirstChild("Game")
+    if gameScreen and gameScreen:FindFirstChild("Wiring") then
+        WiringMod = requireSafe(gameScreen.Wiring)
+    end
 end)
 
 pcall(function()
@@ -377,8 +390,13 @@ pcall(function()
         local actionsFolder = gc:FindFirstChild("Actions")
         local bindFolder = actionsFolder and actionsFolder:FindFirstChild("Binding")
         local regFolder = bindFolder and bindFolder:FindFirstChild("Registry")
-        if regFolder and regFolder:FindFirstChild("DoMove") then
-            RegistryDoMoveMod = requireSafe(regFolder.DoMove)
+        if regFolder then
+            if regFolder:FindFirstChild("DoMove") then
+                RegistryDoMoveMod = requireSafe(regFolder.DoMove)
+            end
+            if regFolder:FindFirstChild("Toss") then
+                RegistryTossMod = requireSafe(regFolder.Toss)
+            end
         end
         local moveFolder = actionsFolder and actionsFolder:FindFirstChild("Move")
         if moveFolder then
@@ -702,20 +720,21 @@ local function getBoostedMultiplierValue(key, baseVal)
     if not baseVal or baseVal <= 0 or baseVal >= 10 then
         baseVal = BasePlayerMultipliers[key] or 1.0
     end
+    -- Pure ADDITIVE BOOST on top of your base power (0% = +0% normal power, 100% = +200% / 3.0x power!)
     if key == "SpikePower" or key == "TiltPower" or key == "ServePower" or key == "DrawPower" then
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (0.25 + pct * 2.75)
+            return baseVal * (1.0 + pct * 2.0)
         end
     elseif key == "BumpPower" or key == "SetPower" then
         if Config.PassPowerEnabled then
             local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (0.25 + pct * 2.75)
+            return baseVal * (1.0 + pct * 2.0)
         end
     elseif key == "BlockPower" or key == "ParryPower" then
         if Config.BlockPowerEnabled then
             local pct = math.clamp(tonumber(Config.BlockPowerValue) or 0, 0, 100) / 100.0
-            return baseVal * (0.25 + pct * 2.75)
+            return baseVal * (1.0 + pct * 2.0)
         end
     end
     return baseVal
@@ -778,12 +797,37 @@ local function getMovePowerPct(moveName)
     return false, 0
 end
 
--- Exact control over Charge, Power, MoveDirection, and TiltDirection from 0% to 100%!
--- When enabled:
---   0%   -> Charge = 0.0 (minimum power), zero forward MoveDirection, back-tilt / damped TiltDirection (soft touch)
---   50%  -> Charge = 0.5 (balanced mid power), normal MoveDirection & TiltDirection
---   100% -> Charge = 1.0 (instant 100% full charge without holding!), strong forward MoveDirection & forward TiltDirection (maximum smash/pass/block velocity!)
+-- Pure ADDITIVE POWER BOOSTER (Never reduces your power! 0% = normal base power, 100% = maximum overdrive boost!)
+--   * Charge: boosted upward -> `curCharge + (1 - curCharge) * pct` (never below your natural charge, and reaches 1.0 + overdrive at 100%)
+--   * SpecialCharge: boosted upward -> `math.max(curSpecCharge, pct)`
+--   * Serve Power (Toss & Serve hit): boosted upward -> `curServePower + (1.1 - curServePower) * pct` (guarantees max/rainbow serve at 100%!)
+--   * MoveDirection & TiltDirection: preserves your natural aim direction and ADDS extra forward drive (`1 + pct * 3.5` scale) on top!
+local function computeBoostedCharge(curCharge, pct)
+    local c = tonumber(curCharge) or 1.0
+    if pct <= 0 then
+        return c
+    end
+    return math.clamp(c + (1.0 - c) * pct, 0, 1)
+end
+
+local function computeBoostedServePower(curPower, pct)
+    local p = tonumber(curPower) or 0
+    if pct <= 0 then
+        return p
+    end
+    -- Boosts any serve bar timing toward 1.0 (or 1.1 for Rainbow Serve / Super Serve threshold) proportional to 0-100% slider
+    local targetMax = 1.0
+    if LocalPlayer:GetAttribute("Gameplay_Special") == "TimeskipToru" then
+        targetMax = 1.1
+    end
+    return math.max(p, p + (targetMax - p) * pct)
+end
+
 local function computeControlledDirections(moveName, pct, origMoveDir, origTiltDir, lookVec)
+    if pct <= 0 then
+        return origMoveDir or Vector3.new(0, 0, 0), origTiltDir or Vector3.new(0, 1, 0)
+    end
+
     local char = LocalPlayer.Character
     local pivot = char and char:GetPivot()
     local forwardWorld = (typeof(lookVec) == "Vector3" and lookVec.Magnitude > 0.001 and lookVec)
@@ -796,67 +840,84 @@ local function computeControlledDirections(moveName, pct, origMoveDir, origTiltD
         flatForward = Vector3.new(0, 0, -1)
     end
 
-    -- 1. MoveDirection is in Character ObjectSpace (where (0, 0, -1) is forward, (0, 0, +1) is backward)
-    -- Scale smoothly from -1.0 (at 0% slider -> soft/damped hit) to +2.0 forward (at 100% slider -> maximum forward drive)
-    local driveFactor = (pct * 2.0) - 0.5 -- -0.5 at 0%, +0.5 at 50%, +1.5 at 100%
+    -- 1. MoveDirection is in Character ObjectSpace (where (0, 0, -1) is forward).
+    --    Never reduce the user's natural MoveDirection; instead ADD extra forward drive proportional to pct (up to 4.0x at 100%!).
+    local boostScale = 1.0 + (pct * 3.0) -- 1.0x at 0%, 2.5x at 50%, 4.0x at 100%
     local newMoveDir
     if typeof(origMoveDir) == "Vector3" and origMoveDir.Magnitude > 0.05 then
-        if pct < 0.25 then
-            -- Damp or reverse forward momentum at low slider values (0% - 25%)
-            newMoveDir = origMoveDir.Unit * (pct * 2.0)
-        else
-            newMoveDir = origMoveDir.Unit * (0.3 + pct * 1.4)
-        end
+        local baseMag = math.max(origMoveDir.Magnitude, 1.0)
+        newMoveDir = origMoveDir.Unit * (baseMag * boostScale)
     else
-        -- Even when standing/jumping completely still without pressing W, apply forward drive proportional to slider!
-        if pct >= 0.30 then
-            newMoveDir = Vector3.new(0, 0, -1) * driveFactor
-        elseif pct <= 0.15 then
-            newMoveDir = Vector3.new(0, 0, 1) * ((0.20 - pct) * 2.5)
-        else
-            newMoveDir = Vector3.new(0, 0, 0)
-        end
+        -- If standing/jumping without pressing WASD, inject pure forward momentum proportional to slider boost
+        newMoveDir = Vector3.new(0, 0, -1) * (pct * 3.5)
     end
 
-    -- 2. TiltDirection is in WorldSpace with Y = 1 (Handlers.Values.TiltDirection = Humanoid.MoveDirection + Vector3.new(0, 1, 0))
-    -- On the server:
-    --   TiltDot = LookVector:Dot(TiltDirection * Vector3(1,0,1))
-    --   Positive TiltDot (tilting forward) increases Spike/Block/Set horizontal velocity and steepness!
-    --   Negative TiltDot (tilting backward) reduces speed / lobs!
+    -- 2. TiltDirection is in WorldSpace with Y = 1 (Handlers.Values.TiltDirection = Humanoid.MoveDirection + Vector3.new(0, 1, 0)).
+    --    On the server, TiltDot = LookVector:Dot(TiltDirection * Vector3(1,0,1)) directly multiplies Spike, Block, and JumpSet power!
+    --    Never reduce or invert your tilt; amplify your chosen tilt direction (or inject forward tilt if neutral) up to 4.0x magnitude!
     local flatTilt = (typeof(origTiltDir) == "Vector3") and Vector3.new(origTiltDir.X, 0, origTiltDir.Z) or Vector3.new(0, 0, 0)
+    local tiltScale = 1.0 + (pct * 3.0) -- 1.0x at 0%, 4.0x at 100%
     local newFlatTilt
-    if pct <= 0.20 then
-        -- 0% to 20%: back-tilt / neutral tilt to minimize hit power
-        local backScale = (0.20 - pct) * 5.0 -- 1.0 at 0%, 0.0 at 20%
-        newFlatTilt = -flatForward * backScale
+    if flatTilt.Magnitude > 0.05 then
+        local baseTiltMag = math.max(flatTilt.Magnitude, 1.0)
+        newFlatTilt = flatTilt.Unit * (baseTiltMag * tiltScale)
     else
-        local powerAlpha = (pct - 0.20) / 0.80 -- 0.0 at 20%, 1.0 at 100%
-        local mag = 0.25 + powerAlpha * 1.35   -- up to 1.60 magnitude at 100%
-        if flatTilt.Magnitude > 0.05 then
-            newFlatTilt = flatTilt.Unit * mag
-        else
-            newFlatTilt = flatForward * mag
-        end
+        newFlatTilt = flatForward * (pct * 3.5)
     end
     local newTiltDir = Vector3.new(newFlatTilt.X, 1, newFlatTilt.Z)
 
     return newMoveDir, newTiltDir
 end
 
--- Hook Registry_DoMove.isAdvanced so when Pass Power is enabled, Bump / Set / JumpSet / Dive fire INSTANTLY on key press
--- with the exact slider Charge (no need to hold & wait for the charge bar to decay!)
-local OriginalRegistryIsAdvanced = RegistryDoMoveMod and RegistryDoMoveMod.isAdvanced
-if RegistryDoMoveMod and type(OriginalRegistryIsAdvanced) == "function" then
-    RegistryDoMoveMod.isAdvanced = function(actionName, ...)
-        local enabled = getMovePowerPct(actionName)
-        if enabled then
-            return false
+-- Hook Wiring.power, Registry_Toss.getSpecialChargeAndReset, Registry_Toss.executeToss, and GameService:Serve
+-- so Spike Power / Pass Power ALSO boosts your Serve power (Forca do Saque)!
+local OriginalWiringPower = WiringMod and WiringMod.power
+if WiringMod and type(OriginalWiringPower) == "function" then
+    WiringMod.power = function(...)
+        local rawPwr = withNormalIdentity(OriginalWiringPower, ...)
+        if Config.SpikePowerEnabled then
+            local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
+            return computeBoostedServePower(rawPwr, pct)
+        elseif Config.PassPowerEnabled then
+            local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
+            return computeBoostedServePower(rawPwr, pct)
         end
-        return withNormalIdentity(OriginalRegistryIsAdvanced, actionName, ...)
+        return rawPwr
     end
 end
 
--- Hook StyleSpecial.getSpecialChargeAndReset & getSpecialChargeSpringed so the active move uses the exact 0-100% slider value
+local OriginalTossGetCharge = RegistryTossMod and RegistryTossMod.getSpecialChargeAndReset
+if RegistryTossMod and type(OriginalTossGetCharge) == "function" then
+    RegistryTossMod.getSpecialChargeAndReset = function(...)
+        local rawPwr = withNormalIdentity(OriginalTossGetCharge, ...)
+        if Config.SpikePowerEnabled then
+            local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
+            return computeBoostedServePower(rawPwr, pct)
+        elseif Config.PassPowerEnabled then
+            local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
+            return computeBoostedServePower(rawPwr, pct)
+        end
+        return rawPwr
+    end
+end
+
+local OriginalGameServiceServe = GameServiceMod and GameServiceMod.Serve
+if GameServiceMod and type(OriginalGameServiceServe) == "function" then
+    GameServiceMod.Serve = function(self, tossDir, servePower, ...)
+        if type(servePower) == "number" then
+            if Config.SpikePowerEnabled then
+                local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
+                servePower = computeBoostedServePower(servePower, pct)
+            elseif Config.PassPowerEnabled then
+                local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
+                servePower = computeBoostedServePower(servePower, pct)
+            end
+        end
+        return withNormalIdentity(OriginalGameServiceServe, self, tossDir, servePower, ...)
+    end
+end
+
+-- Hook StyleSpecial.getSpecialChargeAndReset & getSpecialChargeSpringed so the active move BOOSTS charge upward (never reduces!)
 local OriginalGetSpecialChargeAndReset = StyleSpecialMod and StyleSpecialMod.getSpecialChargeAndReset
 if StyleSpecialMod and type(OriginalGetSpecialChargeAndReset) == "function" then
     StyleSpecialMod.getSpecialChargeAndReset = function(...)
@@ -864,8 +925,8 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeAndReset) == "function" then
         local curMove = HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove
         if type(curMove) == "string" then
             local enabled, pct = getMovePowerPct(curMove)
-            if enabled then
-                return math.clamp(pct, 0, 1)
+            if enabled and pct > 0 then
+                return computeBoostedCharge(origCharge, pct)
             end
         end
         return origCharge
@@ -880,15 +941,16 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
             or (HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove)
         if type(curMove) == "string" then
             local enabled, pct = getMovePowerPct(curMove)
-            if enabled then
-                return math.clamp(pct, 0, 1)
+            if enabled and pct > 0 then
+                local cur = tonumber(origSpecialCharge) or 0
+                return math.clamp(math.max(cur, cur + (1.0 - cur) * pct), 0, 1)
             end
         end
         return origSpecialCharge
     end
 end
 
--- Hook DoMove.Game.getPowerAndReset so ServeSpike / ServeBump also scale with the slider if enabled
+-- Hook DoMove.Game.getPowerAndReset so ServeSpike / ServeBump always get boosted serve power on top of your toss timing
 local OriginalGetPowerAndReset = DoMoveGameMod and DoMoveGameMod.getPowerAndReset
 if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
     DoMoveGameMod.getPowerAndReset = function(...)
@@ -896,10 +958,10 @@ if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
         if origPwr ~= nil then
             if Config.SpikePowerEnabled then
                 local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
-                return math.clamp(pct, 0.01, 1.0)
+                return computeBoostedServePower(origPwr, pct)
             elseif Config.PassPowerEnabled then
                 local pct = math.clamp(tonumber(Config.PassPowerValue) or 0, 0, 100) / 100.0
-                return math.clamp(pct, 0.01, 1.0)
+                return computeBoostedServePower(origPwr, pct)
             end
         end
         return origPwr
@@ -924,10 +986,10 @@ if OrchestratorMod and type(OriginalOrchestratorPrepare) == "function" then
         local okPrep, chargeVal, powerVal = withNormalIdentity(OriginalOrchestratorPrepare, actionData, ...)
         if okPrep and type(actionData) == "table" and type(actionData.ActionName) == "string" then
             local enabled, pct = getMovePowerPct(actionData.ActionName)
-            if enabled then
-                chargeVal = math.clamp(pct, 0, 1)
+            if enabled and pct > 0 then
+                chargeVal = computeBoostedCharge(chargeVal, pct)
                 if powerVal ~= nil then
-                    powerVal = math.clamp(pct, 0.01, 1)
+                    powerVal = computeBoostedServePower(powerVal, pct)
                 end
             end
         end
@@ -940,22 +1002,21 @@ if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
     OrchestratorMod.buildContext = function(actionData, chargeVal, powerVal, ...)
         if type(actionData) == "table" and type(actionData.ActionName) == "string" then
             local enabled, pct = getMovePowerPct(actionData.ActionName)
-            if enabled then
-                chargeVal = math.clamp(pct, 0, 1)
+            if enabled and pct > 0 then
+                chargeVal = computeBoostedCharge(chargeVal, pct)
                 if powerVal ~= nil then
-                    powerVal = math.clamp(pct, 0.01, 1)
+                    powerVal = computeBoostedServePower(powerVal, pct)
                 end
             end
         end
         local ctx = withNormalIdentity(OriginalOrchestratorBuildContext, actionData, chargeVal, powerVal, ...)
         if type(ctx) == "table" and type(ctx.Move) == "string" then
             local enabled, pct = getMovePowerPct(ctx.Move)
-            if enabled then
-                -- Force EXACT slider Charge (0% -> 0.0, 100% -> 1.0)!
-                ctx.Charge = math.clamp(pct, 0, 1)
+            if enabled and pct > 0 then
+                ctx.Charge = computeBoostedCharge(ctx.Charge, pct)
 
                 if ctx.Power ~= nil and type(ctx.Power) == "number" then
-                    ctx.Power = math.clamp(pct, 0.01, 1)
+                    ctx.Power = computeBoostedServePower(ctx.Power, pct)
                 end
 
                 local newMoveDir, newTiltDir = computeControlledDirections(
@@ -973,17 +1034,11 @@ if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
                     pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, newTiltDir)
                 end
 
-                ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
                 if ctx.Move == "Spike" then
-                    if pct >= 0.50 then
-                        ctx.CustomClient.BonusPowerLength = 0.01
-                        ctx.CustomClient.IsPerfectSpike = true
-                        ctx.CustomClient.HoldDuration = 1.5 * pct
-                    else
-                        ctx.CustomClient.BonusPowerLength = 100
-                        ctx.CustomClient.IsPerfectSpike = false
-                        ctx.CustomClient.HoldDuration = 0
-                    end
+                    ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
+                    ctx.CustomClient.BonusPowerLength = 0.01
+                    ctx.CustomClient.IsPerfectSpike = true
+                    ctx.CustomClient.HoldDuration = math.max(tonumber(ctx.CustomClient.HoldDuration) or 0, 1.5 * pct)
                 end
             end
         end
@@ -998,10 +1053,9 @@ if BallServiceMod and type(OriginalBallServiceCreateHitbox) == "function" then
     BallServiceMod.CreateHitbox = function(self, payload, ...)
         if type(payload) == "table" and type(payload.Move) == "string" then
             local enabled, pct = getMovePowerPct(payload.Move)
-            if enabled then
+            if enabled and pct > 0 then
                 payload = table.clone(payload)
-                -- Force EXACT slider Charge (0% -> 0.0, 100% -> 1.0)
-                payload.Charge = math.clamp(pct, 0, 1)
+                payload.Charge = computeBoostedCharge(payload.Charge, pct)
             end
         end
         return withNormalIdentity(OriginalBallServiceCreateHitbox, self, payload, ...)
@@ -1012,11 +1066,12 @@ if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
     BallServiceMod.Interact = function(self, payload, ...)
         if type(payload) == "table" and type(payload.Move) == "string" then
             local enabled, pct = getMovePowerPct(payload.Move)
-            if enabled then
+            if enabled and pct > 0 then
                 payload = table.clone(payload)
-                -- Force EXACT slider Charge and SpecialCharge (0% -> 0.0, 100% -> 1.0)
-                payload.Charge = math.clamp(pct, 0, 1)
-                payload.SpecialCharge = math.clamp(pct, 0, 1)
+                payload.Charge = computeBoostedCharge(payload.Charge, pct)
+
+                local curSpec = tonumber(payload.SpecialCharge) or 0
+                payload.SpecialCharge = math.clamp(math.max(curSpec, curSpec + (1.0 - curSpec) * pct), 0, 1)
 
                 local newMoveDir, newTiltDir = computeControlledDirections(
                     payload.Move,
@@ -1035,21 +1090,51 @@ if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
                     pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, newTiltDir)
                 end
 
-                payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
                 if payload.Move == "Spike" then
-                    if pct >= 0.50 then
-                        payload.CustomClient.BonusPowerLength = 0.01
-                        payload.CustomClient.IsPerfectSpike = true
-                        payload.CustomClient.HoldDuration = 1.5 * pct
-                    else
-                        payload.CustomClient.BonusPowerLength = 100
-                        payload.CustomClient.IsPerfectSpike = false
-                        payload.CustomClient.HoldDuration = 0
-                    end
+                    payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
+                    payload.CustomClient.BonusPowerLength = 0.01
+                    payload.CustomClient.IsPerfectSpike = true
+                    payload.CustomClient.HoldDuration = math.max(tonumber(payload.CustomClient.HoldDuration) or 0, 1.5 * pct)
                 end
             end
         end
         return withNormalIdentity(OriginalBallServiceInteract, self, payload, ...)
+    end
+end
+
+-- Client-side Ball Velocity Amplifier: immediately after a local hit (Spike / Serve / Pass / Block),
+-- scales the active ball's velocity vector in BallController.ActiveBalls / Jecs World so both local physics
+-- and trajectory prediction reflect the increased power!
+local lastLocalHitTimestamp = 0
+local lastLocalHitMove = nil
+local lastBoostedBallStepId = nil
+
+if BallServiceMod and type(BallServiceMod.Interact) == "function" then
+    local wrappedInteract = BallServiceMod.Interact
+    BallServiceMod.Interact = function(self, payload, ...)
+        if type(payload) == "table" and type(payload.Move) == "string" then
+            local enabled, pct = getMovePowerPct(payload.Move)
+            if enabled and pct > 0 then
+                lastLocalHitTimestamp = os.clock()
+                lastLocalHitMove = payload.Move
+                lastBoostedBallStepId = nil
+            end
+        end
+        return wrappedInteract(self, payload, ...)
+    end
+end
+
+local OriginalBallClassUpdate = BallClassMod and BallClassMod.Update
+if BallClassMod and type(OriginalBallClassUpdate) == "function" then
+    BallClassMod.Update = function(ballObj, newCF, newVel, ...)
+        if typeof(newVel) == "Vector3" and (os.clock() - lastLocalHitTimestamp) < 0.35 and lastLocalHitMove then
+            local enabled, pct = getMovePowerPct(lastLocalHitMove)
+            if enabled and pct > 0 and newVel.Magnitude > 8.0 then
+                local velBoost = 1.0 + (pct * 0.45) -- Up to +45% extra ball velocity on top of max server velocity!
+                newVel = newVel * velBoost
+            end
+        end
+        return withNormalIdentity(OriginalBallClassUpdate, ballObj, newCF, newVel, ...)
     end
 end
 
@@ -3259,8 +3344,14 @@ _G.YDX_VBL_HitboxCleanup = function()
     if StateMod and OriginalStateGet then
         StateMod.get = OriginalStateGet
     end
-    if RegistryDoMoveMod and OriginalRegistryIsAdvanced then
-        RegistryDoMoveMod.isAdvanced = OriginalRegistryIsAdvanced
+    if WiringMod and OriginalWiringPower then
+        WiringMod.power = OriginalWiringPower
+    end
+    if RegistryTossMod and OriginalTossGetCharge then
+        RegistryTossMod.getSpecialChargeAndReset = OriginalTossGetCharge
+    end
+    if GameServiceMod and OriginalGameServiceServe then
+        GameServiceMod.Serve = OriginalGameServiceServe
     end
     if StyleSpecialMod and OriginalGetSpecialChargeAndReset then
         StyleSpecialMod.getSpecialChargeAndReset = OriginalGetSpecialChargeAndReset
@@ -3282,6 +3373,9 @@ _G.YDX_VBL_HitboxCleanup = function()
     end
     if BallServiceMod and OriginalBallServiceInteract then
         BallServiceMod.Interact = OriginalBallServiceInteract
+    end
+    if BallClassMod and OriginalBallClassUpdate then
+        BallClassMod.Update = OriginalBallClassUpdate
     end
     pcall(function()
         isApplyingPowerMultipliers = true
