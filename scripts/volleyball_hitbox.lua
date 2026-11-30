@@ -1808,7 +1808,8 @@ local menu = library.NewWindow({
 })
 
 -- Tabs
-local MainTab = menu:AddTab("Main")
+local MainTab = menu:AddTab("Main", 1)
+local MiscTab = menu:AddTab("Misc", 2)
 local SettingsTab = library:CreateSettingsTab(menu)
 
 -- Symmetrical, Minimalist 2x2 Section Layout
@@ -2121,6 +2122,481 @@ pcall(function()
     LeadFeetSection:UpdateOptions()
     AimSection:UpdateOptions()
     MainTab:UpdateSections()
+end)
+
+-- ============================================================================
+-- 6B. Misc Tab: Spin Until (Auto Style Roller + Auto Slot Lock) & Load Unlock All
+-- ============================================================================
+local SpinSection = MiscTab:AddSection("Spin Until (Auto Roll)", 1)
+local UtilSection = MiscTab:AddSection("Scripts & Utilities", 2)
+
+local StyleServiceRF = nil
+local StyleControllerRef = nil
+local StyleContentMod = nil
+local RarityConfigMod = nil
+
+pcall(function()
+    local knitServices = ReplicatedStorage:FindFirstChild("Packages")
+        and ReplicatedStorage.Packages:FindFirstChild("_Index")
+    if knitServices then
+        for _, child in ipairs(knitServices:GetChildren()) do
+            if child.Name:find("knit") and child:FindFirstChild("knit") then
+                local services = child.knit:FindFirstChild("Services")
+                local styleSvc = services and services:FindFirstChild("StyleService")
+                if styleSvc and styleSvc:FindFirstChild("RF") then
+                    StyleServiceRF = styleSvc.RF
+                    break
+                end
+            end
+        end
+    end
+end)
+
+pcall(function()
+    withNormalIdentity(function()
+        local KnitPkg = ReplicatedStorage:FindFirstChild("Packages") and ReplicatedStorage.Packages:FindFirstChild("Knit")
+        if KnitPkg then
+            local Knit = require(KnitPkg)
+            StyleControllerRef = Knit.GetController("StyleController")
+        end
+    end)
+end)
+
+pcall(function()
+    withNormalIdentity(function()
+        local contentFolder = ReplicatedStorage:FindFirstChild("Content")
+        if contentFolder and contentFolder:FindFirstChild("Style") then
+            StyleContentMod = require(contentFolder.Style)
+        end
+        local cfgFolder = ReplicatedStorage:FindFirstChild("Configuration")
+        if cfgFolder and cfgFolder:FindFirstChild("Rarity") then
+            RarityConfigMod = require(cfgFolder.Rarity)
+        end
+    end)
+end)
+
+-- Build sorted style list & lookup tables (label -> matching internal IDs / DisplayNames)
+local styleDropdownLabels = {}
+local labelToStyleIds = {}       -- [label] = { [idOrDisplay] = true }
+local styleIdToDisplay = {}      -- [id] = "[Rarity] DisplayName"
+
+do
+    local rarityNames = {
+        [-2] = "Evo",
+        [-1] = "Ultra",
+        [0]  = "Secret",
+        [1]  = "Godly",
+        [2]  = "Legendary",
+        [3]  = "Mythic",
+        [4]  = "Rare",
+        [5]  = "Common",
+    }
+    if RarityConfigMod and type(RarityConfigMod.Data) == "table" then
+        for rId, rData in pairs(RarityConfigMod.Data) do
+            if type(rData) == "table" and type(rData.Name) == "string" then
+                rarityNames[rId] = rData.Name
+            end
+        end
+    end
+
+    local byDisplay = {} -- [displayName] = { display = str, rarity = num, rName = str, ids = {} }
+    local function registerStyleEntry(id, display, rarity)
+        if type(id) ~= "string" or id == "" or id == "UnobtainableStyle" then
+            return
+        end
+        display = (type(display) == "string" and display ~= "") and display or id
+        if display == "Unobtainable" then
+            return
+        end
+        rarity = tonumber(rarity) or 5
+        local entry = byDisplay[display]
+        if not entry then
+            entry = {
+                display = display,
+                rarity = rarity,
+                rName = rarityNames[rarity] or "Style",
+                ids = {}
+            }
+            byDisplay[display] = entry
+        else
+            if rarity < entry.rarity then
+                entry.rarity = rarity
+                entry.rName = rarityNames[rarity] or entry.rName
+            end
+        end
+        entry.ids[id] = true
+        entry.ids[display] = true
+    end
+
+    if StyleContentMod and type(StyleContentMod.GetActive) == "function" then
+        pcall(function()
+            withNormalIdentity(function()
+                for _, s in ipairs(StyleContentMod:GetActive()) do
+                    if type(s) == "table" then
+                        registerStyleEntry(s.Id, s.DisplayName, s.Rarity)
+                    end
+                end
+            end)
+        end)
+    end
+
+    local styleFolder = ReplicatedStorage:FindFirstChild("Content") and ReplicatedStorage.Content:FindFirstChild("Style")
+    if styleFolder then
+        for _, m in ipairs(styleFolder:GetChildren()) do
+            if m:IsA("ModuleScript") then
+                pcall(function()
+                    withNormalIdentity(function()
+                        local s = require(m)
+                        if type(s) == "table" then
+                            registerStyleEntry(s.Id or m.Name, s.DisplayName or m.Name, s.Rarity)
+                        end
+                    end)
+                end)
+            end
+        end
+    end
+
+    local sortedEntries = {}
+    for _, entry in pairs(byDisplay) do
+        table.insert(sortedEntries, entry)
+    end
+    table.sort(sortedEntries, function(a, b)
+        if a.rarity ~= b.rarity then
+            return a.rarity < b.rarity
+        end
+        return a.display < b.display
+    end)
+
+    for _, entry in ipairs(sortedEntries) do
+        local label = string.format("[%s] %s", tostring(entry.rName), tostring(entry.display))
+        table.insert(styleDropdownLabels, label)
+        labelToStyleIds[label] = entry.ids
+        for idKey in pairs(entry.ids) do
+            styleIdToDisplay[idKey] = label
+        end
+    end
+end
+
+local SpinConfig = {
+    Active = false,
+    Targets = {},
+    UseLucky = true,
+    UseNormal = true,
+    Delay = 0.25,
+}
+local spinLoopToken = 0
+
+local function getCurrentStyleAndSlot()
+    local slotIdx = tonumber(LocalPlayer:GetAttribute("Game_StyleSlot")) or 1
+    local styleId = LocalPlayer:GetAttribute("Gameplay_Style")
+    local isLocked = false
+
+    pcall(function()
+        if StyleControllerRef then
+            if type(StyleControllerRef.CurrentStyleSlot) == "function" then
+                slotIdx = tonumber(StyleControllerRef.CurrentStyleSlot()) or slotIdx
+            end
+            if type(StyleControllerRef.Styles) == "function" then
+                local stylesTbl = StyleControllerRef.Styles()
+                if type(stylesTbl) == "table" and stylesTbl[slotIdx] then
+                    styleId = stylesTbl[slotIdx]
+                end
+            end
+            if type(StyleControllerRef.LockedSlots) == "function" then
+                local locksTbl = StyleControllerRef.LockedSlots()
+                if type(locksTbl) == "table" then
+                    isLocked = (locksTbl[slotIdx] == true)
+                end
+            end
+        end
+    end)
+
+    return slotIdx, styleId, isLocked
+end
+
+local function isStyleInTargets(styleId)
+    if type(styleId) ~= "string" or styleId == "" then
+        return false, nil
+    end
+    local selectedLabels = (library and library.flags and library.flags.vbl_spin_targets) or SpinConfig.Targets
+    if type(selectedLabels) ~= "table" then
+        return false, nil
+    end
+    for _, label in ipairs(selectedLabels) do
+        local idMap = labelToStyleIds[label]
+        if (idMap and idMap[styleId]) or label == styleId then
+            return true, label
+        end
+    end
+    return false, nil
+end
+
+local function lockActiveStyleSlot(slotIdx)
+    if not StyleServiceRF then return end
+    local toggleLockRF = StyleServiceRF:FindFirstChild("ToggleLockSlot")
+    if not toggleLockRF then return end
+
+    local _, _, alreadyLocked = getCurrentStyleAndSlot()
+    if alreadyLocked then
+        return
+    end
+    pcall(function()
+        withNormalIdentity(function()
+            toggleLockRF:InvokeServer(slotIdx)
+        end)
+    end)
+end
+
+local function getAvailableSpinCounts()
+    local lucky, normal = nil, nil
+    pcall(function()
+        if StyleControllerRef then
+            if type(StyleControllerRef.LuckySpins) == "function" then
+                lucky = tonumber(StyleControllerRef.LuckySpins())
+            end
+            if type(StyleControllerRef.Spins) == "function" then
+                normal = tonumber(StyleControllerRef.Spins())
+            end
+        end
+    end)
+    return lucky, normal
+end
+
+SpinSection:AddList({
+    text = "Target Styles",
+    flag = "vbl_spin_targets",
+    multi = true,
+    values = styleDropdownLabels,
+    selected = {},
+    callback = function(val)
+        if type(val) == "table" then
+            SpinConfig.Targets = val
+        end
+    end
+})
+
+SpinSection:AddToggle({
+    text = "Use Lucky Spin",
+    flag = "vbl_spin_lucky",
+    state = SpinConfig.UseLucky,
+    callback = function(bool)
+        SpinConfig.UseLucky = bool
+    end
+})
+
+SpinSection:AddToggle({
+    text = "Use Normal Spin",
+    flag = "vbl_spin_normal",
+    state = SpinConfig.UseNormal,
+    callback = function(bool)
+        SpinConfig.UseNormal = bool
+    end
+})
+
+SpinSection:AddSlider({
+    text = "Spin Delay",
+    flag = "vbl_spin_delay",
+    suffix = "s",
+    min = 0.1,
+    max = 1.0,
+    increment = 0.05,
+    value = SpinConfig.Delay,
+    callback = function(val)
+        SpinConfig.Delay = math.clamp(tonumber(val) or 0.25, 0.1, 1.0)
+    end
+})
+
+local spinUntilToggle = nil
+spinUntilToggle = SpinSection:AddToggle({
+    text = "Spin Until Target",
+    flag = "vbl_spin_until_active",
+    state = false,
+    callback = function(bool)
+        SpinConfig.Active = bool
+        spinLoopToken = spinLoopToken + 1
+        local myToken = spinLoopToken
+
+        if not bool then
+            return
+        end
+
+        local selectedLabels = (library and library.flags and library.flags.vbl_spin_targets) or SpinConfig.Targets
+        local hasTarget = false
+        if type(selectedLabels) == "table" then
+            for _, v in ipairs(selectedLabels) do
+                if v ~= "none" and v ~= "" then
+                    hasTarget = true
+                    break
+                end
+            end
+        end
+
+        if not hasTarget then
+            library:SendNotification("Spin Until: Select at least 1 Target Style!", 4, Color3.fromRGB(255, 80, 80))
+            task.defer(function()
+                if spinUntilToggle and spinUntilToggle.state then
+                    spinUntilToggle:SetState(false)
+                end
+            end)
+            return
+        end
+
+        if not SpinConfig.UseLucky and not SpinConfig.UseNormal then
+            library:SendNotification("Spin Until: Enable Lucky or Normal Spin!", 4, Color3.fromRGB(255, 80, 80))
+            task.defer(function()
+                if spinUntilToggle and spinUntilToggle.state then
+                    spinUntilToggle:SetState(false)
+                end
+            end)
+            return
+        end
+
+        if not (StyleServiceRF and StyleServiceRF:FindFirstChild("Roll")) then
+            library:SendNotification("Spin Until: StyleService Roll not available in this place!", 4, Color3.fromRGB(255, 80, 80))
+            task.defer(function()
+                if spinUntilToggle and spinUntilToggle.state then
+                    spinUntilToggle:SetState(false)
+                end
+            end)
+            return
+        end
+
+        task.spawn(function()
+            local rollRF = StyleServiceRF:FindFirstChild("Roll")
+            while SpinConfig.Active and spinLoopToken == myToken and _G.__YDX_VBL_HitboxToken == scriptRunToken do
+                local slotIdx, curStyleId, isLocked = getCurrentStyleAndSlot()
+                local matched, matchedLabel = isStyleInTargets(curStyleId)
+                if matched then
+                    lockActiveStyleSlot(slotIdx)
+                    library:SendNotification("Rolled Target: " .. tostring(matchedLabel) .. " [Slot " .. tostring(slotIdx) .. " Locked!]", 6, Color3.fromRGB(65, 255, 130))
+                    if spinUntilToggle and spinUntilToggle.state then
+                        spinUntilToggle:SetState(false)
+                    end
+                    break
+                end
+
+                if isLocked then
+                    library:SendNotification("Slot " .. tostring(slotIdx) .. " is locked! Unlock it to spin.", 4, Color3.fromRGB(255, 180, 50))
+                    if spinUntilToggle and spinUntilToggle.state then
+                        spinUntilToggle:SetState(false)
+                    end
+                    break
+                end
+
+                -- Determine spin type: if both Lucky and Normal are active, prioritize Lucky Spin first!
+                local luckyCount, normalCount = getAvailableSpinCounts()
+                local useLucky = false
+                if SpinConfig.UseLucky and SpinConfig.UseNormal then
+                    if luckyCount == nil or luckyCount > 0 then
+                        useLucky = true
+                    elseif normalCount == nil or normalCount > 0 then
+                        useLucky = false
+                    else
+                        library:SendNotification("Spin Until: Out of Lucky & Normal Spins!", 5, Color3.fromRGB(255, 80, 80))
+                        if spinUntilToggle and spinUntilToggle.state then
+                            spinUntilToggle:SetState(false)
+                        end
+                        break
+                    end
+                elseif SpinConfig.UseLucky then
+                    if luckyCount ~= nil and luckyCount <= 0 then
+                        library:SendNotification("Spin Until: Out of Lucky Spins!", 5, Color3.fromRGB(255, 80, 80))
+                        if spinUntilToggle and spinUntilToggle.state then
+                            spinUntilToggle:SetState(false)
+                        end
+                        break
+                    end
+                    useLucky = true
+                elseif SpinConfig.UseNormal then
+                    if normalCount ~= nil and normalCount <= 0 then
+                        library:SendNotification("Spin Until: Out of Normal Spins!", 5, Color3.fromRGB(255, 80, 80))
+                        if spinUntilToggle and spinUntilToggle.state then
+                            spinUntilToggle:SetState(false)
+                        end
+                        break
+                    end
+                    useLucky = false
+                end
+
+                local okCall, rollSuccess, rollArray = pcall(function()
+                    return withNormalIdentity(function()
+                        return rollRF:InvokeServer(useLucky)
+                    end)
+                end)
+
+                -- If Lucky Spin failed because Lucky Spins ran out and Normal Spin is also enabled, fallback immediately to Normal Spin
+                if okCall and not rollSuccess and useLucky and SpinConfig.UseNormal then
+                    okCall, rollSuccess, rollArray = pcall(function()
+                        return withNormalIdentity(function()
+                            return rollRF:InvokeServer(false)
+                        end)
+                    end)
+                end
+
+                if not okCall or not rollSuccess then
+                    library:SendNotification("Spin Until stopped: " .. tostring(rollArray or "No spins remaining"), 5, Color3.fromRGB(255, 180, 50))
+                    if spinUntilToggle and spinUntilToggle.state then
+                        spinUntilToggle:SetState(false)
+                    end
+                    break
+                end
+
+                local rolledId = (type(rollArray) == "table" and #rollArray > 0 and rollArray[#rollArray]) or nil
+                if rolledId then
+                    -- Sync StyleController UI immediately if open
+                    pcall(function()
+                        if StyleControllerRef then
+                            if type(StyleControllerRef.SpinArray) == "function" then
+                                StyleControllerRef.SpinArray(rollArray)
+                            end
+                            if type(StyleControllerRef.SpinIndex) == "function" then
+                                StyleControllerRef.SpinIndex(#rollArray)
+                            end
+                        end
+                    end)
+
+                    local hitTarget, hitLabel = isStyleInTargets(rolledId)
+                    if hitTarget then
+                        lockActiveStyleSlot(slotIdx)
+                        library:SendNotification("Got Target: " .. tostring(hitLabel) .. " [Slot " .. tostring(slotIdx) .. " Locked!]", 6, Color3.fromRGB(65, 255, 130))
+                        if spinUntilToggle and spinUntilToggle.state then
+                            spinUntilToggle:SetState(false)
+                        end
+                        break
+                    else
+                        local disp = styleIdToDisplay[rolledId] or tostring(rolledId)
+                        library:SendNotification("Rolled: " .. disp, 1.5)
+                    end
+                end
+
+                task.wait(math.clamp(tonumber(SpinConfig.Delay) or 0.25, 0.1, 1.0))
+            end
+        end)
+    end
+})
+
+UtilSection:AddButton({
+    text = "Load Unlock All",
+    confirm = false,
+    callback = function()
+        task.spawn(function()
+            library:SendNotification("Loading Unlock All...", 3)
+            local ok, err = pcall(function()
+                loadstring(game:HttpGet("https://ydx-script-vault.pages.dev/scripts/volleyball_unlock_all.lua"))()
+            end)
+            if ok then
+                library:SendNotification("Unlock All Loaded!", 4, Color3.fromRGB(65, 255, 130))
+            else
+                library:SendNotification("Unlock All Error: " .. tostring(err), 5, Color3.fromRGB(255, 80, 80))
+            end
+        end)
+    end
+})
+
+pcall(function()
+    SpinSection:UpdateOptions()
+    UtilSection:UpdateOptions()
+    MiscTab:UpdateSections()
 end)
 
 -- Also allow RightShift to toggle the Octohook menu open/closed (in addition to Octohook's Settings bind)

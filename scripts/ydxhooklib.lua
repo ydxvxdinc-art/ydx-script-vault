@@ -1116,15 +1116,16 @@ function library:init()
         do
             local objs = notification;
             local z = self.zindexOrder.notification;
+            local screensize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or newVector2(1920, 1080);
 
             notification.holder = utility:Draw('Square', {
-                Position = newUDim2(0, 0, 0, 75);
+                Position = newUDim2(0, screensize.X, 0, 18);
                 Transparency = 0;
             })
             
             notification.background = utility:Draw('Square', {
                 Size = newUDim2(1,0,1,0);
-                Position = newUDim2(0, -500, 0, 0);
+                Position = newUDim2(0, 60, 0, 0);
                 Parent = notification.holder;
                 ThemeColor = 'Background';
                 ZIndex = z;
@@ -1155,15 +1156,15 @@ function library:init()
             })
 
             notification.accentBar = utility:Draw('Square',{
-                Size = newUDim2(0,5,1,4);
-                Position = newUDim2(0,0,0,-2);
+                Size = newUDim2(0,4,1,4);
+                Position = newUDim2(1,-4,0,-2);
                 Parent = notification.background;
                 ThemeColor = color == nil and 'Accent' or '';
                 ZIndex = z+5;
             })
 
             notification.text = utility:Draw('Text', {
-                Position = newUDim2(0,13,0,2);
+                Position = newUDim2(0,10,0,2);
                 ThemeColor = 'Primary Text';
                 Text = message;
                 Outline = true;
@@ -1187,16 +1188,18 @@ function library:init()
 
         task.spawn(function()
             self:UpdateNotifications();
-            notification.background.Size = newUDim2(0, notification.text.TextBounds.X + 20, 0, 19)
+            local cardW = notification.text.TextBounds.X + 22
+            notification.background.Size = newUDim2(0, cardW, 0, 19)
+            notification.background.Position = newUDim2(0, 60, 0, 0)
             task.wait();
-            utility:Tween(notification.background, 'Position', newUDim2(0,0,0, 0), .1);
+            utility:Tween(notification.background, 'Position', newUDim2(0, -(cardW + 16), 0, 0), .16, Enum.EasingDirection.Out, Enum.EasingStyle.Quad);
             task.wait(time);
             for i,v in next, notification do
                 if typeof(v) ~= 'function' then
                     utility:Tween(v, 'Transparency', 0, .15);
                 end
             end
-            utility:Connection(utility:Tween(notification.background, 'Position', newUDim2(0,-500,0, 0), .25).Completed, (function()
+            utility:Connection(utility:Tween(notification.background, 'Position', newUDim2(0, 60, 0, 0), .22, Enum.EasingDirection.In, Enum.EasingStyle.Quad).Completed, (function()
                 notification:Remove();
             end))
         end)
@@ -1204,9 +1207,10 @@ function library:init()
     end
 
     function self:UpdateNotifications()
+        local screensize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or newVector2(1920, 1080)
         local i = 0
         for v in next, self.notifications do
-            utility:Tween(v.holder, 'Position', newUDim2(0,0,0, 75 + (i * 30)), .15)
+            utility:Tween(v.holder, 'Position', newUDim2(0, screensize.X, 0, 18 + (i * 27)), .15)
             i += 1
         end
     end
@@ -1625,26 +1629,122 @@ function library:init()
 
 
             objs.dragdetector = utility:Draw('Square',{
-                Size = newUDim2(1,0,1,0);
+                Size = newUDim2(1,0,0,22);
                 Parent = objs.midBorder;
                 Transparency = 0;
                 ZIndex = z+2;
             })
 
+            -- Subtle bottom-right resize grip indicator (6 crisp 2x2 diagonal dots, no text)
+            local gripCoords = {
+                {-3, -3}, {-6, -3}, {-3, -6},
+                {-9, -3}, {-6, -6}, {-3, -9}
+            }
+            objs.resizeGripDots = {}
+            for idx, coord in ipairs(gripCoords) do
+                objs.resizeGripDots[idx] = utility:Draw('Square', {
+                    Size = newUDim2(0, 2, 0, 2);
+                    Position = newUDim2(1, coord[1], 1, coord[2]);
+                    ThemeColor = 'Border 1';
+                    Parent = objs.background;
+                    ZIndex = z+12;
+                })
+            end
+
+            -- Invisible resize handles: Right Edge (horizontal), Bottom Edge (vertical), Bottom-Right Corner (both)
+            objs.resizeRight = utility:Draw('Square', {
+                Size = newUDim2(0, 7, 1, -18);
+                Position = newUDim2(1, -4, 0, 4);
+                Transparency = 0;
+                Parent = objs.background;
+                ZIndex = z+13;
+            })
+            objs.resizeBottom = utility:Draw('Square', {
+                Size = newUDim2(1, -18, 0, 7);
+                Position = newUDim2(0, 4, 1, -4);
+                Transparency = 0;
+                Parent = objs.background;
+                ZIndex = z+13;
+            })
+            objs.resizeCorner = utility:Draw('Square', {
+                Size = newUDim2(0, 14, 0, 14);
+                Position = newUDim2(1, -12, 1, -12);
+                Transparency = 0;
+                Parent = objs.background;
+                ZIndex = z+14;
+            })
+
+            local function setGripHighlight(active)
+                for _, dot in ipairs(objs.resizeGripDots) do
+                    dot.ThemeColor = active and 'Accent' or 'Border 1';
+                end
+            end
+
             local dragging, mouseStart, objStart;
+            local resizingMode = nil; -- 'both', 'x', or 'y'
+            local resizeMouseStart, resizeSizeStart = nil, nil;
+
+            local function bindResizeHandle(handle, mode)
+                utility:Connection(handle.MouseEnter, function()
+                    setGripHighlight(true)
+                end)
+                utility:Connection(handle.MouseLeave, function()
+                    if not resizingMode then
+                        setGripHighlight(false)
+                    end
+                end)
+                utility:Connection(handle.MouseButton1Down, function(pos)
+                    dragging = false;
+                    resizingMode = mode;
+                    resizeMouseStart = pos;
+                    resizeSizeStart = objs.background.Object.Size;
+                    setGripHighlight(true);
+                end)
+            end
+
+            bindResizeHandle(objs.resizeCorner, 'both')
+            bindResizeHandle(objs.resizeRight, 'x')
+            bindResizeHandle(objs.resizeBottom, 'y')
 
             utility:Connection(objs.dragdetector.MouseButton1Down, function(pos)
-                dragging = true;
-                mouseStart = newUDim2(0, pos.X, 0, pos.Y);
-                objStart = objs.background.Position;
+                if not resizingMode then
+                    dragging = true;
+                    mouseStart = newUDim2(0, pos.X, 0, pos.Y);
+                    objStart = objs.background.Position;
+                end
             end)
 
             utility:Connection(button1up, function()
                 dragging = false;
+                if resizingMode then
+                    resizingMode = nil;
+                    setGripHighlight(false);
+                end
             end)
 
             utility:Connection(mousemove, function(pos)
-                if dragging then
+                if resizingMode then
+                    if window.open then
+                        local dx = (resizingMode == 'x' or resizingMode == 'both') and (pos.X - resizeMouseStart.X) or 0;
+                        local dy = (resizingMode == 'y' or resizingMode == 'both') and (pos.Y - resizeMouseStart.Y) or 0;
+                        local newW = clamp(floor(resizeSizeStart.X + dx), 410, 1100);
+                        local newH = clamp(floor(resizeSizeStart.Y + dy), 260, 860);
+                        objs.background.Size = newUDim2(0, newW, 0, newH);
+                        if window.selectedTab then
+                            for _, sec in next, window.selectedTab.sections do
+                                for _, opt in next, sec.options do
+                                    if opt.class == 'separator' and opt.SetText then
+                                        opt:SetText(opt.text);
+                                    end
+                                end
+                            end
+                            window.selectedTab:UpdateSections();
+                        end
+                    else
+                        resizingMode = nil;
+                        setGripHighlight(false);
+                    end
+                elseif dragging then
                     if window.open then
                         objs.background.Position = objStart + newUDim2(0, pos.X, 0, pos.Y) - mouseStart;
                     else
@@ -2068,9 +2168,39 @@ function library:init()
 
             end
 
+            window.dropdown.scrollOffset = 0;
+            window.dropdown.maxVisible = 10;
+            window.dropdown.lastList = nil;
+
+            utility:Connection(inputservice.InputChanged, function(input)
+                if input.UserInputType == Enum.UserInputType.MouseWheel and library.open and window.dropdown.objects.background.Visible and window.dropdown.selected then
+                    local list = window.dropdown.selected;
+                    local total = #list.values;
+                    if total > window.dropdown.maxVisible then
+                        local delta = input.Position.Z > 0 and -1 or 1;
+                        window.dropdown.scrollOffset = clamp(window.dropdown.scrollOffset + delta, 0, total - window.dropdown.maxVisible);
+                        window.dropdown:Refresh();
+                    end
+                end
+            end)
+
             function window.dropdown:Refresh()
                 if self.selected ~= nil then
                     local list = self.selected
+                    if self.lastList ~= list then
+                        self.lastList = list
+                        self.scrollOffset = 0
+                    end
+                    local total = #list.values
+                    local maxVis = self.maxVisible or 10
+                    if total <= maxVis then
+                        self.scrollOffset = 0
+                    else
+                        self.scrollOffset = clamp(self.scrollOffset or 0, 0, total - maxVis)
+                    end
+                    local startIdx = self.scrollOffset + 1
+                    local endIdx = math.min(total, self.scrollOffset + maxVis)
+
                     for idx, value in next, list.values do
                         local valueObject = self.objects.values[idx]
                         if valueObject == nil then
@@ -2141,8 +2271,9 @@ function library:init()
                     local y,padding = 2,2
                     for idx, obj in next, self.objects.values do
                         local valueStr = list.values[idx]
-                        obj.background.Visible = valueStr ~= nil
-                        if valueStr ~= nil then
+                        local inView = (valueStr ~= nil) and (idx >= startIdx and idx <= endIdx)
+                        obj.background.Visible = inView
+                        if inView then
                             obj.background.Position = newUDim2(0,2,0,y);
                             obj.text.Text = valueStr;
                             y = y + obj.background.Object.Size.Y + padding;
