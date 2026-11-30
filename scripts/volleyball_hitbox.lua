@@ -141,6 +141,16 @@ local Config = {
     -- Inf Ronin Katana (Always keeps Ronin / Samurai Katana bar at 100% max charge and gives 100% charged Katana Spikes)
     InfRoninKatanaEnabled = false,
 
+    -- Visual Profile Spoofer (Custom Name, Winstreak, Rank, Level)
+    CustomNameEnabled = false,
+    CustomNameValue = "yDxHook",
+    CustomStreakEnabled = false,
+    CustomStreakValue = "999",
+    CustomRankEnabled = false,
+    CustomRankValue = "Ultimate Champion",
+    CustomLevelEnabled = false,
+    CustomLevelValue = "999",
+
     -- Saved HUD position & visibility
     MenuVisible = true,
     PosXScale = 1,
@@ -184,6 +194,14 @@ local function saveHitboxConfig()
             SpikePowerValue = Config.SpikePowerValue,
             InfTSHBarEnabled = Config.InfTSHBarEnabled,
             InfRoninKatanaEnabled = Config.InfRoninKatanaEnabled,
+            CustomNameEnabled = Config.CustomNameEnabled,
+            CustomNameValue = Config.CustomNameValue,
+            CustomStreakEnabled = Config.CustomStreakEnabled,
+            CustomStreakValue = Config.CustomStreakValue,
+            CustomRankEnabled = Config.CustomRankEnabled,
+            CustomRankValue = Config.CustomRankValue,
+            CustomLevelEnabled = Config.CustomLevelEnabled,
+            CustomLevelValue = Config.CustomLevelValue,
             MenuVisible = Config.MenuVisible,
             PosXScale = Config.PosXScale,
             PosXOffset = Config.PosXOffset,
@@ -230,6 +248,14 @@ local function loadHitboxConfig()
         if type(data.SpikePowerValue) == "number" then Config.SpikePowerValue = math.clamp(data.SpikePowerValue, 0, 100) end
         if type(data.InfTSHBarEnabled) == "boolean" then Config.InfTSHBarEnabled = data.InfTSHBarEnabled end
         if type(data.InfRoninKatanaEnabled) == "boolean" then Config.InfRoninKatanaEnabled = data.InfRoninKatanaEnabled end
+        if type(data.CustomNameEnabled) == "boolean" then Config.CustomNameEnabled = data.CustomNameEnabled end
+        if type(data.CustomNameValue) == "string" and data.CustomNameValue ~= "" then Config.CustomNameValue = data.CustomNameValue end
+        if type(data.CustomStreakEnabled) == "boolean" then Config.CustomStreakEnabled = data.CustomStreakEnabled end
+        if type(data.CustomStreakValue) == "string" and data.CustomStreakValue ~= "" then Config.CustomStreakValue = data.CustomStreakValue end
+        if type(data.CustomRankEnabled) == "boolean" then Config.CustomRankEnabled = data.CustomRankEnabled end
+        if type(data.CustomRankValue) == "string" and data.CustomRankValue ~= "" then Config.CustomRankValue = data.CustomRankValue end
+        if type(data.CustomLevelEnabled) == "boolean" then Config.CustomLevelEnabled = data.CustomLevelEnabled end
+        if type(data.CustomLevelValue) == "string" and data.CustomLevelValue ~= "" then Config.CustomLevelValue = data.CustomLevelValue end
         if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
         if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
         if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
@@ -2649,7 +2675,8 @@ local menu = library.NewWindow({
 
 -- Tabs
 local MainTab = menu:AddTab("Main", 1)
-local MiscTab = menu:AddTab("Misc", 2)
+local VisualTab = menu:AddTab("Visual", 2)
+local MiscTab = menu:AddTab("Misc", 3)
 local SettingsTab = library:CreateSettingsTab(menu)
 
 -- Symmetrical, Minimalist 2x2 Section Layout
@@ -3042,6 +3069,7 @@ end)
 -- ============================================================================
 -- 6B. Misc Tab: Spin Until (Auto Style Roller + Auto Slot Lock), Power Boosters & Load Unlock All
 -- ============================================================================
+do
 local SpinSection = MiscTab:AddSection("Spin Until (Auto Roll)", 1)
 local UtilSection = MiscTab:AddSection("Scripts & Utilities", 1)
 local PowerSection = MiscTab:AddSection("Power Multipliers", 2)
@@ -3575,6 +3603,548 @@ pcall(function()
     PowerSection:UpdateOptions()
     MiscTab:UpdateSections()
 end)
+end -- end 6B. Misc Tab block
+
+-- ============================================================================
+-- 6C. Visual Tab: Custom Name, Winstreak, Rank & Level Spoofer
+-- ============================================================================
+local applyVisualProfileSpoof = nil
+do
+local VisualNameSection = VisualTab:AddSection("Custom Name & Level", 1)
+local VisualRankSection = VisualTab:AddSection("Rank & Winstreak", 2)
+
+local RANK_OPTIONS = {
+    "Unranked",
+    "Bronze I",
+    "Bronze II",
+    "Bronze III",
+    "Silver I",
+    "Silver II",
+    "Silver III",
+    "Gold I",
+    "Gold II",
+    "Gold III",
+    "Diamond I",
+    "Diamond II",
+    "Diamond III",
+    "Pro",
+    "Legend",
+    "Master",
+    "Champion",
+    "Grand Champion",
+    "Ultimate Champion"
+}
+
+local RANK_NAME_TO_ID = {
+    ["Unranked"] = -1,
+    ["Bronze I"] = 0,
+    ["Bronze II"] = 1,
+    ["Bronze III"] = 2,
+    ["Silver I"] = 3,
+    ["Silver II"] = 4,
+    ["Silver III"] = 5,
+    ["Gold I"] = 6,
+    ["Gold II"] = 7,
+    ["Gold III"] = 8,
+    ["Diamond I"] = 9,
+    ["Diamond II"] = 10,
+    ["Diamond III"] = 11,
+    ["Pro"] = 12,
+    ["Legend"] = 13,
+    ["Master"] = 14,
+    ["Champion"] = 15,
+    ["Grand Champion"] = 16,
+    ["Ultimate Champion"] = 17,
+}
+
+local RANK_ID_TO_ICON = {
+    [-1] = "rbxassetid://89698552363553",
+    [0]  = "rbxassetid://130669320410389",
+    [1]  = "rbxassetid://73405992598016",
+    [2]  = "rbxassetid://79761745721511",
+    [3]  = "rbxassetid://112572076448761",
+    [4]  = "rbxassetid://76902057539735",
+    [5]  = "rbxassetid://77322857154488",
+    [6]  = "rbxassetid://118586205542281",
+    [7]  = "rbxassetid://92605391652769",
+    [8]  = "rbxassetid://89673506263381",
+    [9]  = "rbxassetid://91608173345600",
+    [10] = "rbxassetid://70829728586205",
+    [11] = "rbxassetid://118848539595196",
+    [12] = "rbxassetid://101534876440932",
+    [13] = "rbxassetid://82044360967107",
+    [14] = "rbxassetid://82999388208712",
+    [15] = "rbxassetid://135860027534210",
+    [16] = "rbxassetid://96352688473487",
+    [17] = "rbxassetid://114774272779136",
+}
+
+pcall(function()
+    local cfg = ReplicatedStorage:FindFirstChild("Configuration")
+    if cfg and cfg:FindFirstChild("Ranks") then
+        local ranksMod = requireSafe(cfg.Ranks)
+        if type(ranksMod) == "table" and type(ranksMod.Data) == "table" then
+            for id, data in pairs(ranksMod.Data) do
+                if type(data) == "table" and type(data.Name) == "string" then
+                    RANK_NAME_TO_ID[data.Name] = id
+                    if type(data.Icon) == "string" and data.Icon ~= "" then
+                        RANK_ID_TO_ICON[id] = data.Icon
+                    end
+                end
+            end
+        end
+    end
+end)
+
+local ScoreboardCtrlRef = nil
+local PlayerCtrlRef = nil
+local SessionStateRef = nil
+local LevelToolRef = nil
+local PlayerInspectStateRef = nil
+local NametagRankToolMod = nil
+local OriginalNametagRankFn = nil
+
+pcall(function()
+    if KnitMod and type(KnitMod.GetController) == "function" then
+        local okSB, sb = pcall(withNormalIdentity, KnitMod.GetController, "ScoreboardController")
+        if okSB and sb then ScoreboardCtrlRef = sb end
+        local okPC, pc = pcall(withNormalIdentity, KnitMod.GetController, "PlayerController")
+        if okPC and pc then PlayerCtrlRef = pc end
+    end
+    local uiFolder = ReplicatedFirst:FindFirstChild("UI")
+    if uiFolder then
+        if uiFolder:FindFirstChild("State") and uiFolder.State:FindFirstChild("Session") then
+            SessionStateRef = requireSafe(uiFolder.State.Session)
+        end
+        local screens = uiFolder:FindFirstChild("Screens")
+        local pi = screens and screens:FindFirstChild("PlayerInspect")
+        if pi and pi:FindFirstChild("State") then
+            PlayerInspectStateRef = requireSafe(pi.State)
+        end
+    end
+    local toolsFolder = ReplicatedStorage:FindFirstChild("Tools")
+    if toolsFolder then
+        if toolsFolder:FindFirstChild("Level") then
+            LevelToolRef = requireSafe(toolsFolder.Level)
+        end
+        if toolsFolder:FindFirstChild("Nametag") and toolsFolder.Nametag:FindFirstChild("Rank") then
+            NametagRankToolMod = toolsFolder.Nametag.Rank
+        end
+    end
+end)
+
+local OriginalTrueStats = {
+    Name = LocalPlayer.Name,
+    DisplayName = LocalPlayer.DisplayName,
+    Level = LocalPlayer:GetAttribute("User_Level") or 1,
+    Streak = LocalPlayer:GetAttribute("User_Streak") or 0,
+    Rank = LocalPlayer:GetAttribute("CurrentRank") or -1,
+    Experience = nil,
+}
+
+pcall(function()
+    if SessionStateRef and type(SessionStateRef.experience) == "function" then
+        OriginalTrueStats.Experience = SessionStateRef.experience()
+    end
+end)
+
+local isWritingVisualAttributes = false
+
+local function getTargetCustomRankId()
+    local rankName = tostring(Config.CustomRankValue or "Ultimate Champion")
+    return RANK_NAME_TO_ID[rankName] or 17
+end
+
+local function getTargetCustomRankIcon()
+    local id = getTargetCustomRankId()
+    return RANK_ID_TO_ICON[id] or "rbxassetid://114774272779136"
+end
+
+applyVisualProfileSpoof = function(forceUIRebuild)
+    if isWritingVisualAttributes then return end
+    isWritingVisualAttributes = true
+
+    pcall(function()
+        local char = LocalPlayer.Character
+        local nametag = char and char:FindFirstChild("Nametag")
+        local container = nametag and nametag:FindFirstChild("Container")
+
+        -- 1. CUSTOM NAME (Overhead Nametag + Tab Leaderboard + Party + Inspect + Lobby)
+        local targetName = Config.CustomNameEnabled and tostring(Config.CustomNameValue or "") or nil
+        if targetName and targetName ~= "" then
+            if char and char:GetAttribute("NametagName") ~= targetName then
+                char:SetAttribute("NametagName", targetName)
+            end
+            if nametag then
+                local pNameLbl = nametag:FindFirstChild("PlayerName")
+                if pNameLbl and pNameLbl:IsA("TextLabel") and pNameLbl.Text ~= targetName then
+                    pNameLbl.Text = targetName
+                end
+            end
+            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
+                if rec and type(rec.Entry) == "table" and rec.Entry.Name ~= targetName then
+                    rec.Entry.Name = targetName
+                    if forceUIRebuild and type(ScoreboardCtrlRef.Refresh) == "function" then
+                        pcall(withNormalIdentity, ScoreboardCtrlRef.Refresh, ScoreboardCtrlRef)
+                    end
+                end
+            end
+            if PlayerCtrlRef and PlayerCtrlRef.PlayerDatas and type(PlayerCtrlRef.PlayerDatas.State) == "function" then
+                local pMap = PlayerCtrlRef.PlayerDatas.State()
+                if type(pMap) == "table" and type(pMap[LocalPlayer.UserId]) == "table" then
+                    local myData = pMap[LocalPlayer.UserId]
+                    if myData.Name ~= targetName or myData.DisplayName ~= targetName then
+                        myData.Name = targetName
+                        myData.DisplayName = targetName
+                        if forceUIRebuild then
+                            pcall(withNormalIdentity, PlayerCtrlRef.PlayerDatas.State, pMap)
+                        end
+                    end
+                end
+            end
+            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
+                if type(PlayerInspectStateRef.username) == "function" then
+                    pcall(withNormalIdentity, PlayerInspectStateRef.username, "@" .. targetName)
+                end
+            end
+        elseif forceUIRebuild then
+            if char and char:GetAttribute("NametagName") ~= nil then
+                char:SetAttribute("NametagName", nil)
+            end
+            if nametag then
+                local pNameLbl = nametag:FindFirstChild("PlayerName")
+                if pNameLbl and pNameLbl:IsA("TextLabel") then
+                    pNameLbl.Text = OriginalTrueStats.Name
+                end
+            end
+            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
+                if rec and type(rec.Entry) == "table" then
+                    rec.Entry.Name = OriginalTrueStats.Name
+                end
+            end
+            if PlayerCtrlRef and PlayerCtrlRef.PlayerDatas and type(PlayerCtrlRef.PlayerDatas.State) == "function" then
+                local pMap = PlayerCtrlRef.PlayerDatas.State()
+                if type(pMap) == "table" and type(pMap[LocalPlayer.UserId]) == "table" then
+                    pMap[LocalPlayer.UserId].Name = OriginalTrueStats.Name
+                    pMap[LocalPlayer.UserId].DisplayName = OriginalTrueStats.DisplayName
+                    pcall(withNormalIdentity, PlayerCtrlRef.PlayerDatas.State, pMap)
+                end
+            end
+        end
+
+        -- 2. CUSTOM WINSTREAK (Overhead Flame Next to Level + Inspect Profile)
+        local targetStreak = Config.CustomStreakEnabled and tonumber(Config.CustomStreakValue) or nil
+        if targetStreak ~= nil then
+            targetStreak = math.floor(targetStreak)
+            if LocalPlayer:GetAttribute("User_Streak") ~= targetStreak then
+                LocalPlayer:SetAttribute("User_Streak", targetStreak)
+            end
+            if container then
+                local streakImg = container:FindFirstChild("Streak")
+                if streakImg and streakImg:IsA("GuiObject") then
+                    streakImg.Visible = targetStreak > 0
+                    local lvlStyle = streakImg:FindFirstChild("LvlStyle")
+                    if lvlStyle and lvlStyle:IsA("TextLabel") then
+                        lvlStyle.Text = tostring(targetStreak)
+                    end
+                end
+            end
+            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
+                if type(PlayerInspectStateRef.streak) == "function" then
+                    pcall(withNormalIdentity, PlayerInspectStateRef.streak, targetStreak)
+                end
+            end
+        elseif forceUIRebuild then
+            LocalPlayer:SetAttribute("User_Streak", OriginalTrueStats.Streak)
+        end
+
+        -- 3. CUSTOM RANK (Overhead Rank Badge Next to Winstreak + Tab Leaderboard + Inspect)
+        if Config.CustomRankEnabled then
+            local rankId = getTargetCustomRankId()
+            local rankIcon = getTargetCustomRankIcon()
+            if LocalPlayer:GetAttribute("CurrentRank") ~= rankId then
+                LocalPlayer:SetAttribute("CurrentRank", rankId)
+            end
+            if container then
+                local rankImg = container:FindFirstChild("Rank")
+                if rankImg and rankImg:IsA("ImageLabel") then
+                    rankImg.Image = rankIcon
+                    rankImg.Visible = (rankIcon ~= "")
+                end
+            end
+            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
+                if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
+                    if rec.Entry.RankIcon() ~= rankIcon then
+                        pcall(withNormalIdentity, rec.Entry.RankIcon, rankIcon)
+                    end
+                end
+            end
+            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
+                if type(PlayerInspectStateRef.rank) == "function" then
+                    pcall(withNormalIdentity, PlayerInspectStateRef.rank, { Type = "Sixes", Rank = rankId })
+                end
+            end
+        elseif forceUIRebuild then
+            LocalPlayer:SetAttribute("CurrentRank", OriginalTrueStats.Rank)
+            local origIcon = RANK_ID_TO_ICON[OriginalTrueStats.Rank] or ""
+            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
+                if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
+                    pcall(withNormalIdentity, rec.Entry.RankIcon, origIcon)
+                end
+            end
+        end
+
+        -- 4. CUSTOM LEVEL (Overhead Nametag + Lobby LeftSidePanel Level Button + Inspect)
+        local targetLvl = Config.CustomLevelEnabled and tonumber(Config.CustomLevelValue) or nil
+        if targetLvl ~= nil then
+            targetLvl = math.max(1, math.floor(targetLvl))
+            if LocalPlayer:GetAttribute("User_Level") ~= targetLvl then
+                LocalPlayer:SetAttribute("User_Level", targetLvl)
+            end
+            if container then
+                local pLvl = container:FindFirstChild("PlayerLvl")
+                if pLvl and pLvl:IsA("TextLabel") then
+                    local expectedTxt = "Lvl " .. tostring(targetLvl) .. " - "
+                    if pLvl.Text ~= expectedTxt then
+                        pLvl.Text = expectedTxt
+                    end
+                end
+            end
+            if SessionStateRef and type(SessionStateRef.experience) == "function" and LevelToolRef and type(LevelToolRef.toExperience) == "function" then
+                if OriginalTrueStats.Experience == nil then
+                    OriginalTrueStats.Experience = SessionStateRef.experience()
+                end
+                local okExp, targetExp = pcall(withNormalIdentity, LevelToolRef.toExperience, targetLvl)
+                if okExp and type(targetExp) == "number" and SessionStateRef.experience() ~= targetExp then
+                    pcall(withNormalIdentity, SessionStateRef.experience, targetExp)
+                end
+            end
+            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
+                if type(PlayerInspectStateRef.level) == "function" then
+                    pcall(withNormalIdentity, PlayerInspectStateRef.level, targetLvl)
+                end
+            end
+        elseif forceUIRebuild then
+            LocalPlayer:SetAttribute("User_Level", OriginalTrueStats.Level)
+            if OriginalTrueStats.Experience ~= nil and SessionStateRef and type(SessionStateRef.experience) == "function" then
+                pcall(withNormalIdentity, SessionStateRef.experience, OriginalTrueStats.Experience)
+            end
+        end
+
+        -- 5. Sync Active PlayerGui Elements Directly (Tab Leaderboard Rows & Lobby Level Text)
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local iface = pg and pg:FindFirstChild("Interface")
+        if iface then
+            local gameFrame = iface:FindFirstChild("Game")
+            local lb = gameFrame and gameFrame:FindFirstChild("Leaderboard")
+            local bgFrame = lb and lb:FindFirstChild("BGFrame")
+            if bgFrame then
+                for _, teamName in ipairs({ "HomeTeam", "AwayTeam" }) do
+                    local teamFrame = bgFrame:FindFirstChild(teamName)
+                    local listFrame = teamFrame and teamFrame:FindFirstChild("BGFrame") and teamFrame.BGFrame:FindFirstChild("List")
+                    if listFrame then
+                        for _, row in ipairs(listFrame:GetChildren()) do
+                            if row:IsA("GuiObject") and row.Name == "Row" then
+                                local uLbl = row:FindFirstChild("Username")
+                                local rImg = row:FindFirstChild("Rank")
+                                if uLbl and uLbl:IsA("TextLabel") then
+                                    local isMyRow = (uLbl.Text == LocalPlayer.Name)
+                                        or (uLbl.Text == OriginalTrueStats.Name)
+                                        or (targetName and uLbl.Text == targetName)
+                                        or row:GetAttribute("YDX_IsLocalRow") == true
+                                    if isMyRow then
+                                        row:SetAttribute("YDX_IsLocalRow", true)
+                                        if Config.CustomNameEnabled and targetName and targetName ~= "" then
+                                            uLbl.Text = targetName
+                                        elseif forceUIRebuild then
+                                            uLbl.Text = OriginalTrueStats.Name
+                                        end
+                                        if rImg and rImg:IsA("ImageLabel") then
+                                            if Config.CustomRankEnabled then
+                                                local rIcon = getTargetCustomRankIcon()
+                                                rImg.Image = rIcon
+                                                rImg.Visible = (rIcon ~= "")
+                                            elseif forceUIRebuild then
+                                                local origIcon = RANK_ID_TO_ICON[OriginalTrueStats.Rank] or ""
+                                                rImg.Image = origIcon
+                                                rImg.Visible = (origIcon ~= "")
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            local statsFrame = iface:FindFirstChild("Stats")
+            local leftPanel = statsFrame and statsFrame:FindFirstChild("LeftSidePanel")
+            local lvlBtn = leftPanel and leftPanel:FindFirstChild("PlayerLevelButton")
+            local amtLbl = lvlBtn and lvlBtn:FindFirstChild("Amount")
+            if amtLbl and amtLbl:IsA("TextLabel") then
+                if Config.CustomLevelEnabled and targetLvl then
+                    amtLbl.Text = "LVL " .. tostring(targetLvl)
+                elseif forceUIRebuild then
+                    amtLbl.Text = "LVL " .. tostring(OriginalTrueStats.Level)
+                end
+            end
+        end
+    end)
+
+    isWritingVisualAttributes = false
+end
+
+-- Track true server updates when spoofing is off
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("User_Level"):Connect(function()
+    if isWritingVisualAttributes then return end
+    local v = LocalPlayer:GetAttribute("User_Level")
+    if not Config.CustomLevelEnabled and type(v) == "number" then
+        OriginalTrueStats.Level = v
+    elseif Config.CustomLevelEnabled then
+        applyVisualProfileSpoof(false)
+    end
+end))
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("User_Streak"):Connect(function()
+    if isWritingVisualAttributes then return end
+    local v = LocalPlayer:GetAttribute("User_Streak")
+    if not Config.CustomStreakEnabled and type(v) == "number" then
+        OriginalTrueStats.Streak = v
+    elseif Config.CustomStreakEnabled then
+        applyVisualProfileSpoof(false)
+    end
+end))
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("CurrentRank"):Connect(function()
+    if isWritingVisualAttributes then return end
+    local v = LocalPlayer:GetAttribute("CurrentRank")
+    if not Config.CustomRankEnabled and type(v) == "number" then
+        OriginalTrueStats.Rank = v
+    elseif Config.CustomRankEnabled then
+        applyVisualProfileSpoof(false)
+    end
+end))
+
+table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
+    task.delay(0.25, function()
+        applyVisualProfileSpoof(true)
+    end)
+end))
+
+-- Visual Tab Controls
+VisualNameSection:AddToggle({
+    text = "Enable Custom Name",
+    flag = "vbl_vis_name_enabled",
+    state = Config.CustomNameEnabled,
+    callback = function(bool)
+        Config.CustomNameEnabled = bool
+        applyVisualProfileSpoof(true)
+        if not isInitializingUI then saveHitboxConfig() end
+    end
+})
+
+VisualNameSection:AddBox({
+    text = "Custom Name (Overhead & Tab)",
+    flag = "vbl_vis_name_val",
+    input = tostring(Config.CustomNameValue or "yDxHook"),
+    callback = function(val)
+        if type(val) == "string" and val ~= "" then
+            Config.CustomNameValue = val
+            applyVisualProfileSpoof(true)
+            if not isInitializingUI then saveHitboxConfig() end
+        end
+    end
+})
+
+VisualNameSection:AddToggle({
+    text = "Enable Custom Level",
+    flag = "vbl_vis_level_enabled",
+    state = Config.CustomLevelEnabled,
+    callback = function(bool)
+        Config.CustomLevelEnabled = bool
+        applyVisualProfileSpoof(true)
+        if not isInitializingUI then saveHitboxConfig() end
+    end
+})
+
+VisualNameSection:AddBox({
+    text = "Custom Level (Number)",
+    flag = "vbl_vis_level_val",
+    input = tostring(Config.CustomLevelValue or "999"),
+    callback = function(val)
+        local num = tonumber(val)
+        if num then
+            Config.CustomLevelValue = tostring(math.max(1, math.floor(num)))
+            applyVisualProfileSpoof(true)
+            if not isInitializingUI then saveHitboxConfig() end
+        end
+    end
+})
+
+VisualRankSection:AddToggle({
+    text = "Enable Custom Winstreak",
+    flag = "vbl_vis_streak_enabled",
+    state = Config.CustomStreakEnabled,
+    callback = function(bool)
+        Config.CustomStreakEnabled = bool
+        applyVisualProfileSpoof(true)
+        if not isInitializingUI then saveHitboxConfig() end
+    end
+})
+
+VisualRankSection:AddBox({
+    text = "Custom Winstreak (Flame Number)",
+    flag = "vbl_vis_streak_val",
+    input = tostring(Config.CustomStreakValue or "999"),
+    callback = function(val)
+        local num = tonumber(val)
+        if num then
+            Config.CustomStreakValue = tostring(math.max(0, math.floor(num)))
+            applyVisualProfileSpoof(true)
+            if not isInitializingUI then saveHitboxConfig() end
+        end
+    end
+})
+
+VisualRankSection:AddToggle({
+    text = "Enable Custom Rank",
+    flag = "vbl_vis_rank_enabled",
+    state = Config.CustomRankEnabled,
+    callback = function(bool)
+        Config.CustomRankEnabled = bool
+        applyVisualProfileSpoof(true)
+        if not isInitializingUI then saveHitboxConfig() end
+    end
+})
+
+VisualRankSection:AddList({
+    text = "Select Rank (Overhead & Tab)",
+    flag = "vbl_vis_rank_val",
+    multi = false,
+    values = RANK_OPTIONS,
+    selected = RANK_NAME_TO_ID[Config.CustomRankValue] and Config.CustomRankValue or "Ultimate Champion",
+    callback = function(val)
+        if type(val) == "string" and RANK_NAME_TO_ID[val] ~= nil then
+            Config.CustomRankValue = val
+            applyVisualProfileSpoof(true)
+            if not isInitializingUI then saveHitboxConfig() end
+        end
+    end
+})
+
+pcall(function()
+    VisualNameSection:UpdateOptions()
+    VisualRankSection:UpdateOptions()
+    VisualTab:UpdateSections()
+end)
+
+applyVisualProfileSpoof(true)
+end -- end 6C. Visual Tab block
 
 -- Also allow RightShift to toggle the Octohook menu open/closed (in addition to Octohook's Settings bind)
 table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gp)
@@ -3591,7 +4161,8 @@ end))
 isInitializingUI = false
 flushCachedHitbox()
 
--- Keep the expander sphere, ball trajectory prediction, and player head aim lines updated every frame
+-- Keep the expander sphere, ball trajectory prediction, player head aim lines, and visual profile spoofs updated every frame
+local lastVisualSpoofTick = 0
 table.insert(Connections, RunService.RenderStepped:Connect(function()
     for _, ball in ipairs(CollectionService:GetTagged("Ball")) do
         local part = BallExpanderParts[ball]
@@ -3605,6 +4176,14 @@ table.insert(Connections, RunService.RenderStepped:Connect(function()
     end
     updateBallPredictionVisual()
     updatePlayerHeadAimLines()
+
+    if Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
+        local now = os.clock()
+        if (now - lastVisualSpoofTick) > 0.15 then
+            lastVisualSpoofTick = now
+            applyVisualProfileSpoof(false)
+        end
+    end
 end))
 
 -- Cleanup handler if re-executed
