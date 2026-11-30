@@ -103,6 +103,7 @@ local Config = {
     NoOffroadSlowdown = true, -- Removes grass/sand/mud/water grip loss & drag
     NoKerbPenalty = true,     -- Prevents kerbs from kicking or slowing down the kart
     NoPitLimiter = true,      -- Bypasses pit lane speed limiter
+    BypassTrackLimits = true, -- Bypasses Track Limits / Lap Deleted ("VOLTA ANULADA / LIMITES DA PISTA")
 
     -- Visuals
     ShowTargetMarker = true,  -- 3D neon marker showing the exact apex/lookahead point & target speed
@@ -136,6 +137,7 @@ local function saveKartConfig()
             NoOffroadSlowdown = Config.NoOffroadSlowdown,
             NoKerbPenalty = Config.NoKerbPenalty,
             NoPitLimiter = Config.NoPitLimiter,
+            BypassTrackLimits = Config.BypassTrackLimits,
             ShowTargetMarker = Config.ShowTargetMarker,
             ShowGameDrivingLine = Config.ShowGameDrivingLine,
         }
@@ -171,6 +173,7 @@ local function loadKartConfig()
         if type(data.NoOffroadSlowdown) == "boolean" then Config.NoOffroadSlowdown = data.NoOffroadSlowdown end
         if type(data.NoKerbPenalty) == "boolean" then Config.NoKerbPenalty = data.NoKerbPenalty end
         if type(data.NoPitLimiter) == "boolean" then Config.NoPitLimiter = data.NoPitLimiter end
+        if type(data.BypassTrackLimits) == "boolean" then Config.BypassTrackLimits = data.BypassTrackLimits end
         if type(data.ShowTargetMarker) == "boolean" then Config.ShowTargetMarker = data.ShowTargetMarker end
         if type(data.ShowGameDrivingLine) == "boolean" then Config.ShowGameDrivingLine = data.ShowGameDrivingLine end
 
@@ -465,14 +468,57 @@ local function computeOvertakeOffset(myKart, root, lineDir2D, lineHalfWidth, cur
         return 0
     end
 
-    local maxSafeOffset = math.max(3.0, (lineHalfWidth or 14) - 4.0)
+    local maxSafeOffset = math.max(2.5, (lineHalfWidth or 14) - 5.5)
     -- Pass on the side with more room
-    local passShift = (obstacleLat >= 0) and -5.5 or 5.5
+    local passShift = (obstacleLat >= 0) and -4.8 or 4.8
     local desired = obstacleLat + passShift
     if math.abs(desired) > maxSafeOffset then
         desired = obstacleLat - passShift
     end
     return math.clamp(desired, -maxSafeOffset, maxSafeOffset)
+end
+
+local function clampPointAndCheckLimits(pt2D, offset, trackModel, line)
+    if not Config.BypassTrackLimits or not trackModel then
+        return pt2D, 0
+    end
+    local resPt = pt2D
+    local edgeGuardPush = 0
+
+    -- 1. Keep target point safely inside the track centre-line width if line.cpts exists
+    if line and type(line.cpts) == "table" and #line.cpts > 0 then
+        local cIdx = findNearestIndex2D(line.cpts, resPt, ActiveLineState.centerIdx, 8, 16, line.open == true)
+        ActiveLineState.centerIdx = cIdx
+        local cPt = line.cpts[cIdx]
+        if cPt then
+            local deltaC = resPt - cPt
+            local maxSafeFromCenter = math.max(3.5, (line.halfWidth or 14.5) - 2.6)
+            if deltaC.Magnitude > maxSafeFromCenter then
+                resPt = cPt + deltaC.Unit * maxSafeFromCenter
+            end
+        end
+    end
+
+    -- 2. Check proximity to any Track.Race.Limits box and push away from it
+    local raceFolder = trackModel:FindFirstChild("Race")
+    local limitsFolder = raceFolder and raceFolder:FindFirstChild("Limits")
+    if limitsFolder then
+        local wPos = Vector3.new(resPt.X + offset.X, 4.35, resPt.Y + offset.Z)
+        for _, lim in ipairs(limitsFolder:GetChildren()) do
+            if lim:IsA("BasePart") then
+                local rel = lim.CFrame:PointToObjectSpace(wPos)
+                local half = lim.Size * 0.5
+                local margin = 3.2
+                if math.abs(rel.X) <= half.X + margin and math.abs(rel.Z) <= half.Z + margin then
+                    local pushX = (rel.X >= 0) and (half.X + margin + 0.5) or -(half.X + margin + 0.5)
+                    local safeWorld = lim.CFrame:PointToWorldSpace(Vector3.new(pushX, rel.Y, rel.Z))
+                    resPt = Vector2.new(safeWorld.X - offset.X, safeWorld.Z - offset.Z)
+                end
+            end
+        end
+    end
+
+    return resPt, edgeGuardPush
 end
 
 local function computeAutoDriveInputs(dt)
@@ -667,6 +713,8 @@ local function computeAutoDriveInputs(dt)
         local rightNormal2D = Vector2.new(-targetTangent2D.Y, targetTangent2D.X).Unit
         targetPt2D = targetPt2D + rightNormal2D * ActiveLineState.lateralOffset
     end
+
+    targetPt2D = clampPointAndCheckLimits(targetPt2D, offset, trackModel, line)
 
     ActiveLineState.currentTargetWorld = Vector3.new(targetPt2D.X + offset.X, posWorld.Y + 0.5, targetPt2D.Y + offset.Z)
 
@@ -946,6 +994,97 @@ end
 updatePitLaneBypass()
 
 -- ============================================================================
+-- Track Limits / Lap Deleted ("VOLTA ANULADA") Complete Bypass
+-- ============================================================================
+local InputDeviceRemote = RaceRemotes and RaceRemotes:FindFirstChild("InputDevice")
+local lastTrackLimitsSync = 0
+local LapMomentMod = nil
+
+pcall(function()
+    local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+    local rc = ps and ps:FindFirstChild("RaceClient")
+    if rc and rc:FindFirstChild("LapMoment") then
+        LapMomentMod = requireSafe(rc.LapMoment)
+    end
+end)
+
+local OriginalLapMomentShow = LapMomentMod and LapMomentMod.show
+if LapMomentMod and type(OriginalLapMomentShow) == "function" then
+    LapMomentMod.show = function(lapData, extra, ...)
+        if Config.BypassTrackLimits and type(lapData) == "table" then
+            lapData.valid = true
+            lapData.soft = nil
+        end
+        return withNormalIdentity(OriginalLapMomentShow, lapData, extra, ...)
+    end
+end
+
+local function enforceTrackLimitsBypass()
+    if not Config.BypassTrackLimits then
+        return
+    end
+
+    -- 1. Keep TouchInput = true on the server so the server disables Track Limits warnings & lap deletion!
+    local now = os.clock()
+    if InputDeviceRemote and (LocalPlayer:GetAttribute("TouchInput") ~= true or (now - lastTrackLimitsSync) > 2.5) then
+        lastTrackLimitsSync = now
+        pcall(function()
+            InputDeviceRemote:FireServer(true)
+        end)
+    end
+
+    -- 2. Clear client-side LapInvalid, TLWarnings, and TLPenalty attributes immediately
+    if LocalPlayer:GetAttribute("LapInvalid") == true then
+        pcall(function()
+            LocalPlayer:SetAttribute("LapInvalid", false)
+        end)
+    end
+    if (tonumber(LocalPlayer:GetAttribute("TLWarnings")) or 0) > 0 then
+        pcall(function()
+            LocalPlayer:SetAttribute("TLWarnings", 0)
+        end)
+    end
+    if (tonumber(LocalPlayer:GetAttribute("TLPenalty")) or 0) > 0 then
+        pcall(function()
+            LocalPlayer:SetAttribute("TLPenalty", 0)
+        end)
+    end
+
+    -- 3. Hide TrackLimitsMsg banner if it ever pops up
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local tlMsg = pg and pg:FindFirstChild("TrackLimitsMsg")
+    if tlMsg and tlMsg:IsA("ScreenGui") and tlMsg.Enabled then
+        tlMsg.Enabled = false
+    end
+end
+
+enforceTrackLimitsBypass()
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("LapInvalid"):Connect(function()
+    if Config.BypassTrackLimits and LocalPlayer:GetAttribute("LapInvalid") == true then
+        pcall(function()
+            LocalPlayer:SetAttribute("LapInvalid", false)
+        end)
+    end
+end))
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("TouchInput"):Connect(function()
+    if Config.BypassTrackLimits and LocalPlayer:GetAttribute("TouchInput") ~= true and InputDeviceRemote then
+        pcall(function()
+            InputDeviceRemote:FireServer(true)
+        end)
+    end
+end))
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("TLWarnings"):Connect(function()
+    if Config.BypassTrackLimits and (tonumber(LocalPlayer:GetAttribute("TLWarnings")) or 0) > 0 then
+        pcall(function()
+            LocalPlayer:SetAttribute("TLWarnings", 0)
+        end)
+    end
+end))
+
+-- ============================================================================
 -- 5. 3D Target Apex Marker & Telemetry Visual
 -- ============================================================================
 local visualMarkerPart = nil
@@ -1001,6 +1140,9 @@ end
 table.insert(Connections, RunService.RenderStepped:Connect(function()
     if Config.NoPitLimiter then
         updatePitLaneBypass()
+    end
+    if Config.BypassTrackLimits then
+        enforceTrackLimitsBypass()
     end
 
     if not (Config.AutoDriveEnabled and Config.ShowTargetMarker and ActiveLineState.currentTargetWorld) then
@@ -1318,6 +1460,23 @@ if library then
         end
     })
 
+    GripSection:AddToggle({
+        text = "Bypass Track Limits (No Lap Deleted)",
+        flag = "kart_bypass_track_limits",
+        state = Config.BypassTrackLimits,
+        callback = function(bool)
+            Config.BypassTrackLimits = bool
+            if bool then
+                enforceTrackLimitsBypass()
+            elseif InputDeviceRemote then
+                pcall(function()
+                    InputDeviceRemote:FireServer(false)
+                end)
+            end
+            if not isInitializingUI then saveKartConfig() end
+        end
+    })
+
     SpeedSection:AddToggle({
         text = "Enable Speed / Accel / Brake Boost",
         flag = "kart_speed_boost_enabled",
@@ -1421,6 +1580,10 @@ _G.YDX_KartAutoDriveCleanup = function()
         if OriginalSimStep then KartSimMod.step = OriginalSimStep end
         if OriginalSimTempGrip then KartSimMod.tempGrip = OriginalSimTempGrip end
         if OriginalSimWarmSteer then KartSimMod.warmSteer = OriginalSimWarmSteer end
+    end
+
+    if LapMomentMod and OriginalLapMomentShow then
+        LapMomentMod.show = OriginalLapMomentShow
     end
 
     if KartConfigMod and type(KartConfigMod.SURFACE) == "table" then
