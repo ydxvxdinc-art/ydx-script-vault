@@ -4869,17 +4869,12 @@ function library:init()
     
     -- Watermark
     do
-        if not yDxHook_User then
-            getgenv().yDxHook_User = {
-                UID = 0, 
-                User = "admin"
-            }
-        end
+        local playerNick = (localplayer and localplayer.Name) or (yDxHook_User and yDxHook_User.User) or "Player"
         self.watermark = {
             objects = {};
             text = {
                 {self.cheatname, true},
-                {("%s (uid %s)"):format(yDxHook_User.User, tostring(yDxHook_User.UID)), true},
+                {playerNick, true},
                 {self.gamename, true},
                 {'0 fps', true},
                 {'0ms', true},
@@ -4930,10 +4925,21 @@ function library:init()
                 local daySuffix = math.floor(date[2]%10)
                 date[2] = date[2]..(daySuffix == 1 and 'st' or daySuffix == 2 and 'nd' or daySuffix == 3 and 'rd' or 'th')
 
+                self.text[2][1] = (localplayer and localplayer.Name) or playerNick
                 self.text[4][1] = library.stats.fps..' fps'
                 self.text[5][1] = floor(library.stats.ping)..'ms'
                 self.text[6][1] = os.date('%X', os.time())
                 self.text[7][1] = table.concat(date, ', ')
+
+                local selectedItems = library.flags.watermark_items
+                if typeof(selectedItems) == 'table' then
+                    self.text[2][2] = table.find(selectedItems, 'Nickname') ~= nil
+                    self.text[3][2] = table.find(selectedItems, 'Game') ~= nil
+                    self.text[4][2] = table.find(selectedItems, 'FPS') ~= nil
+                    self.text[5][2] = table.find(selectedItems, 'Ping') ~= nil
+                    self.text[6][2] = table.find(selectedItems, 'Time') ~= nil
+                    self.text[7][2] = table.find(selectedItems, 'Date') ~= nil
+                end
 
                 local text = {};
                 for _,v in next, self.text do
@@ -5145,6 +5151,17 @@ function library:CreateSettingsTab(menu)
     mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
         library.watermark:Update();
     end});
+
+    mainSection:AddList({
+        text = 'Watermark Info',
+        flag = 'watermark_items',
+        multi = true,
+        values = {'Nickname', 'Game', 'FPS', 'Ping', 'Time', 'Date'},
+        selected = {'Nickname', 'Game', 'FPS', 'Ping', 'Time', 'Date'},
+        callback = function()
+            library.watermark:Update();
+        end
+    })
 
     mainSection:AddList({text = 'Watermark Preset', flag = 'watermark_pos', selected = 'Top', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
         library.watermark.lock = val;
