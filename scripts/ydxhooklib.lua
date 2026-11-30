@@ -3701,25 +3701,25 @@ function library:init()
                             Parent = objs.background;
                         })
 
-                        utility:Connection(objs.holder.MouseEnter, function()
+                        utility:Connection(objs.background.MouseEnter, function()
                             objs.border1.ThemeColor = 'Accent';
                         end)
 
-                        utility:Connection(objs.holder.MouseLeave, function()
+                        utility:Connection(objs.background.MouseLeave, function()
                             objs.border1.ThemeColor = 'Option Border 1';
                             objs.text.ThemeColor = self.risky and 'Risky Text' or 'Option Text 3';
                             objs.background.ThemeColor = 'Option Background';
                             objs.background.ThemeColorOffset = 0;
                         end)
 
-                        utility:Connection(objs.holder.MouseButton1Up, function()
+                        utility:Connection(objs.background.MouseButton1Up, function()
                             objs.text.ThemeColor = self.risky and 'Risky Text' or  'Option Text 3';
                             objs.background.ThemeColor = 'Option Background';
                             objs.background.ThemeColorOffset = 0;
                         end)
 
                         local clicked, counting = false, false
-                        utility:Connection(objs.holder.MouseButton1Down, function()
+                        utility:Connection(objs.background.MouseButton1Down, function()
                             objs.text.ThemeColor = self.risky and 'Risky Text Enabled' or 'Option Text 2';
                             objs.background.ThemeColor = 'Accent';
                             objs.background.ThemeColorOffset = -95;
@@ -5207,20 +5207,29 @@ function library:CreateSettingsTab(menu)
     end})
 
     configSection:AddButton({text = 'Create', confirm = true, callback = function()
-        if library:GetConfig(library.flags.configinput) then
-            library:SendNotification('Config \''..library.flags.configinput..'\' already exists.', 5, c3new(1,0,0));
+        local cfgName = tostring(library.flags.configinput or ''):gsub('^%s+', ''):gsub('%s+$', '')
+        if cfgName == '' then
+            library:SendNotification('Enter a valid config name first.', 4, c3new(1,0,0));
             return
         end
-        writefile(self.cheatname..'/'..self.gamename..'/configs/'..library.flags.configinput.. self.fileext, http:JSONEncode({}));
+        if library:GetConfig(cfgName) then
+            library:SendNotification('Config \''..cfgName..'\' already exists.', 5, c3new(1,0,0));
+            return
+        end
+        writefile(self.cheatname..'/'..self.gamename..'/configs/'..cfgName.. self.fileext, http:JSONEncode({}));
         refreshConfigs()
+        pcall(function() library.options.selectedconfig:Select(cfgName, true) end)
     end}):AddButton({text = 'Delete', confirm = true, callback = function()
         local targetCfg = library.flags.selectedconfig
         if library:GetConfig(targetCfg) then
             delfile(self.cheatname..'/'..self.gamename..'/configs/'..targetCfg.. self.fileext);
             if isfile(autoloadPath) then
                 local ok, curAuto = pcall(readfile, autoloadPath)
-                if ok and type(curAuto) == 'string' and curAuto:gsub('^%s+', ''):gsub('%s+$', '') == tostring(targetCfg) then
-                    pcall(delfile, autoloadPath)
+                if ok and type(curAuto) == 'string' then
+                    local cleanAuto = curAuto:gsub('[\r\n]+', '')
+                    if cleanAuto == tostring(targetCfg) or cleanAuto:gsub('^%s+', ''):gsub('%s+$', '') == tostring(targetCfg):gsub('^%s+', ''):gsub('%s+$', '') then
+                        pcall(delfile, autoloadPath)
+                    end
                 end
             end
             refreshConfigs()
@@ -5231,11 +5240,15 @@ function library:CreateSettingsTab(menu)
     local autoloadInfo = nil
     local function getAutoloadName()
         if isfile(autoloadPath) then
-            local ok, autoName = pcall(readfile, autoloadPath)
-            if ok and type(autoName) == 'string' then
-                autoName = autoName:gsub('^%s+', ''):gsub('%s+$', '')
-                if autoName ~= '' and library:GetConfig(autoName) then
-                    return autoName
+            local ok, rawName = pcall(readfile, autoloadPath)
+            if ok and type(rawName) == 'string' then
+                local cleanRaw = rawName:gsub('[\r\n]+', '')
+                if cleanRaw ~= '' and library:GetConfig(cleanRaw) then
+                    return cleanRaw
+                end
+                local trimmed = cleanRaw:gsub('^%s+', ''):gsub('%s+$', '')
+                if trimmed ~= '' and library:GetConfig(trimmed) then
+                    return trimmed
                 end
             end
         end
@@ -5244,7 +5257,9 @@ function library:CreateSettingsTab(menu)
 
     function updateAutoloadLabel()
         if autoloadInfo then
-            autoloadInfo:SetText('Autoload: ' .. tostring(getAutoloadName()))
+            local name = tostring(getAutoloadName()):gsub('^%s+', ''):gsub('%s+$', '')
+            if name == '' then name = 'none' end
+            autoloadInfo:SetText('Autoload: ' .. name)
         end
     end
 
@@ -5256,7 +5271,8 @@ function library:CreateSettingsTab(menu)
         end
         writefile(autoloadPath, tostring(selected));
         updateAutoloadLabel();
-        library:SendNotification('Set as autoload: '..tostring(selected), 4, fromrgb(65, 255, 130));
+        local cleanDisp = tostring(selected):gsub('^%s+', ''):gsub('%s+$', '')
+        library:SendNotification('Set as autoload: '..cleanDisp, 4, fromrgb(65, 255, 130));
     end}):AddButton({text = 'Remove Autoload', confirm = false, callback = function()
         if isfile(autoloadPath) then
             delfile(autoloadPath);
@@ -5311,9 +5327,6 @@ function library:CreateSettingsTab(menu)
     mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
         library.watermark:Update();
     end});
-    mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
-        library.watermark:Update();
-    end});
 
     mainSection:AddList({
         text = 'Watermark Info',
@@ -5325,11 +5338,6 @@ function library:CreateSettingsTab(menu)
             library.watermark:Update();
         end
     })
-
-    mainSection:AddList({text = 'Watermark Preset', flag = 'watermark_pos', selected = 'Top', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
-        library.watermark.lock = val;
-        library.watermark:Update();
-    end})
 
     mainSection:AddList({text = 'Watermark Preset', flag = 'watermark_pos', selected = 'Top', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
         library.watermark.lock = val;
