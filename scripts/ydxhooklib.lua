@@ -5083,11 +5083,39 @@ function library:CreateSettingsTab(menu)
         writefile(self.cheatname..'/'..self.gamename..'/configs/'..library.flags.configinput.. self.fileext, http:JSONEncode({}));
         refreshConfigs()
     end}):AddButton({text = 'Delete', confirm = true, callback = function()
-        if library:GetConfig(library.flags.selectedconfig) then
-            delfile(self.cheatname..'/'..self.gamename..'/configs/'..library.flags.selectedconfig.. self.fileext);
+        local targetCfg = library.flags.selectedconfig
+        if library:GetConfig(targetCfg) then
+            delfile(self.cheatname..'/'..self.gamename..'/configs/'..targetCfg.. self.fileext);
+            if isfile(autoloadPath) then
+                local ok, curAuto = pcall(readfile, autoloadPath)
+                if ok and type(curAuto) == 'string' and curAuto:gsub('^%s+', ''):gsub('%s+$', '') == tostring(targetCfg) then
+                    pcall(delfile, autoloadPath)
+                end
+            end
             refreshConfigs()
+            if updateAutoloadLabel then updateAutoloadLabel() end
         end
     end})
+
+    local autoloadInfo = nil
+    local function getAutoloadName()
+        if isfile(autoloadPath) then
+            local ok, autoName = pcall(readfile, autoloadPath)
+            if ok and type(autoName) == 'string' then
+                autoName = autoName:gsub('^%s+', ''):gsub('%s+$', '')
+                if autoName ~= '' and library:GetConfig(autoName) then
+                    return autoName
+                end
+            end
+        end
+        return 'none'
+    end
+
+    function updateAutoloadLabel()
+        if autoloadInfo then
+            autoloadInfo:SetText('Autoload: ' .. tostring(getAutoloadName()))
+        end
+    end
 
     configSection:AddButton({text = 'Set as Autoload', confirm = false, callback = function()
         local selected = library.flags.selectedconfig;
@@ -5096,33 +5124,34 @@ function library:CreateSettingsTab(menu)
             return
         end
         writefile(autoloadPath, tostring(selected));
+        updateAutoloadLabel();
         library:SendNotification('Set as autoload: '..tostring(selected), 4, fromrgb(65, 255, 130));
     end}):AddButton({text = 'Remove Autoload', confirm = false, callback = function()
         if isfile(autoloadPath) then
             delfile(autoloadPath);
+            updateAutoloadLabel();
             library:SendNotification('Removed autoload config.', 4, fromrgb(255, 185, 50));
         else
+            updateAutoloadLabel();
             library:SendNotification('No autoload config set.', 3, fromrgb(255, 185, 50));
         end
     end})
 
-    refreshConfigs()
+    autoloadInfo = configSection:AddSeparator({text = 'Autoload: none'})
 
-    if isfile(autoloadPath) then
-        local ok, autoName = pcall(readfile, autoloadPath)
-        if ok and type(autoName) == 'string' then
-            autoName = autoName:gsub('^%s+', ''):gsub('%s+$', '')
-            if autoName ~= '' and library:GetConfig(autoName) then
-                pcall(function()
-                    library.options.selectedconfig:Select(autoName, true)
-                end)
-                task.defer(function()
-                    pcall(function()
-                        library:LoadConfig(autoName)
-                    end)
-                end)
-            end
-        end
+    refreshConfigs()
+    updateAutoloadLabel()
+
+    local initAutoName = getAutoloadName()
+    if initAutoName ~= 'none' then
+        pcall(function()
+            library.options.selectedconfig:Select(initAutoName, true)
+        end)
+        task.defer(function()
+            pcall(function()
+                library:LoadConfig(initAutoName)
+            end)
+        end)
     end
 
     mainSection:AddBind({text = 'Open / Close', flag = 'togglebind', nomouse = true, noindicator = true, bind = Enum.KeyCode.End, callback = function()
@@ -5151,6 +5180,9 @@ function library:CreateSettingsTab(menu)
     mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
         library.watermark:Update();
     end});
+    mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
+        library.watermark:Update();
+    end});
 
     mainSection:AddList({
         text = 'Watermark Info',
@@ -5162,6 +5194,11 @@ function library:CreateSettingsTab(menu)
             library.watermark:Update();
         end
     })
+
+    mainSection:AddList({text = 'Watermark Preset', flag = 'watermark_pos', selected = 'Top', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
+        library.watermark.lock = val;
+        library.watermark:Update();
+    end})
 
     mainSection:AddList({text = 'Watermark Preset', flag = 'watermark_pos', selected = 'Top', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
         library.watermark.lock = val;
