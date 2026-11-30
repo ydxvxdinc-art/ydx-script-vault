@@ -4939,8 +4939,8 @@ end
 
 function library:CreateSettingsTab(menu)
     local settingsTab = menu:AddTab('Settings', 999);
+    local mainSection = settingsTab:AddSection('Menu & Controls', 1);
     local configSection = settingsTab:AddSection('Config', 2);
-    local mainSection = settingsTab:AddSection('Main', 1);
 
     configSection:AddBox({text = 'Config Name', flag = 'configinput'})
     configSection:AddList({text = 'Config', flag = 'selectedconfig'})
@@ -4996,56 +4996,35 @@ function library:CreateSettingsTab(menu)
         end
     end})
 
-
-
-    mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
-        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
-    end})
-
-    mainSection:AddButton({text = 'Rejoin Game', confirm = true, callback = function()
-        game:GetService("TeleportService"):Teleport(game.PlaceId);
-    end})
-
-    mainSection:AddButton({text = 'Copy Join Script', callback = function()
-        setclipboard(([[game:GetService("TeleportService"):TeleportToPlaceInstance(%s, "%s")]]):format(game.PlaceId, game.JobId))
-    end})
-
-    mainSection:AddButton({text = 'Copy Game Invite', callback = function()
-        setclipboard(([[Roblox.GameLauncher.joinGameInstance(%s, "%s"))]]):format(game.PlaceId, game.JobId))
-    end})
-
-    mainSection:AddButton({text = 'Unload', confirm = true, callback = function()
-        library:Unload();
-    end})
-
-    mainSection:AddSeparator({text = 'Keybinds'});
     mainSection:AddToggle({text = 'Keybind Indicator', flag = 'keybind_indicator', callback = function(bool)
         library.keyIndicator:SetEnabled(bool);
     end})
-    mainSection:AddSlider({text = 'Position X', flag = 'keybind_indicator_x', min = 0, max = 100, increment = .1, value = .5, callback = function()
-        library.keyIndicator:SetPosition(newUDim2(library.flags.keybind_indicator_x / 100, 0, library.flags.keybind_indicator_y / 100, 0));    
-    end});
-    mainSection:AddSlider({text = 'Position Y', flag = 'keybind_indicator_y', min = 0, max = 100, increment = .1, value = 35, callback = function()
-        library.keyIndicator:SetPosition(newUDim2(library.flags.keybind_indicator_x / 100, 0, library.flags.keybind_indicator_y / 100, 0));    
+
+    mainSection:AddToggle({text = 'Show Watermark', flag = 'watermark_enabled', callback = function()
+        library.watermark.lock = 'Top Right';
+        library.watermark:Update();
     end});
 
-    mainSection:AddSeparator({text = 'Watermark'})
-    mainSection:AddToggle({text = 'Enabled', flag = 'watermark_enabled'});
-    mainSection:AddList({text = 'Position', flag = 'watermark_pos', selected = 'Custom', values = {'Top', 'Top Left', 'Top Right', 'Bottom Left', 'Bottom Right', 'Custom'}, callback = function(val)
-        library.watermark.lock = val;
+    mainSection:AddButton({text = 'Rejoin Server', confirm = true, callback = function()
+        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId);
+    end}):AddButton({text = 'Rejoin Game', confirm = true, callback = function()
+        game:GetService("TeleportService"):Teleport(game.PlaceId);
     end})
-    mainSection:AddSlider({text = 'Custom X', flag = 'watermark_x', suffix = '%', min = 0, max = 100, increment = .1});
-    mainSection:AddSlider({text = 'Custom Y', flag = 'watermark_y', suffix = '%', min = 0, max = 100, increment = .1});
+
+    mainSection:AddButton({text = 'Unload UI', confirm = true, callback = function()
+        library:Unload();
+    end})
 
     local themeStrings = {"Custom"};
     for _,v in next, library.themes do
         table.insert(themeStrings, v.name)
     end
     local themeTab = menu:AddTab('Theme', 990);
-    local themeSection = themeTab:AddSection('Theme', 1);
+    local themeLeft = themeTab:AddSection('Presets & Surfaces', 1);
+    local themeRight = themeTab:AddSection('Borders & Text', 2);
     local setByPreset = false
 
-    themeSection:AddList({text = 'Presets', flag = 'preset_theme', values = themeStrings, callback = function(newTheme)
+    themeLeft:AddList({text = 'Presets', flag = 'preset_theme', values = themeStrings, callback = function(newTheme)
         if newTheme == "Custom" then return end
         setByPreset = true
         for _,v in next, library.themes do
@@ -5062,14 +5041,49 @@ function library:CreateSettingsTab(menu)
         setByPreset = false
     end}):Select('Default');
 
-    for i, v in pairs(library.theme) do
-        themeSection:AddColor({text = i, flag = i, color = library.theme[i], callback = function(c3)
-            library.theme[i] = c3
-            library:SetTheme(library.theme)
-            if not setByPreset and not setByConfig then 
-                library.options.preset_theme:Select('Custom')
-            end
-        end});
+    local leftColorKeys = {
+        'Accent',
+        'Background',
+        'Group Background',
+        'Section Background',
+        'Option Background',
+        'Selected Tab Background',
+        'Unselected Tab Background',
+    }
+    local rightColorKeys = {
+        'Primary Text',
+        'Selected Tab Text',
+        'Unselected Tab Text',
+        'Option Text 1',
+        'Option Text 2',
+        'Option Text 3',
+        'Border 1',
+        'Border 2',
+        'Option Border 1',
+    }
+
+    for _, key in ipairs(leftColorKeys) do
+        if library.theme[key] ~= nil then
+            themeLeft:AddColor({text = key, flag = key, color = library.theme[key], callback = function(c3)
+                library.theme[key] = c3
+                library:SetTheme(library.theme)
+                if not setByPreset and not setByConfig then
+                    library.options.preset_theme:Select('Custom')
+                end
+            end});
+        end
+    end
+
+    for _, key in ipairs(rightColorKeys) do
+        if library.theme[key] ~= nil then
+            themeRight:AddColor({text = key, flag = key, color = library.theme[key], callback = function(c3)
+                library.theme[key] = c3
+                library:SetTheme(library.theme)
+                if not setByPreset and not setByConfig then
+                    library.options.preset_theme:Select('Custom')
+                end
+            end});
+        end
     end
 
     return settingsTab;
