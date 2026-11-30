@@ -848,10 +848,93 @@ end
 loadSavedPreset()
 savePreset()
 
--- Warm up Factory item cache safely at thread identity 2
+-- Warm up Factory item cache safely at thread identity 2 and ensure all Emote items
+-- and client Emote handlers are registered in AnimationController
 withNormalIdentity(function()
     pcall(function()
         Item:GetAll()
+        if AnimationController and type(AnimationController.LoadEmotes) == "function" then
+            -- Ensure any newly unlocked/registered Emotes are in AnimationController.Emotes & WalkableEmotes
+            local knownEmotes = {}
+            if type(AnimationController.Emotes) == "table" then
+                for _, id in ipairs(AnimationController.Emotes) do
+                    knownEmotes[id] = true
+                end
+            end
+            local knownWalkable = {}
+            if type(AnimationController.WalkableEmotes) == "table" then
+                for _, id in ipairs(AnimationController.WalkableEmotes) do
+                    knownWalkable[id] = true
+                end
+            end
+            local AnimationsConfig = ReplicatedStorage:FindFirstChild("Configuration")
+                and ReplicatedStorage.Configuration:FindFirstChild("Animations")
+                and requireSafe(ReplicatedStorage.Configuration.Animations)
+                or nil
+            for _, v in pairs(Item:GetAllFromType(Item.Type.Emote)) do
+                if type(v) == "table" and type(v.Id) == "string" then
+                    local meta = v.Metadata or {}
+                    local rules = meta.Handler and meta.Handler.Rules
+                    if rules and rules.AutoStopOnClientWhenMoving and type(AnimationController.HandlerAutoStopEmotes) == "table" then
+                        AnimationController.HandlerAutoStopEmotes[v.Id] = true
+                    end
+                    if v.Asset == "NONE" then
+                        if type(AnimationController.HandlerOnlyEmotes) == "table" then
+                            AnimationController.HandlerOnlyEmotes[v.Id] = true
+                        end
+                    elseif type(AnimationsConfig) == "table" then
+                        if not AnimationsConfig[v.Id] then
+                            meta.Id = v.Asset
+                            meta.Priority = Enum.AnimationPriority.Movement
+                            meta.Looped = meta.Looped or false
+                            meta.IsEmote = true
+                            meta.IgnoreDefaultWalkAnimation = (meta.IgnoreDefaultWalkAnimation == true)
+                            AnimationsConfig[v.Id] = meta
+                        end
+                        if not knownEmotes[v.Id] and type(AnimationController.Emotes) == "table" then
+                            table.insert(AnimationController.Emotes, v.Id)
+                            knownEmotes[v.Id] = true
+                        end
+                        if meta.StartAsset then
+                            local startKey = v.Id .. "Start_"
+                            if not AnimationsConfig[startKey] then
+                                AnimationsConfig[startKey] = {
+                                    Looped = false,
+                                    IsEmote = true,
+                                    Id = meta.StartAsset,
+                                    Priority = Enum.AnimationPriority.Action
+                                }
+                            end
+                            if not knownEmotes[startKey] and type(AnimationController.Emotes) == "table" then
+                                table.insert(AnimationController.Emotes, startKey)
+                                knownEmotes[startKey] = true
+                            end
+                        end
+                        if meta.WalkAsset then
+                            local walkKey = v.Id .. "Walk_"
+                            if not AnimationsConfig[walkKey] then
+                                AnimationsConfig[walkKey] = {
+                                    Looped = true,
+                                    IsEmote = true,
+                                    IsWalkable = true,
+                                    Id = meta.WalkAsset,
+                                    Sound = meta.WalkSound or nil,
+                                    Priority = Enum.AnimationPriority.Action
+                                }
+                            end
+                            if not knownWalkable[v.Id] and type(AnimationController.WalkableEmotes) == "table" then
+                                table.insert(AnimationController.WalkableEmotes, v.Id)
+                                knownWalkable[v.Id] = true
+                            end
+                            if not knownEmotes[walkKey] and type(AnimationController.Emotes) == "table" then
+                                table.insert(AnimationController.Emotes, walkKey)
+                                knownEmotes[walkKey] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end)
 end)
 
@@ -1732,6 +1815,13 @@ local function stopCustomEmoteOnPlayer(player)
     if state.cleanupFn then
         withNormalIdentity(state.cleanupFn)
     end
+    if state.spawnedInstances then
+        for _, inst in ipairs(state.spawnedInstances) do
+            if inst and inst.Parent then
+                pcall(function() inst:Destroy() end)
+            end
+        end
+    end
     destroySoundInstance(state.soundInst)
     destroySoundInstance(state.walkSoundInst)
     if state.startTrack then
@@ -1751,6 +1841,198 @@ local function stopCustomEmoteOnPlayer(player)
             state.walkTrack:Stop(0.15)
             state.walkTrack:Destroy()
         end)
+    end
+end
+
+-- Fallback 3D prop builder if an emote does not define a client Callback/Handler.run
+-- or if the server-owned emote didn't spawn props on the client.
+local EMOTE_ASSET_FOLDER_ALIASES = {
+    SkiEmote = "Skiing",
+    SantaSledEmote = "SantaSled",
+    HakkaSkateboardEmote = "HakkaSkateboard",
+    SkateboardEmote = "HakkaSkateboard",
+    SnowballTossEmote = "TossSnowball",
+    CoinFlipEmote = "CoinFlip",
+    BullRideEmote = "BullRide",
+    FestivalGuitarEmote = "FestivalGuitar",
+    RideAFireworkEmote = "RideAFirework",
+    RideFireworkEmote = "RideAFirework",
+    SpyglassEmote = "Spyglass",
+    BananaSlipEmote = "BananaSlip",
+    BoulderThrowEmote = "BoulderThrow",
+    ThrowTomatoEmote = "ThrowTomato",
+    RideTurkeyEmote = "RideTurkey",
+    PumpkinDribbleEmote = "PumpkinDribble",
+    EatTurkeyEmote = "EatTurkey",
+    ForkAndKnifeEmote = "ForkAndKnife",
+    TurkeyOnPlateEmote = "TurkeyOnPlate",
+    ThanksgivingDinnerEmote = "ThanksgivingDinner",
+    HakkaRoboDogEmote = "HakkaRoboDog",
+    ShieldBashEmote = "ShieldBash",
+    BottleStandoffEmote = "BottleStandoff"
+}
+
+local function attachFallbackEmoteAssets(char, item)
+    if not char or not item then return nil end
+    local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+    if not root then return nil end
+
+    local misc = ReplicatedStorage:FindFirstChild("Assets")
+        and ReplicatedStorage.Assets:FindFirstChild("Misc")
+    if not misc then return nil end
+    local emoteAssets = misc:FindFirstChild("EmoteAssets")
+
+    local itemId = tostring(item.Id or "")
+    local cleanName = itemId:gsub("Emote$", "")
+    local aliasName = EMOTE_ASSET_FOLDER_ALIASES[itemId] or cleanName
+
+    local assetContainer = (emoteAssets and (emoteAssets:FindFirstChild(aliasName) or emoteAssets:FindFirstChild(itemId) or emoteAssets:FindFirstChild(cleanName)))
+        or misc:FindFirstChild(itemId)
+        or misc:FindFirstChild(aliasName)
+        or misc:FindFirstChild(cleanName)
+
+    if not assetContainer then
+        return nil
+    end
+
+    local spawned = {}
+
+    local function attachVisualClone(templateInst, targetLimb, c0Offset, c1Offset)
+        local clone = templateInst:Clone()
+        for _, d in ipairs(clone:GetDescendants()) do
+            if d:IsA("BasePart") then
+                d.Anchored = false
+                d.CanCollide = false
+                d.CanTouch = false
+                d.CanQuery = false
+                d.Massless = true
+            end
+        end
+        if clone:IsA("BasePart") then
+            clone.Anchored = false
+            clone.CanCollide = false
+            clone.CanTouch = false
+            clone.CanQuery = false
+            clone.Massless = true
+            clone.Parent = char
+            table.insert(spawned, clone)
+
+            local existingMotor = clone:FindFirstChildOfClass("Motor6D")
+            local motor = existingMotor or Instance.new("Motor6D")
+            motor.Part0 = targetLimb or root
+            motor.Part1 = clone
+            if not existingMotor then
+                motor.C0 = c0Offset or (clone:GetAttribute("Offset") or CFrame.identity)
+                motor.C1 = c1Offset or CFrame.identity
+                motor.Parent = targetLimb or root
+            end
+            table.insert(spawned, motor)
+        elseif clone:IsA("Model") then
+            -- Check if this Model is a character rig template (contains limbs + extra prop parts)
+            local isCharRig = (clone:FindFirstChild("HumanoidRootPart") ~= nil) or (clone:FindFirstChild("Humanoid") ~= nil)
+            if isCharRig then
+                local standardLimbs = {
+                    HumanoidRootPart = true, Head = true, UpperTorso = true, LowerTorso = true,
+                    LeftUpperArm = true, LeftLowerArm = true, LeftHand = true,
+                    RightUpperArm = true, RightLowerArm = true, RightHand = true,
+                    LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true,
+                    RightUpperLeg = true, RightLowerLeg = true, RightFoot = true
+                }
+                -- Check Motor6Ds inside the rig to see which limb each prop part was attached to
+                local partToRigMotor = {}
+                for _, d in ipairs(clone:GetDescendants()) do
+                    if d:IsA("Motor6D") and d.Part1 then
+                        partToRigMotor[d.Part1] = d
+                    end
+                end
+                for _, ch in ipairs(clone:GetChildren()) do
+                    if ch:IsA("BasePart") and not standardLimbs[ch.Name] then
+                        local rigMotor = partToRigMotor[ch]
+                        local limbName = (rigMotor and rigMotor.Part0 and rigMotor.Part0.Name)
+                            or ch:GetAttribute("LimbName")
+                            or ch:GetAttribute("Adornee")
+                        local charLimb = (limbName and char:FindFirstChild(limbName)) or root
+                        local pClone = ch:Clone()
+                        pClone.Anchored = false
+                        pClone.CanCollide = false
+                        pClone.CanTouch = false
+                        pClone.CanQuery = false
+                        pClone.Massless = true
+                        pClone.Parent = char
+                        table.insert(spawned, pClone)
+
+                        local mClone = Instance.new("Motor6D")
+                        mClone.Name = pClone.Name .. "_Motor"
+                        mClone.Part0 = charLimb
+                        mClone.Part1 = pClone
+                        if rigMotor then
+                            mClone.C0 = rigMotor.C0
+                            mClone.C1 = rigMotor.C1
+                        end
+                        mClone.Parent = root
+                        table.insert(spawned, mClone)
+                    end
+                end
+                clone:Destroy()
+            else
+                local prim = clone.PrimaryPart or clone:FindFirstChildWhichIsA("BasePart")
+                clone.Parent = char
+                table.insert(spawned, clone)
+                if prim then
+                    for _, d in ipairs(clone:GetDescendants()) do
+                        if d:IsA("BasePart") and d ~= prim then
+                            local wc = Instance.new("WeldConstraint")
+                            wc.Part0 = prim
+                            wc.Part1 = d
+                            wc.Parent = d
+                        end
+                    end
+                    local motor = Instance.new("Motor6D")
+                    motor.Part0 = targetLimb or root
+                    motor.Part1 = prim
+                    motor.C0 = c0Offset or (clone:GetAttribute("Offset") or CFrame.identity)
+                    motor.C1 = c1Offset or CFrame.identity
+                    motor.Parent = targetLimb or root
+                    table.insert(spawned, motor)
+                end
+            end
+        end
+    end
+
+    if assetContainer:IsA("BasePart") or assetContainer:IsA("Model") then
+        attachVisualClone(assetContainer, root)
+    elseif assetContainer:IsA("Folder") then
+        for _, ch in ipairs(assetContainer:GetChildren()) do
+            if ch:IsA("BasePart") or ch:IsA("Model") then
+                local limbName = ch:GetAttribute("LimbName") or ch:GetAttribute("Limb")
+                if not limbName then
+                    local lower = ch.Name:lower()
+                    if lower:find("left") and (lower:find("ski") or lower:find("foot") or lower:find("shoe") or lower:find("boot")) then
+                        limbName = "LeftFoot"
+                    elseif lower:find("right") and (lower:find("ski") or lower:find("foot") or lower:find("shoe") or lower:find("boot")) then
+                        limbName = "RightFoot"
+                    elseif lower:find("left") and (lower:find("pole") or lower:find("stick") or lower:find("hand")) then
+                        limbName = "LeftHand"
+                    elseif lower:find("right") and (lower:find("pole") or lower:find("stick") or lower:find("hand")) then
+                        limbName = "RightHand"
+                    end
+                end
+                local targetLimb = (limbName and char:FindFirstChild(limbName)) or root
+                attachVisualClone(ch, targetLimb)
+            end
+        end
+    end
+
+    if #spawned == 0 then
+        return nil
+    end
+
+    return function()
+        for _, inst in ipairs(spawned) do
+            if inst and inst.Parent then
+                pcall(function() inst:Destroy() end)
+            end
+        end
     end
 end
 
@@ -1774,7 +2056,8 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
     local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 1.5))
     local state = {
         item = item,
-        itemId = itemId
+        itemId = itemId,
+        spawnedInstances = {}
     }
     activeEmoteCleanups[player] = state
 
@@ -1820,6 +2103,12 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
         end
     end
 
+    -- Snapshot existing children before invoking Handler.run / Callback so we can detect if a 3D prop was spawned
+    local beforeChildren = {}
+    for _, ch in ipairs(char:GetChildren()) do
+        beforeChildren[ch] = true
+    end
+
     -- Spawn 3D Emote Prop via item.Metadata.Handler.run or item.Metadata.Callback
     -- Pass full context { Player = player, Character = char, IsLocal = isLocal, Item = item }
     if meta.Handler and type(meta.Handler.run) == "function" then
@@ -1836,6 +2125,31 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
         local ok, cleanup = withNormalIdentity(meta.Callback, char, false)
         if ok and type(cleanup) == "function" then
             state.cleanupFn = cleanup
+        end
+    end
+
+    -- Check if any new prop instances were added to character; if not, try fallback EmoteAssets builder
+    local addedCount = 0
+    for _, ch in ipairs(char:GetChildren()) do
+        if not beforeChildren[ch] then
+            addedCount = addedCount + 1
+            table.insert(state.spawnedInstances, ch)
+        end
+    end
+
+    if addedCount == 0 then
+        local fbCleanup = nil
+        pcall(function()
+            fbCleanup = withNormalIdentity(attachFallbackEmoteAssets, char, item)
+        end)
+        if type(fbCleanup) == "function" then
+            local prevCleanup = state.cleanupFn
+            state.cleanupFn = function()
+                if type(prevCleanup) == "function" then
+                    pcall(prevCleanup)
+                end
+                pcall(fbCleanup)
+            end
         end
     end
 
@@ -1935,6 +2249,49 @@ local nextResolvedPlayerCard = nil
 local lastReplayPointScoreEffect = {} -- [pointKey] = resolvedScoreEffectId
 local broadcastP2P
 
+if AnimationController and type(AnimationController.PlayAnimation) == "function" then
+    AnimationController.__vblOrigPlayAnimation = AnimationController.__vblOrigPlayAnimation or AnimationController.PlayAnimation
+    local origPlayAnimation = AnimationController.__vblOrigPlayAnimation
+    AnimationController.PlayAnimation = function(self, animName, animOpts, ...)
+        local isStartingNewEmote = false
+        local emoteItem = nil
+        if type(animName) == "string" and not animName:find("Start_$") and not animName:find("Walk_$") then
+            local it = Item:Get(animName)
+            if it and it.Type == Item.Type.Emote then
+                isStartingNewEmote = true
+                emoteItem = it
+            end
+        end
+        if isStartingNewEmote then
+            -- Clean up any previously running custom emote (including a previous walkable emote!)
+            -- right before the new emote starts!
+            stopCustomEmoteOnPlayer(LocalPlayer)
+        end
+        local prevStarting = self._isStartingEmoteAnim
+        self._isStartingEmoteAnim = prevStarting or isStartingNewEmote
+        local results = table.pack(pcall(origPlayAnimation, self, animName, animOpts, ...))
+        self._isStartingEmoteAnim = prevStarting
+
+        -- In AnimationController:LoadEmotes (lines 972-993), `if StartAsset ... elseif WalkAsset`
+        -- meant emotes with BOTH StartAsset and WalkAsset (like SkiEmote) had `Start_` stop the main track
+        -- when `PlayAnimation(Start_)` called `StopAllEmotes(true)`!
+        -- So if this emote has a StartAsset, ensure the main emote track is also playing right after Start_!
+        if isStartingNewEmote and emoteItem and emoteItem.Metadata and emoteItem.Metadata.StartAsset then
+            pcall(function()
+                local mainTrack = self.LoadedAnimations and self.LoadedAnimations[animName]
+                if mainTrack and not mainTrack.IsPlaying then
+                    mainTrack:Play(0.15)
+                end
+            end)
+        end
+
+        if not results[1] then
+            error(results[2], 2)
+        end
+        return table.unpack(results, 2, results.n)
+    end
+end
+
 if AnimationController and type(AnimationController.StopAllEmotes) == "function" then
     AnimationController.__vblOrigStopAll = AnimationController.__vblOrigStopAll or AnimationController.StopAllEmotes
     local origStopAll = AnimationController.__vblOrigStopAll
@@ -1953,10 +2310,15 @@ if AnimationController and type(AnimationController.StopAllEmotes) == "function"
                 or (r.AutoStopOnClientWhenMoving == false)
         end
 
-        -- Note: BlendWalkRun calls `self:StopAllEmotes()` with `forceStopWalkable == nil` when walking!
-        -- And `PlayAnimation("SantaSledEmoteWalk_", { IsWalkEmoteLoop = true })` calls `self:StopAllEmotes(false)`!
-        -- Only destroy/stop a walkable emote when `forceStopWalkable == true` (jump, action, or explicit stop)!
-        if forceStopWalkable == true or not isCurrentWalkable then
+        -- Note:
+        -- 1. When PlayAnimation("SkiEmote") starts and SkiEmote has a StartAsset ("SkiEmoteStart_"),
+        --    PlayAnimation("SkiEmote") recursively calls PlayAnimation("SkiEmoteStart_"), which calls
+        --    StopAllEmotes(true)! While `self._isStartingEmoteAnim == true`, we must NOT let that recursive
+        --    StopAllEmotes(true) wipe out the emote we are in the middle of starting!
+        -- 2. BlendWalkRun calls `self:StopAllEmotes()` with `forceStopWalkable == nil` when walking!
+        --    And `PlayAnimation("SantaSledEmoteWalk_", { IsWalkEmoteLoop = true })` calls `self:StopAllEmotes(false)`!
+        --    Only destroy/stop a walkable emote when `forceStopWalkable == true` (jump, action, or explicit stop)!
+        if not self._isStartingEmoteAnim and (forceStopWalkable == true or not isCurrentWalkable) then
             stopCustomEmoteOnPlayer(LocalPlayer)
             if currentEmoteId ~= "" and currentEmoteId ~= "__STOP__" then
                 currentEmoteId = "__STOP__"
@@ -2963,9 +3325,35 @@ if InventoryService then
                 currentEmoteSeq = currentEmoteSeq + 1
                 broadcastP2P(true)
 
+                -- Always ensure 3D Emote props + sounds run locally:
+                --   * If the player does NOT own the emote on the server, run playCustomEmoteOnPlayer immediately.
+                --   * If the player DOES own the emote on the server, call origUse AND check 0.15s later if the server
+                --     spawned the 3D prop on LocalPlayer.Character; if not, spawn it locally via playCustomEmoteOnPlayer!
                 if realServerInventory[itemId] and realServerInventory[itemId] > 0 and type(origUse) == "function" then
                     stopCustomEmoteOnPlayer(LocalPlayer)
-                    return origUse(self, itemId, ...)
+                    local beforeChildren = {}
+                    if LocalPlayer.Character then
+                        for _, ch in ipairs(LocalPlayer.Character:GetChildren()) do
+                            beforeChildren[ch] = true
+                        end
+                    end
+                    local res = origUse(self, itemId, ...)
+                    task.delay(0.18, function()
+                        if currentEmoteId ~= itemId or not LocalPlayer.Character then
+                            return
+                        end
+                        local serverSpawnedProp = false
+                        for _, ch in ipairs(LocalPlayer.Character:GetChildren()) do
+                            if not beforeChildren[ch] then
+                                serverSpawnedProp = true
+                                break
+                            end
+                        end
+                        if not serverSpawnedProp then
+                            playCustomEmoteOnPlayer(LocalPlayer, itemId, true)
+                        end
+                    end)
+                    return res
                 else
                     playCustomEmoteOnPlayer(LocalPlayer, itemId, true)
                     return Promise.resolve(nil)
@@ -3007,7 +3395,9 @@ if InventoryService then
         -- Note: In AnimationController:StopAllEmotes(u76), when walking starts (`BlendWalkRun`),
         -- `u76` (`forceStopWalkable`) is `nil` or `false`! Only when jumping, hitting, or explicitly
         -- cancelling is `forceStopWalkable == true`!
-        local shouldStopEmote = (forceStopWalkable == true) or (not isCurrentWalkable)
+        -- Also ignore internal StopEmotes(true) calls triggered recursively by PlayAnimation("...Start_")!
+        local isStartingEmoteAnim = (AnimationController and AnimationController._isStartingEmoteAnim == true) or false
+        local shouldStopEmote = (not isStartingEmoteAnim) and ((forceStopWalkable == true) or (not isCurrentWalkable))
         if shouldStopEmote then
             stopCustomEmoteOnPlayer(LocalPlayer)
             if currentEmoteId ~= "" and currentEmoteId ~= "__STOP__" then
@@ -3028,55 +3418,98 @@ end
 -- ============================================================================
 if PlayerInspectService then
     PlayerInspectService.__vblOrigGetInspectData = PlayerInspectService.__vblOrigGetInspectData or PlayerInspectService.GetInspectData
+    PlayerInspectService.__vblOrigFetchByPlayer = PlayerInspectService.__vblOrigFetchByPlayer or PlayerInspectService.FetchPlayerInspectResults
+    PlayerInspectService.__vblOrigFetchByUserId = PlayerInspectService.__vblOrigFetchByUserId or PlayerInspectService.FetchPlayerInspectResultsByUserId
     PlayerInspectService.__vblOrigSetInspectField = PlayerInspectService.__vblOrigSetInspectField or PlayerInspectService.SetInspectField
+
     local origGetInspectData = PlayerInspectService.__vblOrigGetInspectData
+    local origFetchByPlayer = PlayerInspectService.__vblOrigFetchByPlayer
+    local origFetchByUserId = PlayerInspectService.__vblOrigFetchByUserId
     local origSetInspectField = PlayerInspectService.__vblOrigSetInspectField
 
-    PlayerInspectService.GetInspectData = function(self, targetUserId, ...)
-        if type(origGetInspectData) ~= "function" then
-            return Promise.resolve(nil)
+    local function patchInspectResultTable(targetUserId, ok, result)
+        if not ok or type(result) ~= "table" then
+            return ok, result
         end
-        return origGetInspectData(self, targetUserId, ...):andThen(function(ok, result)
-            if ok and type(result) == "table" then
-                if tonumber(targetUserId) == LocalPlayer.UserId then
-                    result.Title = customEquipped.Title
-                    result.Art = customEquipped.ProfileArt
-                    result.Jersey = customEquipped.Jersey
-                    if type(result.Items) == "table" then
-                        for i = 1, 4 do
-                            if customShowcaseItems[i] and customShowcaseItems[i] ~= "" then
-                                result.Items[i] = customShowcaseItems[i]
-                            end
-                        end
+        local uid = tonumber(targetUserId) or tonumber(result.UserId) or 0
+        if uid == LocalPlayer.UserId then
+            if customEquipped.Title and customEquipped.Title ~= "" then
+                result.Title = customEquipped.Title
+            end
+            if customEquipped.ProfileArt and customEquipped.ProfileArt ~= "" then
+                result.Art = customEquipped.ProfileArt
+            end
+            if customEquipped.Jersey and customEquipped.Jersey ~= "" then
+                result.Jersey = customEquipped.Jersey
+            end
+            if type(result.Items) == "table" then
+                for i = 1, 4 do
+                    if customShowcaseItems[i] ~= nil then
+                        result.Items[i] = customShowcaseItems[i]
                     end
-                else
-                    local peer = peerCosmetics[tostring(targetUserId)]
-                    if peer and peer.equipped then
-                        if peer.equipped.Title and peer.equipped.Title ~= "" then
-                            result.Title = peer.equipped.Title
-                        end
-                        if peer.equipped.ProfileArt and peer.equipped.ProfileArt ~= "" then
-                            result.Art = peer.equipped.ProfileArt
-                        end
-                        if peer.equipped.Jersey and peer.equipped.Jersey ~= "" then
-                            result.Jersey = peer.equipped.Jersey
-                        end
-                        if type(peer.showcaseItems) == "table" and type(result.Items) == "table" then
-                            for i = 1, 4 do
-                                if type(peer.showcaseItems[i]) == "string" and peer.showcaseItems[i] ~= "" then
-                                    result.Items[i] = peer.showcaseItems[i]
-                                end
-                            end
+                end
+            end
+        else
+            local peer = peerCosmetics[tostring(uid)]
+            if peer and peer.equipped then
+                if peer.equipped.Title and peer.equipped.Title ~= "" then
+                    result.Title = peer.equipped.Title
+                end
+                if peer.equipped.ProfileArt and peer.equipped.ProfileArt ~= "" then
+                    result.Art = peer.equipped.ProfileArt
+                end
+                if peer.equipped.Jersey and peer.equipped.Jersey ~= "" then
+                    result.Jersey = peer.equipped.Jersey
+                end
+                if type(peer.showcaseItems) == "table" and type(result.Items) == "table" then
+                    for i = 1, 4 do
+                        if type(peer.showcaseItems[i]) == "string" and peer.showcaseItems[i] ~= "" then
+                            result.Items[i] = peer.showcaseItems[i]
                         end
                     end
                 end
             end
-            return ok, result
-        end)
+        end
+        return ok, result
     end
 
-    PlayerInspectService.SetInspectField = function(self, kind, index, value, ...)
-        if kind == "Item" and type(index) == "number" then
+    if type(origGetInspectData) == "function" then
+        PlayerInspectService.GetInspectData = function(self, targetUserId, ...)
+            return origGetInspectData(self, targetUserId, ...):andThen(function(ok, result)
+                return patchInspectResultTable(targetUserId, ok, result)
+            end)
+        end
+    end
+
+    if type(origFetchByPlayer) == "function" then
+        PlayerInspectService.FetchPlayerInspectResults = function(self, targetPlayer, ...)
+            local uid = (typeof(targetPlayer) == "Instance" and targetPlayer:IsA("Player") and targetPlayer.UserId) or tonumber(targetPlayer)
+            return origFetchByPlayer(self, targetPlayer, ...):andThen(function(ok, result)
+                return patchInspectResultTable(uid, ok, result)
+            end)
+        end
+    end
+
+    if type(origFetchByUserId) == "function" then
+        PlayerInspectService.FetchPlayerInspectResultsByUserId = function(self, targetUserId, ...)
+            return origFetchByUserId(self, targetUserId, ...):andThen(function(ok, result)
+                return patchInspectResultTable(targetUserId, ok, result)
+            end)
+        end
+    end
+
+    PlayerInspectService.SetInspectField = function(self, arg1, arg2, arg3, ...)
+        local fieldKind = arg1
+        local index = arg2
+        local value = arg3
+        local isTablePayload = (type(arg1) == "table")
+        if isTablePayload then
+            fieldKind = arg1.Field or arg1.Kind
+            index = arg1.Index
+            value = arg1.Value
+        end
+
+        if (fieldKind == "Items" or fieldKind == "Item") and type(index) == "number" then
             customShowcaseItems[index] = type(value) == "string" and value or ""
             savePreset()
             broadcastP2P(false)
@@ -3089,13 +3522,13 @@ if PlayerInspectService then
             end
             if value == nil or value == "" or (realServerInventory[value] and realServerInventory[value] > 0) then
                 if type(origSetInspectField) == "function" then
-                    return origSetInspectField(self, kind, index, value, ...)
+                    return origSetInspectField(self, arg1, arg2, arg3, ...)
                 end
             end
             return Promise.resolve(true)
         end
         if type(origSetInspectField) == "function" then
-            return origSetInspectField(self, kind, index, value, ...)
+            return origSetInspectField(self, arg1, arg2, arg3, ...)
         end
         return Promise.resolve(true)
     end
