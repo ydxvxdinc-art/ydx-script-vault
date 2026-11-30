@@ -1729,9 +1729,10 @@ local function updatePlayerHeadAimLines()
                 end
                 entry.SmoothedDir = lookDir
 
-                -- Anchor cylinder cleanly in front of the character (1.45 studs forward) so it never clips collar/face
-                local baseOrigin = (root and (root.Position + Vector3.new(0, 1.15, 0))) or anchorPart.Position
-                local startPos = baseOrigin + lookDir * 1.45
+                -- Glue cylinder origin directly to the character's Head (while keeping whole-body aim direction)
+                local headOrigin = (head and head.Position) or (upperTorso and (upperTorso.Position + Vector3.new(0, 1.2, 0))) or (root and (root.Position + Vector3.new(0, 1.5, 0))) or anchorPart.Position
+                local startOffset = (head and math.max(0.35, (head.Size.Z * 0.5) - 0.05)) or 0.45
+                local startPos = headOrigin + lookDir * startOffset
                 local midPos = startPos + lookDir * (lineLen * 0.5)
 
                 local cyl = entry.Cylinder

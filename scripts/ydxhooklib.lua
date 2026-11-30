@@ -3701,25 +3701,25 @@ function library:init()
                             Parent = objs.background;
                         })
 
-                        utility:Connection(objs.background.MouseEnter, function()
+                        utility:Connection(objs.holder.MouseEnter, function()
                             objs.border1.ThemeColor = 'Accent';
                         end)
 
-                        utility:Connection(objs.background.MouseLeave, function()
+                        utility:Connection(objs.holder.MouseLeave, function()
                             objs.border1.ThemeColor = 'Option Border 1';
                             objs.text.ThemeColor = self.risky and 'Risky Text' or 'Option Text 3';
                             objs.background.ThemeColor = 'Option Background';
                             objs.background.ThemeColorOffset = 0;
                         end)
 
-                        utility:Connection(objs.background.MouseButton1Up, function()
+                        utility:Connection(objs.holder.MouseButton1Up, function()
                             objs.text.ThemeColor = self.risky and 'Risky Text' or  'Option Text 3';
                             objs.background.ThemeColor = 'Option Background';
                             objs.background.ThemeColorOffset = 0;
                         end)
 
                         local clicked, counting = false, false
-                        utility:Connection(objs.background.MouseButton1Down, function()
+                        utility:Connection(objs.holder.MouseButton1Down, function()
                             objs.text.ThemeColor = self.risky and 'Risky Text Enabled' or 'Option Text 2';
                             objs.background.ThemeColor = 'Accent';
                             objs.background.ThemeColorOffset = -95;
