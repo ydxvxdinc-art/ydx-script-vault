@@ -837,7 +837,30 @@ function library:init()
 
         local s,e = pcall(function()
             setByConfig = true
-            for flag,value in next, http:JSONDecode(cfg) do
+            local decoded = http:JSONDecode(cfg)
+            if type(decoded) == 'table' then
+                -- Restore custom Watermark & Keybind Indicator positions first so any preset option callbacks use them
+                if type(decoded.__watermark_custom_pos) == 'table' and self.watermark then
+                    local wx = tonumber(decoded.__watermark_custom_pos[1])
+                    local wy = tonumber(decoded.__watermark_custom_pos[2])
+                    if wx and wy then
+                        local uPos = newUDim2(0, wx, 0, wy)
+                        self.watermark.customPosition = uPos
+                        self.watermark.position = uPos
+                        if self.watermark.objects and self.watermark.objects.background then
+                            self.watermark.objects.background.Position = uPos
+                        end
+                    end
+                end
+                if type(decoded.__keybind_indicator_pos) == 'table' and self.keyIndicator then
+                    local kx = tonumber(decoded.__keybind_indicator_pos[1])
+                    local ky = tonumber(decoded.__keybind_indicator_pos[2])
+                    if kx and ky then
+                        self.keyIndicator:SetPosition(newUDim2(0, kx, 0, ky))
+                    end
+                end
+            end
+            for flag,value in next, (type(decoded) == 'table' and decoded or {}) do
                 local option = library.options[flag]
                 if option ~= nil then
                     if option.class == 'toggle' then
@@ -845,7 +868,15 @@ function library:init()
                     elseif option.class == 'slider' then
                         option:SetValue(value == nil and 0 or value)
                     elseif option.class == 'bind' then
-                        option:SetBind(value == nil and 'none' or (utility:HasProperty(Enum.KeyCode, value) and Enum.KeyCode[value] or Enum.UserInputType[value]));
+                        local bVal = 'none'
+                        if type(value) == 'string' and value ~= '' and value ~= 'none' then
+                            if utility:HasProperty(Enum.KeyCode, value) then
+                                bVal = Enum.KeyCode[value]
+                            elseif utility:HasProperty(Enum.UserInputType, value) then
+                                bVal = Enum.UserInputType[value]
+                            end
+                        end
+                        option:SetBind(bVal);
                     elseif option.class == 'color' then
                         option:SetColor(value == nil and c3new(1,1,1) or c3new(value[1], value[2], value[3]));
                         option:SetTrans(value == nil and 1 or value[4]);
@@ -853,6 +884,38 @@ function library:init()
                         option:Select(value == nil and '' or value);
                     elseif option.class == 'box' then
                         option:SetInput(value == nil and '' or value)
+                    end
+                end
+            end
+            if type(decoded) == 'table' then
+                local savedLock = (type(decoded.__watermark_lock) == 'string' and decoded.__watermark_lock) or (type(decoded.watermark_pos) == 'string' and decoded.watermark_pos) or nil
+                if savedLock and self.watermark then
+                    self.watermark.lock = savedLock
+                    if library.options.watermark_pos and library.options.watermark_pos.selected ~= savedLock then
+                        library.options.watermark_pos:Select(savedLock, true)
+                    end
+                end
+                if type(decoded.__watermark_custom_pos) == 'table' and self.watermark then
+                    local wx = tonumber(decoded.__watermark_custom_pos[1])
+                    local wy = tonumber(decoded.__watermark_custom_pos[2])
+                    if wx and wy then
+                        local uPos = newUDim2(0, wx, 0, wy)
+                        self.watermark.customPosition = uPos
+                        if self.watermark.lock == 'Custom' then
+                            self.watermark.position = uPos
+                            if self.watermark.objects and self.watermark.objects.background then
+                                self.watermark.objects.background.Position = uPos
+                            end
+                        end
+                        self.watermark:Update()
+                    end
+                end
+                if type(decoded.__keybind_indicator_pos) == 'table' and self.keyIndicator then
+                    local kx = tonumber(decoded.__keybind_indicator_pos[1])
+                    local ky = tonumber(decoded.__keybind_indicator_pos[2])
+                    if kx and ky then
+                        self.keyIndicator:SetPosition(newUDim2(0, kx, 0, ky))
+                        self.keyIndicator:Update()
                     end
                 end
             end
@@ -880,7 +943,7 @@ function library:init()
                 elseif option.class == 'slider' then
                     cfg[flag] = option.value;
                 elseif option.class == 'bind' then
-                    cfg[flag] = option.bind.Name;
+                    cfg[flag] = (typeof(option.bind) == 'EnumItem' and option.bind.Name) or tostring(option.bind or 'none');
                 elseif option.class == 'color' then
                     cfg[flag] = {
                         option.color.r,
@@ -893,6 +956,18 @@ function library:init()
                 elseif option.class == 'box' then
                     cfg[flag] = option.input
                 end
+            end
+            if self.watermark then
+                local wPos = (self.watermark.lock == 'Custom' and self.watermark.position) or self.watermark.customPosition or self.watermark.position
+                if typeof(wPos) == 'UDim2' then
+                    cfg.__watermark_custom_pos = { wPos.X.Offset, wPos.Y.Offset }
+                end
+                if type(self.watermark.lock) == 'string' then
+                    cfg.__watermark_lock = self.watermark.lock
+                end
+            end
+            if self.keyIndicator and typeof(self.keyIndicator.position) == 'UDim2' then
+                cfg.__keybind_indicator_pos = { self.keyIndicator.position.X.Offset, self.keyIndicator.position.Y.Offset }
             end
             writefile(self.cheatname..'/'..self.gamename..'/configs/'..name..self.fileext, http:JSONEncode(cfg));
         end)

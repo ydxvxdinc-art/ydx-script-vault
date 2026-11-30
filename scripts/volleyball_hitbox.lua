@@ -2344,16 +2344,14 @@ end
 
 local isInitializingUI = true
 
-local YDXHOOK_RAW_URL = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua?v=" .. tostring(math.floor(os.time() / 60))
+local YDXHOOK_RAW_URL = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua?v=" .. tostring(math.floor(os.time() / 30))
 local ydxLibSource = nil
-if type(isfile) == "function" and type(readfile) == "function" and isfile("ydxhooklib.lua") then
+pcall(function()
+    ydxLibSource = game:HttpGet(YDXHOOK_RAW_URL)
+end)
+if (type(ydxLibSource) ~= "string" or #ydxLibSource < 1000) and type(isfile) == "function" and type(readfile) == "function" and isfile("ydxhooklib.lua") then
     pcall(function()
         ydxLibSource = readfile("ydxhooklib.lua")
-    end)
-end
-if type(ydxLibSource) ~= "string" or #ydxLibSource < 1000 then
-    pcall(function()
-        ydxLibSource = game:HttpGet(YDXHOOK_RAW_URL)
     end)
 end
 
