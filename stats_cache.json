@@ -1,19 +1,19 @@
 ﻿{
+    "updatedAt":  "2026-11-27T20:32:22.6610441-03:00",
     "counts":  {
-                   "boxing-unlock":  0,
-                   "sidespin-unlock":  0,
-                   "loader_executions":  1,
-                   "volleyball-unlock":  1,
-                   "wolvot-3d":  0,
-                   "subway-livesplit":  0,
-                   "chess-ai":  1,
-                   "wolvot-2d":  0,
-                   "total_executions":  2,
-                   "primedash-unlock":  0,
-                   "hussvalley-unlock":  0,
-                   "chessduels-unlock":  0
-               },
-    "seenIds":  {
-                    "RHYsrxYtduy3":  true
-                }
+                   "towers-unlock":  49,
+                   "sidespin-unlock":  5,
+                   "loader_executions":  63,
+                   "volleyball-unlock":  23,
+                   "wolvot-3d":  19,
+                   "boxing-unlock":  6,
+                   "chess-ai":  41,
+                   "wolvot-2d":  2,
+                   "pingapong-unlock":  1,
+                   "primedash-unlock":  2,
+                   "hussvalley-unlock":  12,
+                   "chessduels-unlock":  3,
+                   "total_executions":  168,
+                   "subway-livesplit":  5
+               }
 }

@@ -138,6 +138,9 @@ local Config = {
     -- Inf TSH Bar (Always keeps Timeskip Shoyo / Charge Special bar at 100% max regardless of direction changes or stops)
     InfTSHBarEnabled = false,
 
+    -- Inf Ronin Katana (Always keeps Ronin / Samurai Katana bar at 100% max charge and gives 100% charged Katana Spikes)
+    InfRoninKatanaEnabled = false,
+
     -- Saved HUD position & visibility
     MenuVisible = true,
     PosXScale = 1,
@@ -180,6 +183,7 @@ local function saveHitboxConfig()
             SpikePowerEnabled = Config.SpikePowerEnabled,
             SpikePowerValue = Config.SpikePowerValue,
             InfTSHBarEnabled = Config.InfTSHBarEnabled,
+            InfRoninKatanaEnabled = Config.InfRoninKatanaEnabled,
             MenuVisible = Config.MenuVisible,
             PosXScale = Config.PosXScale,
             PosXOffset = Config.PosXOffset,
@@ -225,6 +229,7 @@ local function loadHitboxConfig()
         if type(data.SpikePowerEnabled) == "boolean" then Config.SpikePowerEnabled = data.SpikePowerEnabled end
         if type(data.SpikePowerValue) == "number" then Config.SpikePowerValue = math.clamp(data.SpikePowerValue, 0, 100) end
         if type(data.InfTSHBarEnabled) == "boolean" then Config.InfTSHBarEnabled = data.InfTSHBarEnabled end
+        if type(data.InfRoninKatanaEnabled) == "boolean" then Config.InfRoninKatanaEnabled = data.InfRoninKatanaEnabled end
         if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
         if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
         if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
@@ -288,6 +293,8 @@ local MouseLockControllerMod = nil
 local BallControllerMod = nil
 local SpecialControllerMod = nil
 local SpecialMoveMod = nil
+local SamuraiUtilityMod = nil
+local SamuraiCustomUXMod = nil
 local BallClassMod = nil
 local KnitMod = nil
 local SoundTool = nil
@@ -346,6 +353,17 @@ pcall(function()
         end
         if ReplicatedStorage.Content:FindFirstChild("Ability") then
             AbilityMod = requireSafe(ReplicatedStorage.Content.Ability)
+        end
+        local specialFolder = ReplicatedStorage.Content:FindFirstChild("Special")
+        local samuraiSpec = specialFolder and specialFolder:FindFirstChild("Samurai")
+        if samuraiSpec and samuraiSpec:FindFirstChild("Utility") then
+            SamuraiUtilityMod = requireSafe(samuraiSpec.Utility)
+        end
+        local styleFolder = ReplicatedStorage.Content:FindFirstChild("Style")
+        local samuraiStyle = styleFolder and styleFolder:FindFirstChild("Samurai")
+        local samuraiStyleSpec = samuraiStyle and samuraiStyle:FindFirstChild("Special")
+        if samuraiStyleSpec and samuraiStyleSpec:FindFirstChild("CustomUX") then
+            SamuraiCustomUXMod = requireSafe(samuraiStyleSpec.CustomUX)
         end
     end
 end)
@@ -943,12 +961,16 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeAndReset) == "function" then
 end
 
 -- ============================================================================
--- 4C. INF TSH BAR (Always keeps Timeskip Shoyo / Charge Special bar at 100% max)
+-- 4C. INF TSH BAR & INF RONIN KATANA
 -- ============================================================================
 local OriginalSpecialAngleBetween = SpecialMoveMod and SpecialMoveMod.angleBetween
 local OriginalSpecialGetDirection = SpecialMoveMod and SpecialMoveMod.getDirection
 local OriginalSpecialDebounceSprings = SpecialControllerMod and SpecialControllerMod.DebounceSprings
 local OriginalSpecialBindToMovement = SpecialControllerMod and SpecialControllerMod.BindToMovement
+local OriginalSamuraiGetBankedCharge = SamuraiUtilityMod and SamuraiUtilityMod.getBankedCharge
+local OriginalSamuraiComputeHeldCharge = SamuraiUtilityMod and SamuraiUtilityMod.computeHeldSpecialCharge
+local OriginalSamuraiEndCharge = SamuraiUtilityMod and SamuraiUtilityMod.endCharge
+local OriginalSamuraiCustomUXGetCharge = SamuraiCustomUXMod and SamuraiCustomUXMod.getSpecialCharge
 
 local function isChargeTypeSpecialActive()
     if not Config.InfTSHBarEnabled then
@@ -970,6 +992,30 @@ local function isChargeTypeSpecialActive()
         return false
     end)
     return (ok and isCharge == true) or Config.InfTSHBarEnabled
+end
+
+local function isRoninSpecialActive()
+    if not Config.InfRoninKatanaEnabled then
+        return false
+    end
+    local ok, isRonin = pcall(function()
+        if SpecialControllerMod and type(SpecialControllerMod.Special) == "function" then
+            local sp = withNormalIdentity(SpecialControllerMod.Special)
+            if type(sp) == "table" then
+                local spId = tostring(sp.Id or "")
+                if spId:find("Samurai") or spId:find("Ronin") then
+                    return true
+                end
+            end
+        end
+        local attrSpec = tostring(LocalPlayer:GetAttribute("Gameplay_Special") or "")
+        local attrStyle = tostring(LocalPlayer:GetAttribute("Gameplay_Style") or "")
+        if attrSpec:find("Samurai") or attrSpec:find("Ronin") or attrStyle:find("Samurai") or attrStyle:find("Ronin") then
+            return true
+        end
+        return false
+    end)
+    return ok and isRonin == true
 end
 
 local function forceMaxTSHChargeState()
@@ -995,6 +1041,77 @@ local function forceMaxTSHChargeState()
             end
         end)
     end)
+end
+
+local function forceMaxRoninKatanaState()
+    if not Config.InfRoninKatanaEnabled then
+        return
+    end
+    pcall(function()
+        withNormalIdentity(function()
+            if not isRoninSpecialActive() then
+                return
+            end
+            if LocalPlayer:GetAttribute("Special_SamuraiSheathed") ~= nil then
+                LocalPlayer:SetAttribute("Special_SamuraiSheathed", nil)
+            end
+            local curChargeAttr = tonumber(LocalPlayer:GetAttribute("Special_Charge")) or 0
+            if curChargeAttr < 144 then
+                LocalPlayer:SetAttribute("Special_Charge", 144)
+            end
+            if SpecialControllerMod then
+                SpecialControllerMod.Debounce = false
+                if type(SpecialControllerMod.Charge) == "function" then
+                    if SpecialControllerMod.Charge() ~= 1 then
+                        SpecialControllerMod.Charge(1)
+                    end
+                end
+                if type(SpecialControllerMod.ChargeSpring) == "function" then
+                    if SpecialControllerMod.ChargeSpring() ~= 1 then
+                        SpecialControllerMod.ChargeSpring(1)
+                    end
+                end
+            end
+        end)
+    end)
+end
+
+if SamuraiUtilityMod then
+    if type(OriginalSamuraiGetBankedCharge) == "function" then
+        SamuraiUtilityMod.getBankedCharge = function(plr, ...)
+            if Config.InfRoninKatanaEnabled and (plr == nil or plr == LocalPlayer) then
+                return 1.0
+            end
+            return withNormalIdentity(OriginalSamuraiGetBankedCharge, plr, ...)
+        end
+    end
+    if type(OriginalSamuraiComputeHeldCharge) == "function" then
+        SamuraiUtilityMod.computeHeldSpecialCharge = function(plr, holdDur, ...)
+            if Config.InfRoninKatanaEnabled and (plr == nil or plr == LocalPlayer) then
+                return 1.0
+            end
+            return withNormalIdentity(OriginalSamuraiComputeHeldCharge, plr, holdDur, ...)
+        end
+    end
+    if type(OriginalSamuraiEndCharge) == "function" then
+        SamuraiUtilityMod.endCharge = function(plr, ...)
+            if Config.InfRoninKatanaEnabled and (plr == nil or plr == LocalPlayer) then
+                local origCharge, origHold = withNormalIdentity(OriginalSamuraiEndCharge, plr, ...)
+                return 1.0, math.max(tonumber(origHold) or 0, 0.65)
+            end
+            return withNormalIdentity(OriginalSamuraiEndCharge, plr, ...)
+        end
+    end
+end
+
+if SamuraiCustomUXMod and type(OriginalSamuraiCustomUXGetCharge) == "function" then
+    SamuraiCustomUXMod.getSpecialCharge = function(...)
+        if Config.InfRoninKatanaEnabled then
+            forceMaxRoninKatanaState()
+            return 1.0
+        end
+        return withNormalIdentity(OriginalSamuraiCustomUXGetCharge, ...)
+    end
 end
 
 if SpecialMoveMod and type(OriginalSpecialAngleBetween) == "function" then
@@ -1034,6 +1151,11 @@ if SpecialControllerMod and type(OriginalSpecialDebounceSprings) == "function" t
             forceMaxTSHChargeState()
             return
         end
+        if Config.InfRoninKatanaEnabled and isRoninSpecialActive() then
+            self.Debounce = false
+            forceMaxRoninKatanaState()
+            return
+        end
         return withNormalIdentity(OriginalSpecialDebounceSprings, self, ...)
     end
 end
@@ -1042,10 +1164,16 @@ table.insert(Connections, RunService.RenderStepped:Connect(function()
     if Config.InfTSHBarEnabled then
         forceMaxTSHChargeState()
     end
+    if Config.InfRoninKatanaEnabled then
+        forceMaxRoninKatanaState()
+    end
 end))
 table.insert(Connections, RunService.Heartbeat:Connect(function()
     if Config.InfTSHBarEnabled then
         forceMaxTSHChargeState()
+    end
+    if Config.InfRoninKatanaEnabled then
+        forceMaxRoninKatanaState()
     end
 end))
 
@@ -1054,6 +1182,10 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
     StyleSpecialMod.getSpecialChargeSpringed = function(...)
         if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
             forceMaxTSHChargeState()
+            return 1.0
+        end
+        if Config.InfRoninKatanaEnabled and isRoninSpecialActive() then
+            forceMaxRoninKatanaState()
             return 1.0
         end
         local origSpecialCharge = withNormalIdentity(OriginalGetSpecialChargeSpringed, ...)
@@ -1128,6 +1260,12 @@ if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
         end
         local ctx = withNormalIdentity(OriginalOrchestratorBuildContext, actionData, chargeVal, powerVal, ...)
         if type(ctx) == "table" and type(ctx.Move) == "string" then
+            if Config.InfRoninKatanaEnabled and ctx.Move == "Spike" and isRoninSpecialActive() then
+                ctx.SpecialCharge = 1.0
+                ctx.ClientCanRunSpecial = true
+                ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
+                ctx.CustomClient.HoldDuration = math.max(tonumber(ctx.CustomClient.HoldDuration) or 0, 0.65)
+            end
             local enabled, pct = getMovePowerPct(ctx.Move)
             if enabled and pct > 0 then
                 ctx.Charge = computeBoostedCharge(ctx.Charge, pct)
@@ -1186,6 +1324,13 @@ if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
                 payload = table.clone(payload)
                 payload.SpecialCharge = 1.0
                 payload.ClientCanRunSpecial = true
+            end
+            if Config.InfRoninKatanaEnabled and payload.Move == "Spike" and isRoninSpecialActive() then
+                payload = table.clone(payload)
+                payload.SpecialCharge = 1.0
+                payload.ClientCanRunSpecial = true
+                payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
+                payload.CustomClient.HoldDuration = math.max(tonumber(payload.CustomClient.HoldDuration) or 0, 0.65)
             end
             local enabled, pct = getMovePowerPct(payload.Move)
             if enabled and pct > 0 then
@@ -3382,6 +3527,21 @@ PowerSection:AddToggle({
 })
 
 PowerSection:AddToggle({
+    text = "Inf Ronin Katana",
+    flag = "vbl_inf_ronin_katana",
+    state = Config.InfRoninKatanaEnabled,
+    callback = function(bool)
+        Config.InfRoninKatanaEnabled = bool
+        if bool then
+            forceMaxRoninKatanaState()
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddToggle({
     text = "Enable Spike Power",
     flag = "vbl_pwr_spike_enabled",
     state = Config.SpikePowerEnabled,
@@ -3530,6 +3690,20 @@ _G.YDX_VBL_HitboxCleanup = function()
     end
     if SpecialControllerMod and OriginalSpecialDebounceSprings then
         SpecialControllerMod.DebounceSprings = OriginalSpecialDebounceSprings
+    end
+    if SamuraiUtilityMod then
+        if OriginalSamuraiGetBankedCharge then
+            SamuraiUtilityMod.getBankedCharge = OriginalSamuraiGetBankedCharge
+        end
+        if OriginalSamuraiComputeHeldCharge then
+            SamuraiUtilityMod.computeHeldSpecialCharge = OriginalSamuraiComputeHeldCharge
+        end
+        if OriginalSamuraiEndCharge then
+            SamuraiUtilityMod.endCharge = OriginalSamuraiEndCharge
+        end
+    end
+    if SamuraiCustomUXMod and OriginalSamuraiCustomUXGetCharge then
+        SamuraiCustomUXMod.getSpecialCharge = OriginalSamuraiCustomUXGetCharge
     end
     if DoMoveGameMod and OriginalGetPowerAndReset then
         DoMoveGameMod.getPowerAndReset = OriginalGetPowerAndReset
