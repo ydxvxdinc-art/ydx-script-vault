@@ -135,6 +135,9 @@ local Config = {
     SpikePowerEnabled = false,
     SpikePowerValue = 100,
 
+    -- Inf TSH Bar (Always keeps Timeskip Shoyo / Charge Special bar at 100% max regardless of direction changes or stops)
+    InfTSHBarEnabled = false,
+
     -- Saved HUD position & visibility
     MenuVisible = true,
     PosXScale = 1,
@@ -176,6 +179,7 @@ local function saveHitboxConfig()
             ReachDownMouseBtnName = Config.ReachDownMouseBtn and Config.ReachDownMouseBtn.Name or nil,
             SpikePowerEnabled = Config.SpikePowerEnabled,
             SpikePowerValue = Config.SpikePowerValue,
+            InfTSHBarEnabled = Config.InfTSHBarEnabled,
             MenuVisible = Config.MenuVisible,
             PosXScale = Config.PosXScale,
             PosXOffset = Config.PosXOffset,
@@ -220,6 +224,7 @@ local function loadHitboxConfig()
         if type(data.FreeShiftLockEnabled) == "boolean" then Config.FreeShiftLockEnabled = data.FreeShiftLockEnabled end
         if type(data.SpikePowerEnabled) == "boolean" then Config.SpikePowerEnabled = data.SpikePowerEnabled end
         if type(data.SpikePowerValue) == "number" then Config.SpikePowerValue = math.clamp(data.SpikePowerValue, 0, 100) end
+        if type(data.InfTSHBarEnabled) == "boolean" then Config.InfTSHBarEnabled = data.InfTSHBarEnabled end
         if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
         if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
         if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
@@ -281,6 +286,8 @@ local HandlersMod = nil
 local GameControllerMod = nil
 local MouseLockControllerMod = nil
 local BallControllerMod = nil
+local SpecialControllerMod = nil
+local SpecialMoveMod = nil
 local BallClassMod = nil
 local KnitMod = nil
 local SoundTool = nil
@@ -363,6 +370,10 @@ pcall(function()
             if okIC and icCtrl then
                 InterfaceControllerMod = icCtrl
             end
+            local okSC, scCtrl = pcall(withNormalIdentity, KnitMod.GetController, "SpecialController")
+            if okSC and scCtrl then
+                SpecialControllerMod = scCtrl
+            end
         end
         if KnitMod and type(KnitMod.GetService) == "function" then
             local okBS, bsSvc = pcall(withNormalIdentity, KnitMod.GetService, "BallService")
@@ -382,6 +393,11 @@ pcall(function()
         and ReplicatedFirst.Controllers:FindFirstChild("BallController")
     if bcFolder and bcFolder:FindFirstChild("Ball") then
         BallClassMod = requireSafe(bcFolder.Ball)
+    end
+    local scFolder = ReplicatedFirst:FindFirstChild("Controllers")
+        and ReplicatedFirst.Controllers:FindFirstChild("SpecialController")
+    if scFolder and scFolder:FindFirstChild("Move") then
+        SpecialMoveMod = requireSafe(scFolder.Move)
     end
 end)
 
@@ -926,9 +942,120 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeAndReset) == "function" then
     end
 end
 
+-- ============================================================================
+-- 4C. INF TSH BAR (Always keeps Timeskip Shoyo / Charge Special bar at 100% max)
+-- ============================================================================
+local OriginalSpecialAngleBetween = SpecialMoveMod and SpecialMoveMod.angleBetween
+local OriginalSpecialGetDirection = SpecialMoveMod and SpecialMoveMod.getDirection
+local OriginalSpecialDebounceSprings = SpecialControllerMod and SpecialControllerMod.DebounceSprings
+local OriginalSpecialBindToMovement = SpecialControllerMod and SpecialControllerMod.BindToMovement
+
+local function isChargeTypeSpecialActive()
+    if not Config.InfTSHBarEnabled then
+        return false
+    end
+    local ok, isCharge = pcall(function()
+        if SpecialControllerMod and type(SpecialControllerMod.Special) == "function" then
+            local sp = withNormalIdentity(SpecialControllerMod.Special)
+            if type(sp) == "table" then
+                if sp.Type == "Charge" or tostring(sp.Id or ""):find("TimeskipShoyo") then
+                    return true
+                end
+            end
+        end
+        local attrSpec = LocalPlayer:GetAttribute("Gameplay_Special") or LocalPlayer:GetAttribute("Gameplay_Style")
+        if type(attrSpec) == "string" and attrSpec:find("TimeskipShoyo") then
+            return true
+        end
+        return false
+    end)
+    return (ok and isCharge == true) or Config.InfTSHBarEnabled
+end
+
+local function forceMaxTSHChargeState()
+    if not Config.InfTSHBarEnabled or not SpecialControllerMod then
+        return
+    end
+    pcall(function()
+        withNormalIdentity(function()
+            local sp = type(SpecialControllerMod.Special) == "function" and SpecialControllerMod.Special() or nil
+            if type(sp) == "table" and sp.Type ~= "Charge" and not tostring(sp.Id or ""):find("TimeskipShoyo") then
+                return
+            end
+            SpecialControllerMod.Debounce = false
+            if type(SpecialControllerMod.Charge) == "function" then
+                if SpecialControllerMod.Charge() ~= 1 then
+                    SpecialControllerMod.Charge(1)
+                end
+            end
+            if type(SpecialControllerMod.ChargeSpring) == "function" then
+                if SpecialControllerMod.ChargeSpring() ~= 1 then
+                    SpecialControllerMod.ChargeSpring(1)
+                end
+            end
+        end)
+    end)
+end
+
+if SpecialMoveMod and type(OriginalSpecialAngleBetween) == "function" then
+    SpecialMoveMod.angleBetween = function(v1, v2, ...)
+        if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
+            return 0
+        end
+        return withNormalIdentity(OriginalSpecialAngleBetween, v1, v2, ...)
+    end
+end
+
+if SpecialMoveMod and type(OriginalSpecialGetDirection) == "function" then
+    SpecialMoveMod.getDirection = function(vec, ...)
+        local dir = withNormalIdentity(OriginalSpecialGetDirection, vec, ...)
+        if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
+            if not dir then
+                dir = (SpecialMoveMod.Direction and SpecialMoveMod.Direction.Forward) or "Forward"
+            end
+            -- Sync SpecialController.Direction (v7) to match the current movement direction immediately
+            -- so `v33 == v7()` is ALWAYS true even when switching between W/A/S/D or turning 180 degrees!
+            pcall(function()
+                if SpecialControllerMod and type(SpecialControllerMod.Direction) == "function" then
+                    if SpecialControllerMod.Direction() ~= dir then
+                        SpecialControllerMod.Direction(dir)
+                    end
+                end
+            end)
+        end
+        return dir
+    end
+end
+
+if SpecialControllerMod and type(OriginalSpecialDebounceSprings) == "function" then
+    SpecialControllerMod.DebounceSprings = function(self, ...)
+        if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
+            self.Debounce = false
+            forceMaxTSHChargeState()
+            return
+        end
+        return withNormalIdentity(OriginalSpecialDebounceSprings, self, ...)
+    end
+end
+
+table.insert(Connections, RunService.RenderStepped:Connect(function()
+    if Config.InfTSHBarEnabled then
+        forceMaxTSHChargeState()
+    end
+end))
+table.insert(Connections, RunService.Heartbeat:Connect(function()
+    if Config.InfTSHBarEnabled then
+        forceMaxTSHChargeState()
+    end
+end))
+
 local OriginalGetSpecialChargeSpringed = StyleSpecialMod and StyleSpecialMod.getSpecialChargeSpringed
 if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
     StyleSpecialMod.getSpecialChargeSpringed = function(...)
+        if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
+            forceMaxTSHChargeState()
+            return 1.0
+        end
         local origSpecialCharge = withNormalIdentity(OriginalGetSpecialChargeSpringed, ...)
         local curMove = (OrchestratorMod and OrchestratorMod._activeContext and OrchestratorMod._activeContext.Move)
             or (HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove)
@@ -1055,6 +1182,11 @@ end
 if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
     BallServiceMod.Interact = function(self, payload, ...)
         if type(payload) == "table" and type(payload.Move) == "string" then
+            if Config.InfTSHBarEnabled and payload.Move == "Spike" and isChargeTypeSpecialActive() then
+                payload = table.clone(payload)
+                payload.SpecialCharge = 1.0
+                payload.ClientCanRunSpecial = true
+            end
             local enabled, pct = getMovePowerPct(payload.Move)
             if enabled and pct > 0 then
                 payload = table.clone(payload)
@@ -3235,6 +3367,21 @@ UtilSection:AddButton({
 })
 
 PowerSection:AddToggle({
+    text = "Inf TSH Bar",
+    flag = "vbl_inf_tsh_bar",
+    state = Config.InfTSHBarEnabled,
+    callback = function(bool)
+        Config.InfTSHBarEnabled = bool
+        if bool then
+            forceMaxTSHChargeState()
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+PowerSection:AddToggle({
     text = "Enable Spike Power",
     flag = "vbl_pwr_spike_enabled",
     state = Config.SpikePowerEnabled,
@@ -3374,6 +3521,15 @@ _G.YDX_VBL_HitboxCleanup = function()
     end
     if StyleSpecialMod and OriginalGetSpecialChargeSpringed then
         StyleSpecialMod.getSpecialChargeSpringed = OriginalGetSpecialChargeSpringed
+    end
+    if SpecialMoveMod and OriginalSpecialAngleBetween then
+        SpecialMoveMod.angleBetween = OriginalSpecialAngleBetween
+    end
+    if SpecialMoveMod and OriginalSpecialGetDirection then
+        SpecialMoveMod.getDirection = OriginalSpecialGetDirection
+    end
+    if SpecialControllerMod and OriginalSpecialDebounceSprings then
+        SpecialControllerMod.DebounceSprings = OriginalSpecialDebounceSprings
     end
     if DoMoveGameMod and OriginalGetPowerAndReset then
         DoMoveGameMod.getPowerAndReset = OriginalGetPowerAndReset
