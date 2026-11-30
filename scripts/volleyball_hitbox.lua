@@ -905,12 +905,33 @@ local function computeControlledDirections(moveName, pct, origMoveDir, origTiltD
     return newMoveDir, newTiltDir
 end
 
+local OrigHooks = {
+    WiringPower = WiringMod and WiringMod.power,
+    TossGetCharge = RegistryTossMod and RegistryTossMod.getSpecialChargeAndReset,
+    GameServiceServe = GameServiceMod and GameServiceMod.Serve,
+    GetSpecialChargeAndReset = StyleSpecialMod and StyleSpecialMod.getSpecialChargeAndReset,
+    GetSpecialChargeSpringed = StyleSpecialMod and StyleSpecialMod.getSpecialChargeSpringed,
+    SpecialAngleBetween = SpecialMoveMod and SpecialMoveMod.angleBetween,
+    SpecialGetDirection = SpecialMoveMod and SpecialMoveMod.getDirection,
+    SpecialDebounceSprings = SpecialControllerMod and SpecialControllerMod.DebounceSprings,
+    SamuraiGetBankedCharge = SamuraiUtilityMod and SamuraiUtilityMod.getBankedCharge,
+    SamuraiComputeHeldCharge = SamuraiUtilityMod and SamuraiUtilityMod.computeHeldSpecialCharge,
+    SamuraiEndCharge = SamuraiUtilityMod and SamuraiUtilityMod.endCharge,
+    SamuraiCustomUXGetCharge = SamuraiCustomUXMod and SamuraiCustomUXMod.getSpecialCharge,
+    GetPowerAndReset = DoMoveGameMod and DoMoveGameMod.getPowerAndReset,
+    StateGet = StateMod and StateMod.get,
+    OrchestratorPrepare = OrchestratorMod and OrchestratorMod.prepare,
+    OrchestratorBuildContext = OrchestratorMod and OrchestratorMod.buildContext,
+    BallServiceInteract = BallServiceMod and BallServiceMod.Interact,
+    BallServiceCreateHitbox = BallServiceMod and BallServiceMod.CreateHitbox,
+    BallClassUpdate = BallClassMod and BallClassMod.Update,
+}
+
 -- Hook Wiring.power, Registry_Toss.getSpecialChargeAndReset, Registry_Toss.executeToss, and GameService:Serve
 -- so Spike Power ALSO boosts your Serve power (Forca do Saque)!
-local OriginalWiringPower = WiringMod and WiringMod.power
-if WiringMod and type(OriginalWiringPower) == "function" then
+if WiringMod and type(OrigHooks.WiringPower) == "function" then
     WiringMod.power = function(...)
-        local rawPwr = withNormalIdentity(OriginalWiringPower, ...)
+        local rawPwr = withNormalIdentity(OrigHooks.WiringPower, ...)
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
             return computeBoostedServePower(rawPwr, pct)
@@ -919,10 +940,9 @@ if WiringMod and type(OriginalWiringPower) == "function" then
     end
 end
 
-local OriginalTossGetCharge = RegistryTossMod and RegistryTossMod.getSpecialChargeAndReset
-if RegistryTossMod and type(OriginalTossGetCharge) == "function" then
+if RegistryTossMod and type(OrigHooks.TossGetCharge) == "function" then
     RegistryTossMod.getSpecialChargeAndReset = function(...)
-        local rawPwr = withNormalIdentity(OriginalTossGetCharge, ...)
+        local rawPwr = withNormalIdentity(OrigHooks.TossGetCharge, ...)
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
             return computeBoostedServePower(rawPwr, pct)
@@ -931,8 +951,7 @@ if RegistryTossMod and type(OriginalTossGetCharge) == "function" then
     end
 end
 
-local OriginalGameServiceServe = GameServiceMod and GameServiceMod.Serve
-if GameServiceMod and type(OriginalGameServiceServe) == "function" then
+if GameServiceMod and type(OrigHooks.GameServiceServe) == "function" then
     GameServiceMod.Serve = function(self, tossDir, servePower, ...)
         if type(servePower) == "number" then
             if Config.SpikePowerEnabled then
@@ -940,15 +959,14 @@ if GameServiceMod and type(OriginalGameServiceServe) == "function" then
                 servePower = computeBoostedServePower(servePower, pct)
             end
         end
-        return withNormalIdentity(OriginalGameServiceServe, self, tossDir, servePower, ...)
+        return withNormalIdentity(OrigHooks.GameServiceServe, self, tossDir, servePower, ...)
     end
 end
 
 -- Hook StyleSpecial.getSpecialChargeAndReset & getSpecialChargeSpringed so the active move BOOSTS charge upward (never reduces!)
-local OriginalGetSpecialChargeAndReset = StyleSpecialMod and StyleSpecialMod.getSpecialChargeAndReset
-if StyleSpecialMod and type(OriginalGetSpecialChargeAndReset) == "function" then
+if StyleSpecialMod and type(OrigHooks.GetSpecialChargeAndReset) == "function" then
     StyleSpecialMod.getSpecialChargeAndReset = function(...)
-        local origCharge = withNormalIdentity(OriginalGetSpecialChargeAndReset, ...)
+        local origCharge = withNormalIdentity(OrigHooks.GetSpecialChargeAndReset, ...)
         local curMove = HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove
         if type(curMove) == "string" then
             local enabled, pct = getMovePowerPct(curMove)
@@ -963,15 +981,6 @@ end
 -- ============================================================================
 -- 4C. INF TSH BAR & INF RONIN KATANA
 -- ============================================================================
-local OriginalSpecialAngleBetween = SpecialMoveMod and SpecialMoveMod.angleBetween
-local OriginalSpecialGetDirection = SpecialMoveMod and SpecialMoveMod.getDirection
-local OriginalSpecialDebounceSprings = SpecialControllerMod and SpecialControllerMod.DebounceSprings
-local OriginalSpecialBindToMovement = SpecialControllerMod and SpecialControllerMod.BindToMovement
-local OriginalSamuraiGetBankedCharge = SamuraiUtilityMod and SamuraiUtilityMod.getBankedCharge
-local OriginalSamuraiComputeHeldCharge = SamuraiUtilityMod and SamuraiUtilityMod.computeHeldSpecialCharge
-local OriginalSamuraiEndCharge = SamuraiUtilityMod and SamuraiUtilityMod.endCharge
-local OriginalSamuraiCustomUXGetCharge = SamuraiCustomUXMod and SamuraiCustomUXMod.getSpecialCharge
-
 local function isChargeTypeSpecialActive()
     if not Config.InfTSHBarEnabled then
         return false
@@ -1077,61 +1086,59 @@ local function forceMaxRoninKatanaState()
 end
 
 if SamuraiUtilityMod then
-    if type(OriginalSamuraiGetBankedCharge) == "function" then
+    if type(OrigHooks.SamuraiGetBankedCharge) == "function" then
         SamuraiUtilityMod.getBankedCharge = function(plr, ...)
             if Config.InfRoninKatanaEnabled and (plr == nil or plr == LocalPlayer) then
                 return 1.0
             end
-            return withNormalIdentity(OriginalSamuraiGetBankedCharge, plr, ...)
+            return withNormalIdentity(OrigHooks.SamuraiGetBankedCharge, plr, ...)
         end
     end
-    if type(OriginalSamuraiComputeHeldCharge) == "function" then
+    if type(OrigHooks.SamuraiComputeHeldCharge) == "function" then
         SamuraiUtilityMod.computeHeldSpecialCharge = function(plr, holdDur, ...)
             if Config.InfRoninKatanaEnabled and (plr == nil or plr == LocalPlayer) then
                 return 1.0
             end
-            return withNormalIdentity(OriginalSamuraiComputeHeldCharge, plr, holdDur, ...)
+            return withNormalIdentity(OrigHooks.SamuraiComputeHeldCharge, plr, holdDur, ...)
         end
     end
-    if type(OriginalSamuraiEndCharge) == "function" then
+    if type(OrigHooks.SamuraiEndCharge) == "function" then
         SamuraiUtilityMod.endCharge = function(plr, ...)
             if Config.InfRoninKatanaEnabled and (plr == nil or plr == LocalPlayer) then
-                local origCharge, origHold = withNormalIdentity(OriginalSamuraiEndCharge, plr, ...)
+                local origCharge, origHold = withNormalIdentity(OrigHooks.SamuraiEndCharge, plr, ...)
                 return 1.0, math.max(tonumber(origHold) or 0, 0.65)
             end
-            return withNormalIdentity(OriginalSamuraiEndCharge, plr, ...)
+            return withNormalIdentity(OrigHooks.SamuraiEndCharge, plr, ...)
         end
     end
 end
 
-if SamuraiCustomUXMod and type(OriginalSamuraiCustomUXGetCharge) == "function" then
+if SamuraiCustomUXMod and type(OrigHooks.SamuraiCustomUXGetCharge) == "function" then
     SamuraiCustomUXMod.getSpecialCharge = function(...)
         if Config.InfRoninKatanaEnabled then
             forceMaxRoninKatanaState()
             return 1.0
         end
-        return withNormalIdentity(OriginalSamuraiCustomUXGetCharge, ...)
+        return withNormalIdentity(OrigHooks.SamuraiCustomUXGetCharge, ...)
     end
 end
 
-if SpecialMoveMod and type(OriginalSpecialAngleBetween) == "function" then
+if SpecialMoveMod and type(OrigHooks.SpecialAngleBetween) == "function" then
     SpecialMoveMod.angleBetween = function(v1, v2, ...)
         if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
             return 0
         end
-        return withNormalIdentity(OriginalSpecialAngleBetween, v1, v2, ...)
+        return withNormalIdentity(OrigHooks.SpecialAngleBetween, v1, v2, ...)
     end
 end
 
-if SpecialMoveMod and type(OriginalSpecialGetDirection) == "function" then
+if SpecialMoveMod and type(OrigHooks.SpecialGetDirection) == "function" then
     SpecialMoveMod.getDirection = function(vec, ...)
-        local dir = withNormalIdentity(OriginalSpecialGetDirection, vec, ...)
+        local dir = withNormalIdentity(OrigHooks.SpecialGetDirection, vec, ...)
         if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
             if not dir then
                 dir = (SpecialMoveMod.Direction and SpecialMoveMod.Direction.Forward) or "Forward"
             end
-            -- Sync SpecialController.Direction (v7) to match the current movement direction immediately
-            -- so `v33 == v7()` is ALWAYS true even when switching between W/A/S/D or turning 180 degrees!
             pcall(function()
                 if SpecialControllerMod and type(SpecialControllerMod.Direction) == "function" then
                     if SpecialControllerMod.Direction() ~= dir then
@@ -1144,7 +1151,7 @@ if SpecialMoveMod and type(OriginalSpecialGetDirection) == "function" then
     end
 end
 
-if SpecialControllerMod and type(OriginalSpecialDebounceSprings) == "function" then
+if SpecialControllerMod and type(OrigHooks.SpecialDebounceSprings) == "function" then
     SpecialControllerMod.DebounceSprings = function(self, ...)
         if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
             self.Debounce = false
@@ -1156,7 +1163,7 @@ if SpecialControllerMod and type(OriginalSpecialDebounceSprings) == "function" t
             forceMaxRoninKatanaState()
             return
         end
-        return withNormalIdentity(OriginalSpecialDebounceSprings, self, ...)
+        return withNormalIdentity(OrigHooks.SpecialDebounceSprings, self, ...)
     end
 end
 
@@ -1177,8 +1184,7 @@ table.insert(Connections, RunService.Heartbeat:Connect(function()
     end
 end))
 
-local OriginalGetSpecialChargeSpringed = StyleSpecialMod and StyleSpecialMod.getSpecialChargeSpringed
-if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
+if StyleSpecialMod and type(OrigHooks.GetSpecialChargeSpringed) == "function" then
     StyleSpecialMod.getSpecialChargeSpringed = function(...)
         if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
             forceMaxTSHChargeState()
@@ -1188,7 +1194,7 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
             forceMaxRoninKatanaState()
             return 1.0
         end
-        local origSpecialCharge = withNormalIdentity(OriginalGetSpecialChargeSpringed, ...)
+        local origSpecialCharge = withNormalIdentity(OrigHooks.GetSpecialChargeSpringed, ...)
         local curMove = (OrchestratorMod and OrchestratorMod._activeContext and OrchestratorMod._activeContext.Move)
             or (HandlersMod and HandlersMod.Values and HandlersMod.Values.CurrentMove)
         if type(curMove) == "string" then
@@ -1203,10 +1209,9 @@ if StyleSpecialMod and type(OriginalGetSpecialChargeSpringed) == "function" then
 end
 
 -- Hook DoMove.Game.getPowerAndReset so ServeSpike always gets boosted serve power on top of your toss timing
-local OriginalGetPowerAndReset = DoMoveGameMod and DoMoveGameMod.getPowerAndReset
-if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
+if DoMoveGameMod and type(OrigHooks.GetPowerAndReset) == "function" then
     DoMoveGameMod.getPowerAndReset = function(...)
-        local origPwr = withNormalIdentity(OriginalGetPowerAndReset, ...)
+        local origPwr = withNormalIdentity(OrigHooks.GetPowerAndReset, ...)
         if origPwr ~= nil then
             if Config.SpikePowerEnabled then
                 local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
@@ -1217,10 +1222,9 @@ if DoMoveGameMod and type(OriginalGetPowerAndReset) == "function" then
     end
 end
 
-local OriginalStateGet = StateMod and StateMod.get
-if StateMod and type(OriginalStateGet) == "function" then
+if StateMod and type(OrigHooks.StateGet) == "function" then
     StateMod.get = function(inst, category, key, defaultVal, ...)
-        local res = withNormalIdentity(OriginalStateGet, inst, category, key, defaultVal, ...)
+        local res = withNormalIdentity(OrigHooks.StateGet, inst, category, key, defaultVal, ...)
         if inst == LocalPlayer and category == (StateMod.Id and StateMod.Id.Multiplier or "Multiplier") and type(key) == "string" then
             local baseVal = BasePlayerMultipliers[key] or (type(res) == "number" and res < 10 and res) or (type(defaultVal) == "number" and defaultVal) or 1.0
             return getBoostedMultiplierValue(key, baseVal)
@@ -1229,10 +1233,9 @@ if StateMod and type(OriginalStateGet) == "function" then
     end
 end
 
-local OriginalOrchestratorPrepare = OrchestratorMod and OrchestratorMod.prepare
-if OrchestratorMod and type(OriginalOrchestratorPrepare) == "function" then
+if OrchestratorMod and type(OrigHooks.OrchestratorPrepare) == "function" then
     OrchestratorMod.prepare = function(actionData, ...)
-        local okPrep, chargeVal, powerVal = withNormalIdentity(OriginalOrchestratorPrepare, actionData, ...)
+        local okPrep, chargeVal, powerVal = withNormalIdentity(OrigHooks.OrchestratorPrepare, actionData, ...)
         if okPrep and type(actionData) == "table" and type(actionData.ActionName) == "string" then
             local enabled, pct = getMovePowerPct(actionData.ActionName)
             if enabled and pct > 0 then
@@ -1246,8 +1249,7 @@ if OrchestratorMod and type(OriginalOrchestratorPrepare) == "function" then
     end
 end
 
-local OriginalOrchestratorBuildContext = OrchestratorMod and OrchestratorMod.buildContext
-if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
+if OrchestratorMod and type(OrigHooks.OrchestratorBuildContext) == "function" then
     OrchestratorMod.buildContext = function(actionData, chargeVal, powerVal, ...)
         if type(actionData) == "table" and type(actionData.ActionName) == "string" then
             local enabled, pct = getMovePowerPct(actionData.ActionName)
@@ -1258,7 +1260,7 @@ if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
                 end
             end
         end
-        local ctx = withNormalIdentity(OriginalOrchestratorBuildContext, actionData, chargeVal, powerVal, ...)
+        local ctx = withNormalIdentity(OrigHooks.OrchestratorBuildContext, actionData, chargeVal, powerVal, ...)
         if type(ctx) == "table" and type(ctx.Move) == "string" then
             if Config.InfRoninKatanaEnabled and ctx.Move == "Spike" and isRoninSpecialActive() then
                 ctx.SpecialCharge = 1.0
@@ -1301,10 +1303,7 @@ if OrchestratorMod and type(OriginalOrchestratorBuildContext) == "function" then
     end
 end
 
-local OriginalBallServiceInteract = BallServiceMod and BallServiceMod.Interact
-local OriginalBallServiceCreateHitbox = BallServiceMod and BallServiceMod.CreateHitbox
-
-if BallServiceMod and type(OriginalBallServiceCreateHitbox) == "function" then
+if BallServiceMod and type(OrigHooks.BallServiceCreateHitbox) == "function" then
     BallServiceMod.CreateHitbox = function(self, payload, ...)
         if type(payload) == "table" and type(payload.Move) == "string" then
             local enabled, pct = getMovePowerPct(payload.Move)
@@ -1313,11 +1312,11 @@ if BallServiceMod and type(OriginalBallServiceCreateHitbox) == "function" then
                 payload.Charge = computeBoostedCharge(payload.Charge, pct)
             end
         end
-        return withNormalIdentity(OriginalBallServiceCreateHitbox, self, payload, ...)
+        return withNormalIdentity(OrigHooks.BallServiceCreateHitbox, self, payload, ...)
     end
 end
 
-if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
+if BallServiceMod and type(OrigHooks.BallServiceInteract) == "function" then
     BallServiceMod.Interact = function(self, payload, ...)
         if type(payload) == "table" and type(payload.Move) == "string" then
             if Config.InfTSHBarEnabled and payload.Move == "Spike" and isChargeTypeSpecialActive() then
@@ -1365,7 +1364,7 @@ if BallServiceMod and type(OriginalBallServiceInteract) == "function" then
                 end
             end
         end
-        return withNormalIdentity(OriginalBallServiceInteract, self, payload, ...)
+        return withNormalIdentity(OrigHooks.BallServiceInteract, self, payload, ...)
     end
 end
 
@@ -1391,8 +1390,7 @@ if BallServiceMod and type(BallServiceMod.Interact) == "function" then
     end
 end
 
-local OriginalBallClassUpdate = BallClassMod and BallClassMod.Update
-if BallClassMod and type(OriginalBallClassUpdate) == "function" then
+if BallClassMod and type(OrigHooks.BallClassUpdate) == "function" then
     BallClassMod.Update = function(ballObj, newCF, newVel, ...)
         if typeof(newVel) == "Vector3" and (os.clock() - lastLocalHitTimestamp) < 0.35 and lastLocalHitMove then
             local enabled, pct = getMovePowerPct(lastLocalHitMove)
@@ -1401,7 +1399,7 @@ if BallClassMod and type(OriginalBallClassUpdate) == "function" then
                 newVel = newVel * velBoost
             end
         end
-        return withNormalIdentity(OriginalBallClassUpdate, ballObj, newCF, newVel, ...)
+        return withNormalIdentity(OrigHooks.BallClassUpdate, ballObj, newCF, newVel, ...)
     end
 end
 
@@ -3664,64 +3662,64 @@ _G.YDX_VBL_HitboxCleanup = function()
     if PhysicsMod and OriginalCanInteract then
         PhysicsMod.canInteract = OriginalCanInteract
     end
-    if StateMod and OriginalStateGet then
-        StateMod.get = OriginalStateGet
+    if StateMod and OrigHooks.StateGet then
+        StateMod.get = OrigHooks.StateGet
     end
-    if WiringMod and OriginalWiringPower then
-        WiringMod.power = OriginalWiringPower
+    if WiringMod and OrigHooks.WiringPower then
+        WiringMod.power = OrigHooks.WiringPower
     end
-    if RegistryTossMod and OriginalTossGetCharge then
-        RegistryTossMod.getSpecialChargeAndReset = OriginalTossGetCharge
+    if RegistryTossMod and OrigHooks.TossGetCharge then
+        RegistryTossMod.getSpecialChargeAndReset = OrigHooks.TossGetCharge
     end
-    if GameServiceMod and OriginalGameServiceServe then
-        GameServiceMod.Serve = OriginalGameServiceServe
+    if GameServiceMod and OrigHooks.GameServiceServe then
+        GameServiceMod.Serve = OrigHooks.GameServiceServe
     end
-    if StyleSpecialMod and OriginalGetSpecialChargeAndReset then
-        StyleSpecialMod.getSpecialChargeAndReset = OriginalGetSpecialChargeAndReset
+    if StyleSpecialMod and OrigHooks.GetSpecialChargeAndReset then
+        StyleSpecialMod.getSpecialChargeAndReset = OrigHooks.GetSpecialChargeAndReset
     end
-    if StyleSpecialMod and OriginalGetSpecialChargeSpringed then
-        StyleSpecialMod.getSpecialChargeSpringed = OriginalGetSpecialChargeSpringed
+    if StyleSpecialMod and OrigHooks.GetSpecialChargeSpringed then
+        StyleSpecialMod.getSpecialChargeSpringed = OrigHooks.GetSpecialChargeSpringed
     end
-    if SpecialMoveMod and OriginalSpecialAngleBetween then
-        SpecialMoveMod.angleBetween = OriginalSpecialAngleBetween
+    if SpecialMoveMod and OrigHooks.SpecialAngleBetween then
+        SpecialMoveMod.angleBetween = OrigHooks.SpecialAngleBetween
     end
-    if SpecialMoveMod and OriginalSpecialGetDirection then
-        SpecialMoveMod.getDirection = OriginalSpecialGetDirection
+    if SpecialMoveMod and OrigHooks.SpecialGetDirection then
+        SpecialMoveMod.getDirection = OrigHooks.SpecialGetDirection
     end
-    if SpecialControllerMod and OriginalSpecialDebounceSprings then
-        SpecialControllerMod.DebounceSprings = OriginalSpecialDebounceSprings
+    if SpecialControllerMod and OrigHooks.SpecialDebounceSprings then
+        SpecialControllerMod.DebounceSprings = OrigHooks.SpecialDebounceSprings
     end
     if SamuraiUtilityMod then
-        if OriginalSamuraiGetBankedCharge then
-            SamuraiUtilityMod.getBankedCharge = OriginalSamuraiGetBankedCharge
+        if OrigHooks.SamuraiGetBankedCharge then
+            SamuraiUtilityMod.getBankedCharge = OrigHooks.SamuraiGetBankedCharge
         end
-        if OriginalSamuraiComputeHeldCharge then
-            SamuraiUtilityMod.computeHeldSpecialCharge = OriginalSamuraiComputeHeldCharge
+        if OrigHooks.SamuraiComputeHeldCharge then
+            SamuraiUtilityMod.computeHeldSpecialCharge = OrigHooks.SamuraiComputeHeldCharge
         end
-        if OriginalSamuraiEndCharge then
-            SamuraiUtilityMod.endCharge = OriginalSamuraiEndCharge
+        if OrigHooks.SamuraiEndCharge then
+            SamuraiUtilityMod.endCharge = OrigHooks.SamuraiEndCharge
         end
     end
-    if SamuraiCustomUXMod and OriginalSamuraiCustomUXGetCharge then
-        SamuraiCustomUXMod.getSpecialCharge = OriginalSamuraiCustomUXGetCharge
+    if SamuraiCustomUXMod and OrigHooks.SamuraiCustomUXGetCharge then
+        SamuraiCustomUXMod.getSpecialCharge = OrigHooks.SamuraiCustomUXGetCharge
     end
-    if DoMoveGameMod and OriginalGetPowerAndReset then
-        DoMoveGameMod.getPowerAndReset = OriginalGetPowerAndReset
+    if DoMoveGameMod and OrigHooks.GetPowerAndReset then
+        DoMoveGameMod.getPowerAndReset = OrigHooks.GetPowerAndReset
     end
-    if OrchestratorMod and OriginalOrchestratorPrepare then
-        OrchestratorMod.prepare = OriginalOrchestratorPrepare
+    if OrchestratorMod and OrigHooks.OrchestratorPrepare then
+        OrchestratorMod.prepare = OrigHooks.OrchestratorPrepare
     end
-    if OrchestratorMod and OriginalOrchestratorBuildContext then
-        OrchestratorMod.buildContext = OriginalOrchestratorBuildContext
+    if OrchestratorMod and OrigHooks.OrchestratorBuildContext then
+        OrchestratorMod.buildContext = OrigHooks.OrchestratorBuildContext
     end
-    if BallServiceMod and OriginalBallServiceCreateHitbox then
-        BallServiceMod.CreateHitbox = OriginalBallServiceCreateHitbox
+    if BallServiceMod and OrigHooks.BallServiceCreateHitbox then
+        BallServiceMod.CreateHitbox = OrigHooks.BallServiceCreateHitbox
     end
-    if BallServiceMod and OriginalBallServiceInteract then
-        BallServiceMod.Interact = OriginalBallServiceInteract
+    if BallServiceMod and OrigHooks.BallServiceInteract then
+        BallServiceMod.Interact = OrigHooks.BallServiceInteract
     end
-    if BallClassMod and OriginalBallClassUpdate then
-        BallClassMod.Update = OriginalBallClassUpdate
+    if BallClassMod and OrigHooks.BallClassUpdate then
+        BallClassMod.Update = OrigHooks.BallClassUpdate
     end
     pcall(function()
         isApplyingPowerMultipliers = true
