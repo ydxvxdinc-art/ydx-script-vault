@@ -1009,3 +1009,72 @@ genv._SubwayLiveSplitCleanup = function()
         state.gui = nil
     end
 end
+
+-- ============================================================================
+-- [Q] Toggle: Block Coin Collection (Coins stay visible, cannot be picked up)
+-- ============================================================================
+do
+    local Workspace = game:GetService("Workspace")
+    local noCoinLockEnabled = false
+    local modifiedCoinParts = {} -- [BasePart] = originalCanTouch
+
+    local function isCoinPart(inst)
+        if not inst or not inst:IsA("BasePart") then
+            return false
+        end
+        local n = inst.Name:lower()
+        if n:find("coin", 1, true) then
+            return true
+        end
+        local p = inst.Parent
+        if p and p.Name:lower():find("coin", 1, true) then
+            return true
+        end
+        return false
+    end
+
+    local function applyNoCoinToPart(inst)
+        if not noCoinLockEnabled then return end
+        if isCoinPart(inst) then
+            if modifiedCoinParts[inst] == nil then
+                modifiedCoinParts[inst] = inst.CanTouch
+            end
+            inst.CanTouch = false
+        end
+    end
+
+    local function setNoCoinLock(enabled)
+        noCoinLockEnabled = enabled
+        if enabled then
+            for _, inst in ipairs(Workspace:GetDescendants()) do
+                applyNoCoinToPart(inst)
+            end
+            if modeTag and modeTag.Text == "" then
+                modeTag.Text = "NO-COIN LOCK"
+            end
+        else
+            for part, origCanTouch in pairs(modifiedCoinParts) do
+                if part and part.Parent then
+                    pcall(function() part.CanTouch = origCanTouch end)
+                end
+            end
+            table.clear(modifiedCoinParts)
+            if modeTag and modeTag.Text == "NO-COIN LOCK" then
+                modeTag.Text = ""
+            end
+        end
+    end
+
+    table.insert(state.connections, Workspace.DescendantAdded:Connect(function(inst)
+        if noCoinLockEnabled then
+            applyNoCoinToPart(inst)
+        end
+    end))
+
+    table.insert(state.connections, UserInputService.InputBegan:Connect(function(input, gp)
+        if gp or UserInputService:GetFocusedTextBox() then return end
+        if input.KeyCode == Enum.KeyCode.Q then
+            setNoCoinLock(not noCoinLockEnabled)
+        end
+    end))
+end
