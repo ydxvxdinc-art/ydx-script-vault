@@ -1329,25 +1329,34 @@ local isInitializingUI = true
 local library = nil
 
 pcall(function()
-    local libSrc = nil
-    local urls = {
-        "https://pastefy.app/hmlJxCKY/raw",
-        "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/ydxhooklib.lua",
-        "https://ydx-script-vault.pages.dev/ydxhooklib.lua",
-    }
-    for _, url in ipairs(urls) do
-        local ok, res = pcall(function()
-            return game:HttpGet(url)
-        end)
-        if ok and type(res) == "string" and #res > 1000 then
-            libSrc = res
-            break
+    local libSrc = _G.__YDX_HOOKLIB_SRC
+    if (type(libSrc) ~= "string" or #libSrc < 1000) and type(readfile) == "function" and type(isfile) == "function" and isfile("ydxhooklib_cache.lua") then
+        libSrc = readfile("ydxhooklib_cache.lua")
+    end
+    if type(libSrc) ~= "string" or #libSrc < 1000 then
+        local urls = {
+            "https://pastefy.app/hmlJxCKY/raw",
+            "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/ydxhooklib.lua",
+            "https://ydx-script-vault.pages.dev/ydxhooklib.lua",
+        }
+        for _, url in ipairs(urls) do
+            local ok, res = pcall(function()
+                return game:HttpGet(url)
+            end)
+            if ok and type(res) == "string" and #res > 1000 then
+                libSrc = res
+                break
+            end
         end
     end
-    if not libSrc and type(readfile) == "function" and type(isfile) == "function" and isfile("ydxhooklib.lua") then
+    if (type(libSrc) ~= "string" or #libSrc < 1000) and type(readfile) == "function" and type(isfile) == "function" and isfile("ydxhooklib.lua") then
         libSrc = readfile("ydxhooklib.lua")
     end
-    if libSrc then
+    if type(libSrc) == "string" and #libSrc >= 1000 then
+        _G.__YDX_HOOKLIB_SRC = libSrc
+        if type(writefile) == "function" then
+            pcall(writefile, "ydxhooklib_cache.lua", libSrc)
+        end
         library = loadstring(libSrc)()
     end
 end)
