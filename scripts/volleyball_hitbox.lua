@@ -2645,12 +2645,19 @@ end
 
 local isInitializingUI = true
 
-local YDXHOOK_PASTE_URL = "https://pastefy.app/hmlJxCKY/raw?v=" .. tostring(os.time())
-local YDXHOOK_RAW_URL = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua?v=" .. tostring(os.time())
-local ydxLibSource = nil
-pcall(function()
-    ydxLibSource = game:HttpGet(YDXHOOK_PASTE_URL)
-end)
+local YDXHOOK_PASTE_URL = "https://pastefy.app/hmlJxCKY/raw"
+local YDXHOOK_RAW_URL = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua"
+local ydxLibSource = _G.__YDX_HOOKLIB_SRC
+if (type(ydxLibSource) ~= "string" or #ydxLibSource < 1000) and type(isfile) == "function" and type(readfile) == "function" and isfile("ydxhooklib_cache.lua") then
+    pcall(function()
+        ydxLibSource = readfile("ydxhooklib_cache.lua")
+    end)
+end
+if type(ydxLibSource) ~= "string" or #ydxLibSource < 1000 then
+    pcall(function()
+        ydxLibSource = game:HttpGet(YDXHOOK_PASTE_URL)
+    end)
+end
 if type(ydxLibSource) ~= "string" or #ydxLibSource < 1000 then
     pcall(function()
         ydxLibSource = game:HttpGet(YDXHOOK_RAW_URL)
@@ -2660,6 +2667,12 @@ if (type(ydxLibSource) ~= "string" or #ydxLibSource < 1000) and type(isfile) == 
     pcall(function()
         ydxLibSource = readfile("ydxhooklib.lua")
     end)
+end
+if type(ydxLibSource) == "string" and #ydxLibSource >= 1000 then
+    _G.__YDX_HOOKLIB_SRC = ydxLibSource
+    if type(writefile) == "function" then
+        pcall(writefile, "ydxhooklib_cache.lua", ydxLibSource)
+    end
 end
 
 local library = loadstring(ydxLibSource)({
@@ -4164,22 +4177,21 @@ flushCachedHitbox()
 -- Keep the expander sphere, ball trajectory prediction, player head aim lines, and visual profile spoofs updated every frame
 local lastVisualSpoofTick = 0
 table.insert(Connections, RunService.RenderStepped:Connect(function()
-    for _, ball in ipairs(CollectionService:GetTagged("Ball")) do
-        local part = BallExpanderParts[ball]
-        if not (part and part.Parent) then
-            attachExpanderToBall(ball)
-            part = BallExpanderParts[ball]
-        end
-        if part then
+    for ball, part in pairs(BallExpanderParts) do
+        if ball and ball.Parent and part and part.Parent then
             updateBallExpanderPart(ball, part)
         end
     end
-    updateBallPredictionVisual()
-    updatePlayerHeadAimLines()
+    if Config.BallPredictionEnabled then
+        updateBallPredictionVisual()
+    end
+    if Config.HeadLookDirectionEnabled then
+        updatePlayerHeadAimLines()
+    end
 
     if Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
         local now = os.clock()
-        if (now - lastVisualSpoofTick) > 0.15 then
+        if (now - lastVisualSpoofTick) > 0.25 then
             lastVisualSpoofTick = now
             applyVisualProfileSpoof(false)
         end

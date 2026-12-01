@@ -1141,7 +1141,13 @@ if LapMomentMod and type(OriginalLapMomentShow) == "function" then
     end
 end
 
+local lastInputReportDisable = 0
 local function disableInputReportConnections()
+    local now = os.clock()
+    if (now - lastInputReportDisable) < 3.0 then
+        return
+    end
+    lastInputReportDisable = now
     if type(getconnections) ~= "function" then
         return
     end
@@ -1282,12 +1288,17 @@ local function hideTargetMarker()
     end
 end
 
+local lastPitUpdateTick = 0
 table.insert(Connections, RunService.RenderStepped:Connect(function()
-    if Config.NoPitLimiter then
-        updatePitLaneBypass()
-    end
-    if Config.BypassTrackLimits then
-        enforceTrackLimitsBypass()
+    local now = os.clock()
+    if (now - lastPitUpdateTick) > 0.5 then
+        lastPitUpdateTick = now
+        if Config.NoPitLimiter then
+            updatePitLaneBypass()
+        end
+        if Config.BypassTrackLimits then
+            enforceTrackLimitsBypass()
+        end
     end
 
     if not (Config.AutoDriveEnabled and Config.ShowTargetMarker and ActiveLineState.currentTargetWorld) then
