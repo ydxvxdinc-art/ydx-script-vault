@@ -750,7 +750,7 @@ hoverable(skinBtn, skinScale)
 local statusPill = Instance.new("Frame")
 statusPill.Name = "StatusBar"
 statusPill.Size = UDim2.new(1, -24, 0, 34)
-statusPill.Position = UDim2.fromOffset(12, 134)
+statusPill.Position = UDim2.fromOffset(12, 220)
 statusPill.BackgroundColor3 = Color3.fromRGB(30, 34, 50)
 statusPill.BackgroundTransparency = 0
 statusPill.ZIndex = 3
@@ -5557,10 +5557,10 @@ task.spawn(function()
                             state.zapStage, state.zapSteps = 0, 0
 
                             -- 1. Zero-Misflip Wave-Dash / Horse-Dash Touchdown Stabilizer
-                            -- Only active when descending onto FLAT TURF (never on curved ramps, never during 1st jump hold or active flips!)
+                            -- Only active when descending onto FLAT TURF far from ball (never spams near ball!)
                             local overFlatTurf = math.abs(st.pos.x) < 3720 and math.abs(st.pos.y) < 4720
-                            if overFlatTurf and not st.isFlipping and not st.isJumping and airTime > 0.20
-                                and st.pos.z > 19 and st.pos.z < 66 and vz < -55 and ballDist > 350 and st.rot.up.z > 0.62 then
+                            if overFlatTurf and not st.isFlipping and not st.isJumping and airTime > 0.25
+                                and st.pos.z > 19 and st.pos.z < 56 and vz < -95 and ballDist > 580 and st.rot.up.z > 0.68 then
 
                                 local travelX, travelY, travelM = safeUnit2D(vx, vy, fwd2Dx, fwd2Dy)
                                 local alignDot = travelX * fwd2Dx + travelY * fwd2Dy
@@ -5663,7 +5663,11 @@ task.spawn(function()
                                             and safeUnit((ball.pos - vcreate(0, 0, 22) - st.pos) + velErr * 0.22, toBallDir)
                                             or safeUnit(velErr + shotDir * 115, toBallDir)
 
-                                        outPitch, outYaw, outRoll = orientCarPD(st, guideDir, UP_WORLD)
+                                        local pCmd, yCmd, rCmd = orientCarPD(st, guideDir, UP_WORLD)
+                                        outPitch = pCmd
+                                        outYaw = yCmd
+                                        -- Preserve the neural policy's natural air roll whenever it is actively rolling!
+                                        outRoll = (math.abs(pRoll) > 0.25) and pRoll or rCmd
                                         outThrottle = 1
                                         if not st.isJumping then
                                             outJump = false
