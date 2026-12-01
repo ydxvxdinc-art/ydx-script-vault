@@ -57,14 +57,16 @@ local httpRequest = (syn and syn.request)
     or request
 
 local P2P_RELAYS = {
-    "https://ntfy.hostux.net",
-    "https://ntfy.adminforge.de",
+    "https://ntfy.sh",
     "https://ntfy.envs.net",
-    "https://ntfy.sh"
+    "https://ntfy.adminforge.de",
+    "https://ntfy.hostux.net"
 }
-local rawJobId = tostring(game.JobId ~= "" and game.JobId or (" place_" .. tostring(game.PlaceId))):gsub("[^%w]", "")
+local rawJobId = tostring(game.JobId ~= "" and game.JobId or ("place_" .. tostring(game.PlaceId))):gsub("[^%w]", "")
 local P2P_LEADFEET_TOPIC = "vbl_lf_p2p_v1_" .. rawJobId:sub(1, 24)
 local P2P_LEADFEET_URL = P2P_RELAYS[1] .. "/" .. P2P_LEADFEET_TOPIC
+local handleIncomingVisualP2P = nil
+local hasActiveVisualPeers = false
 
 -- Safe thread identity wrapper (prevents RobloxScript require errors)
 local getIdentity = getthreadidentity or getidentity or getthreadcontext
@@ -1824,20 +1826,28 @@ table.insert(Connections, RunService.Heartbeat:Connect(function(dt)
     end
 end))
 
--- 2. P2P network listener via multi-relay ntfy (guarantees delivery even if a peer slams from very low height where replication is 1 frame)
-if type(httpRequest) == "function" then
+-- 2. P2P network listener via multi-relay ntfy (syncs both Lead Feet FX and Visual Tab P2P profiles across script users!)
+do
+    local startUnix = os.time()
     for idx, relayBase in ipairs(P2P_RELAYS) do
         local relayUrl = relayBase .. "/" .. P2P_LEADFEET_TOPIC
-        local pollInterval = (idx <= 2) and 1.5 or 3.0
+        local pollInterval = (idx <= 2) and 1.5 or 3.2
         task.spawn(function()
-            local sinceParam = "10s"
+            local sinceParam = "10m"
             while _G.__YDX_VBL_HitboxToken == scriptRunToken do
-                local ok, resp = pcall(httpRequest, {
-                    Url = relayUrl .. "/json?poll=1&since=" .. sinceParam,
-                    Method = "GET"
-                })
-                if ok and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 0 then
-                    for line in resp.Body:gmatch("[^\r\n]+") do
+                local ok, rawBody = pcall(function()
+                    if type(httpRequest) == "function" then
+                        local r = httpRequest({
+                            Url = relayUrl .. "/json?poll=1&since=" .. sinceParam,
+                            Method = "GET"
+                        })
+                        return r and r.Body
+                    else
+                        return game:HttpGet(relayUrl .. "/json?poll=1&since=" .. sinceParam)
+                    end
+                end)
+                if ok and type(rawBody) == "string" and #rawBody > 0 then
+                    for line in rawBody:gmatch("[^\r\n]+") do
                         local okLine, env = pcall(function()
                             return HttpService:JSONDecode(line)
                         end)
@@ -1849,14 +1859,24 @@ if type(httpRequest) == "function" then
                                 local okMsg, msgData = pcall(function()
                                     return HttpService:JSONDecode(env.message)
                                 end)
-                                if okMsg and type(msgData) == "table" and msgData.uid and msgData.lfSeq then
+                                if okMsg and type(msgData) == "table" and msgData.uid then
                                     local uidStr = tostring(msgData.uid)
-                                    local seq = tonumber(msgData.lfSeq) or 0
-                                    if uidStr ~= tostring(LocalPlayer.UserId) and seq > (peerLeadFeetLastSeq[uidStr] or 0) then
-                                        peerLeadFeetLastSeq[uidStr] = seq
-                                        local peerPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
-                                        if peerPlayer then
-                                            triggerPeerLeadFeetFX(peerPlayer)
+                                    if uidStr ~= tostring(LocalPlayer.UserId) then
+                                        if msgData.lfSeq then
+                                            local seq = tonumber(msgData.lfSeq) or 0
+                                            local isRecent = (type(env.time) ~= "number") or ((os.time() - env.time) <= 8) or (env.time >= startUnix)
+                                            if seq > (peerLeadFeetLastSeq[uidStr] or 0) then
+                                                peerLeadFeetLastSeq[uidStr] = seq
+                                                if isRecent then
+                                                    local peerPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+                                                    if peerPlayer then
+                                                        triggerPeerLeadFeetFX(peerPlayer)
+                                                    end
+                                                end
+                                            end
+                                        end
+                                        if type(msgData.vis) == "table" and type(handleIncomingVisualP2P) == "function" then
+                                            pcall(handleIncomingVisualP2P, uidStr, msgData)
                                         end
                                     end
                                 end
@@ -3082,7 +3102,7 @@ end)
 -- ============================================================================
 -- 6B. Misc Tab: Spin Until (Auto Style Roller + Auto Slot Lock), Power Boosters & Load Unlock All
 -- ============================================================================
-do
+;(function()
 local SpinSection = MiscTab:AddSection("Spin Until (Auto Roll)", 1)
 local UtilSection = MiscTab:AddSection("Scripts & Utilities", 1)
 local PowerSection = MiscTab:AddSection("Power Multipliers", 2)
@@ -3616,13 +3636,13 @@ pcall(function()
     PowerSection:UpdateOptions()
     MiscTab:UpdateSections()
 end)
-end -- end 6B. Misc Tab block
+end)() -- end 6B. Misc Tab block
 
 -- ============================================================================
 -- 6C. Visual Tab: Custom Name, Winstreak, Rank & Level Spoofer
 -- ============================================================================
 local applyVisualProfileSpoof = nil
-do
+;(function()
 local VisualNameSection = VisualTab:AddSection("Custom Name & Level", 1)
 local VisualRankSection = VisualTab:AddSection("Rank & Winstreak", 2)
 
@@ -3716,8 +3736,9 @@ local PlayerCtrlRef = nil
 local SessionStateRef = nil
 local LevelToolRef = nil
 local PlayerInspectStateRef = nil
-local NametagRankToolMod = nil
-local OriginalNametagRankFn = nil
+local RankedQueueStateRef = nil
+local PlayerCardHelperRef = nil
+local WinScreenStateRef = nil
 
 pcall(function()
     if KnitMod and type(KnitMod.GetController) == "function" then
@@ -3732,19 +3753,29 @@ pcall(function()
             SessionStateRef = requireSafe(uiFolder.State.Session)
         end
         local screens = uiFolder:FindFirstChild("Screens")
-        local pi = screens and screens:FindFirstChild("PlayerInspect")
-        if pi and pi:FindFirstChild("State") then
-            PlayerInspectStateRef = requireSafe(pi.State)
+        if screens then
+            local pi = screens:FindFirstChild("PlayerInspect")
+            if pi and pi:FindFirstChild("State") then
+                PlayerInspectStateRef = requireSafe(pi.State)
+            end
+            local rq = screens:FindFirstChild("RankedQueue")
+            if rq and rq:FindFirstChild("State") then
+                RankedQueueStateRef = requireSafe(rq.State)
+            end
+            local ws = screens:FindFirstChild("WinScreen")
+            if ws and ws:FindFirstChild("State") then
+                WinScreenStateRef = requireSafe(ws.State)
+            end
         end
     end
+    local ctrls = ReplicatedFirst:FindFirstChild("Controllers")
+    local pcc = ctrls and ctrls:FindFirstChild("PlayerCardController")
+    if pcc and pcc:FindFirstChild("PlayerCard") then
+        PlayerCardHelperRef = requireSafe(pcc.PlayerCard)
+    end
     local toolsFolder = ReplicatedStorage:FindFirstChild("Tools")
-    if toolsFolder then
-        if toolsFolder:FindFirstChild("Level") then
-            LevelToolRef = requireSafe(toolsFolder.Level)
-        end
-        if toolsFolder:FindFirstChild("Nametag") and toolsFolder.Nametag:FindFirstChild("Rank") then
-            NametagRankToolMod = toolsFolder.Nametag.Rank
-        end
+    if toolsFolder and toolsFolder:FindFirstChild("Level") then
+        LevelToolRef = requireSafe(toolsFolder.Level)
     end
 end)
 
@@ -3757,6 +3788,19 @@ local OriginalTrueStats = {
     Experience = nil,
     RankedElos = nil,
 }
+
+-- P2P Visual Peer Registry ([uidStr] = { nOn, n, lOn, l, sOn, s, rOn, r, seq })
+local peerVisualStates = {}
+local peerOrigStats = {}
+local peerVisLastSeq = {}
+local myVisSeq = 0
+local lastVisBroadcastSig = ""
+local lastVisBroadcastAt = 0
+local broadcastVisualP2P = nil
+
+_G.__YDX_VBL_VisualPeers = peerVisualStates
+_G.__YDX_VBL_RankNameToId = RANK_NAME_TO_ID
+_G.__YDX_VBL_RankIdToIcon = RANK_ID_TO_ICON
 
 pcall(function()
     if SessionStateRef and type(SessionStateRef.experience) == "function" then
@@ -3776,226 +3820,333 @@ local function getTargetCustomRankIcon()
     return RANK_ID_TO_ICON[id] or "rbxassetid://114774272779136"
 end
 
+local function ensurePeerOrigStats(plr)
+    local uidStr = tostring(plr.UserId)
+    if not peerOrigStats[uidStr] then
+        peerOrigStats[uidStr] = {
+            Name = plr.Name,
+            DisplayName = plr.DisplayName,
+            Level = plr:GetAttribute("User_Level") or 1,
+            Streak = plr:GetAttribute("User_Streak") or 0,
+            Rank = plr:GetAttribute("CurrentRank") or -1,
+        }
+    end
+    return peerOrigStats[uidStr]
+end
+
+-- Hook PlayerCard.playerDisplayFromPlayer so FlashCard & MVP banners show Custom Names for both self & P2P peers!
+if type(PlayerCardHelperRef) == "table" and type(PlayerCardHelperRef.playerDisplayFromPlayer) == "function" then
+    PlayerCardHelperRef.__ydxOrigPlayerDisplay = PlayerCardHelperRef.__ydxOrigPlayerDisplay or PlayerCardHelperRef.playerDisplayFromPlayer
+    local origPlayerDisplay = PlayerCardHelperRef.__ydxOrigPlayerDisplay
+    PlayerCardHelperRef.playerDisplayFromPlayer = function(plr, ...)
+        local disp = origPlayerDisplay(plr, ...)
+        if type(disp) == "table" and typeof(plr) == "Instance" and plr:IsA("Player") then
+            if plr == LocalPlayer and Config.CustomNameEnabled and tostring(Config.CustomNameValue or "") ~= "" then
+                disp.Name = tostring(Config.CustomNameValue)
+            else
+                local pv = peerVisualStates[tostring(plr.UserId)]
+                if pv and pv.nOn and type(pv.n) == "string" and pv.n ~= "" then
+                    disp.Name = pv.n
+                end
+            end
+        end
+        return disp
+    end
+end
+
+-- Apply overhead nametag, ScoreboardController, PlayerDatas (Party), Inspect, RankedQueue, and Tab Leaderboard for any target player
+local function applyPlayerVisualEntry(plr, visCfg, origSt, isSelf, forceUIRebuild)
+    if not plr or not plr.Parent then return end
+    local char = plr.Character
+    local nametag = char and char:FindFirstChild("Nametag")
+    local container = nametag and nametag:FindFirstChild("Container")
+
+    -- 1. CUSTOM NAME
+    local targetName = (visCfg.nOn and type(visCfg.n) == "string" and visCfg.n ~= "") and visCfg.n or nil
+    if targetName then
+        if char and char:GetAttribute("NametagName") ~= targetName then
+            char:SetAttribute("NametagName", targetName)
+        end
+        if nametag then
+            local pNameLbl = nametag:FindFirstChild("PlayerName")
+            if pNameLbl and pNameLbl:IsA("TextLabel") and pNameLbl.Text ~= targetName then
+                pNameLbl.Text = targetName
+            end
+        end
+        if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+            local rec = ScoreboardCtrlRef._Records[plr]
+            if rec and type(rec.Entry) == "table" and rec.Entry.Name ~= targetName then
+                rec.Entry.Name = targetName
+                if forceUIRebuild and type(ScoreboardCtrlRef.Refresh) == "function" then
+                    pcall(withNormalIdentity, ScoreboardCtrlRef.Refresh, ScoreboardCtrlRef)
+                end
+            end
+        end
+        if PlayerCtrlRef and PlayerCtrlRef.PlayerDatas and type(PlayerCtrlRef.PlayerDatas.State) == "function" then
+            local pMap = PlayerCtrlRef.PlayerDatas.State()
+            if type(pMap) == "table" and type(pMap[plr.UserId]) == "table" then
+                local pData = pMap[plr.UserId]
+                if pData.Name ~= targetName or pData.DisplayName ~= targetName then
+                    pData.Name = targetName
+                    pData.DisplayName = targetName
+                    if forceUIRebuild then
+                        pcall(withNormalIdentity, PlayerCtrlRef.PlayerDatas.State, pMap)
+                    end
+                end
+            end
+        end
+        if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == plr.UserId then
+            if type(PlayerInspectStateRef.username) == "function" then
+                pcall(withNormalIdentity, PlayerInspectStateRef.username, "@" .. targetName)
+            end
+        end
+    elseif forceUIRebuild then
+        if char and char:GetAttribute("NametagName") ~= nil then
+            char:SetAttribute("NametagName", nil)
+        end
+        if nametag then
+            local pNameLbl = nametag:FindFirstChild("PlayerName")
+            if pNameLbl and pNameLbl:IsA("TextLabel") then
+                pNameLbl.Text = origSt.Name
+            end
+        end
+        if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+            local rec = ScoreboardCtrlRef._Records[plr]
+            if rec and type(rec.Entry) == "table" then
+                rec.Entry.Name = origSt.Name
+            end
+        end
+        if PlayerCtrlRef and PlayerCtrlRef.PlayerDatas and type(PlayerCtrlRef.PlayerDatas.State) == "function" then
+            local pMap = PlayerCtrlRef.PlayerDatas.State()
+            if type(pMap) == "table" and type(pMap[plr.UserId]) == "table" then
+                pMap[plr.UserId].Name = origSt.Name
+                pMap[plr.UserId].DisplayName = origSt.DisplayName
+                pcall(withNormalIdentity, PlayerCtrlRef.PlayerDatas.State, pMap)
+            end
+        end
+    end
+
+    -- 2. CUSTOM WINSTREAK
+    local targetStreak = visCfg.sOn and tonumber(visCfg.s) or nil
+    if targetStreak ~= nil then
+        targetStreak = math.max(0, math.floor(targetStreak))
+        if plr:GetAttribute("User_Streak") ~= targetStreak then
+            plr:SetAttribute("User_Streak", targetStreak)
+        end
+        if container then
+            local streakImg = container:FindFirstChild("Streak")
+            if streakImg and streakImg:IsA("GuiObject") then
+                streakImg.Visible = targetStreak > 0
+                local lvlStyle = streakImg:FindFirstChild("LvlStyle")
+                if lvlStyle and lvlStyle:IsA("TextLabel") then
+                    lvlStyle.Text = tostring(targetStreak)
+                end
+            end
+        end
+        if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == plr.UserId then
+            if type(PlayerInspectStateRef.streak) == "function" then
+                pcall(withNormalIdentity, PlayerInspectStateRef.streak, targetStreak)
+            end
+        end
+    elseif forceUIRebuild then
+        plr:SetAttribute("User_Streak", origSt.Streak)
+    end
+
+    -- 3. CUSTOM RANK
+    local rankId = visCfg.rOn and (RANK_NAME_TO_ID[tostring(visCfg.r or "")] or tonumber(visCfg.rId) or 17) or nil
+    local rankIcon = (rankId ~= nil) and (RANK_ID_TO_ICON[rankId] or "rbxassetid://114774272779136") or nil
+    if visCfg.rOn and rankId ~= nil then
+        if plr:GetAttribute("CurrentRank") ~= rankId then
+            plr:SetAttribute("CurrentRank", rankId)
+        end
+        if container then
+            local rankImg = container:FindFirstChild("Rank")
+            if rankImg and rankImg:IsA("ImageLabel") then
+                rankImg.Image = rankIcon
+                rankImg.Visible = (rankIcon ~= "")
+            end
+        end
+        if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+            local rec = ScoreboardCtrlRef._Records[plr]
+            if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
+                if rec.Entry.RankIcon() ~= rankIcon then
+                    pcall(withNormalIdentity, rec.Entry.RankIcon, rankIcon)
+                end
+            end
+        end
+        if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == plr.UserId then
+            if type(PlayerInspectStateRef.rank) == "function" then
+                pcall(withNormalIdentity, PlayerInspectStateRef.rank, { Type = "Sixes", Rank = rankId })
+            end
+        end
+        if isSelf and SessionStateRef and type(SessionStateRef.seasonal) == "function" and RanksCfgMod and type(RanksCfgMod.getEloFromRank) == "function" then
+            local seasonal = SessionStateRef.seasonal()
+            if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
+                if OriginalTrueStats.RankedElos == nil then
+                    OriginalTrueStats.RankedElos = {}
+                    for modeKey, modeTbl in pairs(seasonal.Ranked) do
+                        if type(modeTbl) == "table" then
+                            OriginalTrueStats.RankedElos[modeKey] = { Elo = modeTbl.Elo, Games = modeTbl.Games }
+                        end
+                    end
+                end
+                local targetElo = (rankId >= 0) and RanksCfgMod.getEloFromRank(rankId) or 0
+                local changedAny = false
+                for _, modeTbl in pairs(seasonal.Ranked) do
+                    if type(modeTbl) == "table" then
+                        if modeTbl.Elo ~= targetElo or (rankId >= 0 and (modeTbl.Games or 0) < 5) then
+                            modeTbl.Elo = targetElo
+                            if rankId >= 0 and (modeTbl.Games or 0) < 5 then
+                                modeTbl.Games = 5
+                            end
+                            changedAny = true
+                        end
+                    end
+                end
+                if changedAny and forceUIRebuild then
+                    pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
+                end
+            end
+        end
+    elseif forceUIRebuild then
+        plr:SetAttribute("CurrentRank", origSt.Rank)
+        local origIcon = RANK_ID_TO_ICON[origSt.Rank] or ""
+        if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
+            local rec = ScoreboardCtrlRef._Records[plr]
+            if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
+                pcall(withNormalIdentity, rec.Entry.RankIcon, origIcon)
+            end
+        end
+        if isSelf and OriginalTrueStats.RankedElos and SessionStateRef and type(SessionStateRef.seasonal) == "function" then
+            local seasonal = SessionStateRef.seasonal()
+            if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
+                for modeKey, origData in pairs(OriginalTrueStats.RankedElos) do
+                    if type(seasonal.Ranked[modeKey]) == "table" then
+                        seasonal.Ranked[modeKey].Elo = origData.Elo
+                        seasonal.Ranked[modeKey].Games = origData.Games
+                    end
+                end
+                pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
+            end
+        end
+    end
+
+    -- 4. CUSTOM LEVEL
+    local targetLvl = visCfg.lOn and tonumber(visCfg.l) or nil
+    if targetLvl ~= nil then
+        targetLvl = math.max(1, math.floor(targetLvl))
+        if plr:GetAttribute("User_Level") ~= targetLvl then
+            plr:SetAttribute("User_Level", targetLvl)
+        end
+        if container then
+            local pLvl = container:FindFirstChild("PlayerLvl")
+            if pLvl and pLvl:IsA("TextLabel") then
+                local expectedTxt = "Lvl " .. tostring(targetLvl) .. " - "
+                if pLvl.Text ~= expectedTxt then
+                    pLvl.Text = expectedTxt
+                end
+            end
+        end
+        if isSelf and SessionStateRef and type(SessionStateRef.experience) == "function" and LevelToolRef and type(LevelToolRef.toExperience) == "function" then
+            if OriginalTrueStats.Experience == nil then
+                OriginalTrueStats.Experience = SessionStateRef.experience()
+            end
+            local okExp, targetExp = pcall(withNormalIdentity, LevelToolRef.toExperience, targetLvl)
+            if okExp and type(targetExp) == "number" and SessionStateRef.experience() ~= targetExp then
+                pcall(withNormalIdentity, SessionStateRef.experience, targetExp)
+            end
+        end
+        if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == plr.UserId then
+            if type(PlayerInspectStateRef.level) == "function" then
+                pcall(withNormalIdentity, PlayerInspectStateRef.level, targetLvl)
+            end
+        end
+    elseif forceUIRebuild then
+        plr:SetAttribute("User_Level", origSt.Level)
+        if isSelf and OriginalTrueStats.Experience ~= nil and SessionStateRef and type(SessionStateRef.experience) == "function" then
+            pcall(withNormalIdentity, SessionStateRef.experience, OriginalTrueStats.Experience)
+        end
+    end
+end
+
 applyVisualProfileSpoof = function(forceUIRebuild)
     if isWritingVisualAttributes then return end
     isWritingVisualAttributes = true
 
     pcall(function()
-        local char = LocalPlayer.Character
-        local nametag = char and char:FindFirstChild("Nametag")
-        local container = nametag and nametag:FindFirstChild("Container")
+        local myCfg = {
+            nOn = Config.CustomNameEnabled == true,
+            n   = tostring(Config.CustomNameValue or ""),
+            lOn = Config.CustomLevelEnabled == true,
+            l   = tonumber(Config.CustomLevelValue) or 1,
+            sOn = Config.CustomStreakEnabled == true,
+            s   = tonumber(Config.CustomStreakValue) or 0,
+            rOn = Config.CustomRankEnabled == true,
+            r   = tostring(Config.CustomRankValue or "Ultimate Champion"),
+            rId = getTargetCustomRankId(),
+        }
+        _G.__YDX_VBL_LocalVisual = myCfg
 
-        -- 1. CUSTOM NAME (Overhead Nametag + Tab Leaderboard + Party + Inspect + Lobby)
-        local targetName = Config.CustomNameEnabled and tostring(Config.CustomNameValue or "") or nil
-        if targetName and targetName ~= "" then
-            if char and char:GetAttribute("NametagName") ~= targetName then
-                char:SetAttribute("NametagName", targetName)
+        -- Apply for LocalPlayer
+        applyPlayerVisualEntry(LocalPlayer, myCfg, OriginalTrueStats, true, forceUIRebuild)
+
+        -- Apply for all P2P Visual peers in the server
+        local activeMap = { [LocalPlayer] = { cfg = myCfg, orig = OriginalTrueStats, isSelf = true } }
+        local anyPeer = false
+        for uidStr, pv in pairs(peerVisualStates) do
+            local peerPlr = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+            if peerPlr and peerPlr ~= LocalPlayer then
+                anyPeer = true
+                local orig = ensurePeerOrigStats(peerPlr)
+                applyPlayerVisualEntry(peerPlr, pv, orig, false, forceUIRebuild)
+                activeMap[peerPlr] = { cfg = pv, orig = orig, isSelf = false }
             end
-            if nametag then
-                local pNameLbl = nametag:FindFirstChild("PlayerName")
-                if pNameLbl and pNameLbl:IsA("TextLabel") and pNameLbl.Text ~= targetName then
-                    pNameLbl.Text = targetName
-                end
-            end
-            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
-                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
-                if rec and type(rec.Entry) == "table" and rec.Entry.Name ~= targetName then
-                    rec.Entry.Name = targetName
-                    if forceUIRebuild and type(ScoreboardCtrlRef.Refresh) == "function" then
-                        pcall(withNormalIdentity, ScoreboardCtrlRef.Refresh, ScoreboardCtrlRef)
-                    end
-                end
-            end
-            if PlayerCtrlRef and PlayerCtrlRef.PlayerDatas and type(PlayerCtrlRef.PlayerDatas.State) == "function" then
-                local pMap = PlayerCtrlRef.PlayerDatas.State()
-                if type(pMap) == "table" and type(pMap[LocalPlayer.UserId]) == "table" then
-                    local myData = pMap[LocalPlayer.UserId]
-                    if myData.Name ~= targetName or myData.DisplayName ~= targetName then
-                        myData.Name = targetName
-                        myData.DisplayName = targetName
-                        if forceUIRebuild then
-                            pcall(withNormalIdentity, PlayerCtrlRef.PlayerDatas.State, pMap)
+        end
+        hasActiveVisualPeers = anyPeer
+
+        -- Update RankedQueue "Your Team" member tiles (shows both your & P2P teammates' Custom Name & Custom Rank!)
+        if RankedQueueStateRef and type(RankedQueueStateRef.members) == "function" then
+            local members = RankedQueueStateRef.members()
+            if type(members) == "table" and #members > 0 then
+                local rqChanged = false
+                for _, mem in ipairs(members) do
+                    if type(mem) == "table" and typeof(mem.Player) == "Instance" and activeMap[mem.Player] then
+                        local entry = activeMap[mem.Player]
+                        local cfg, orig = entry.cfg, entry.orig
+                        local wantName = (cfg.nOn and cfg.n ~= "") and cfg.n or orig.Name
+                        local rId = cfg.rOn and (RANK_NAME_TO_ID[tostring(cfg.r or "")] or tonumber(cfg.rId) or 17) or orig.Rank
+                        local wantIcon = RANK_ID_TO_ICON[rId] or ""
+                        if mem.Name ~= wantName then
+                            mem.Name = wantName
+                            rqChanged = true
+                        end
+                        if cfg.rOn and mem.RankIcon ~= wantIcon then
+                            mem.RankIcon = wantIcon
+                            rqChanged = true
                         end
                     end
                 end
-            end
-            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
-                if type(PlayerInspectStateRef.username) == "function" then
-                    pcall(withNormalIdentity, PlayerInspectStateRef.username, "@" .. targetName)
-                end
-            end
-        elseif forceUIRebuild then
-            if char and char:GetAttribute("NametagName") ~= nil then
-                char:SetAttribute("NametagName", nil)
-            end
-            if nametag then
-                local pNameLbl = nametag:FindFirstChild("PlayerName")
-                if pNameLbl and pNameLbl:IsA("TextLabel") then
-                    pNameLbl.Text = OriginalTrueStats.Name
-                end
-            end
-            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
-                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
-                if rec and type(rec.Entry) == "table" then
-                    rec.Entry.Name = OriginalTrueStats.Name
-                end
-            end
-            if PlayerCtrlRef and PlayerCtrlRef.PlayerDatas and type(PlayerCtrlRef.PlayerDatas.State) == "function" then
-                local pMap = PlayerCtrlRef.PlayerDatas.State()
-                if type(pMap) == "table" and type(pMap[LocalPlayer.UserId]) == "table" then
-                    pMap[LocalPlayer.UserId].Name = OriginalTrueStats.Name
-                    pMap[LocalPlayer.UserId].DisplayName = OriginalTrueStats.DisplayName
-                    pcall(withNormalIdentity, PlayerCtrlRef.PlayerDatas.State, pMap)
+                if rqChanged and forceUIRebuild then
+                    pcall(withNormalIdentity, RankedQueueStateRef.members, table.clone(members))
                 end
             end
         end
 
-        -- 2. CUSTOM WINSTREAK (Overhead Flame Next to Level + Inspect Profile)
-        local targetStreak = Config.CustomStreakEnabled and tonumber(Config.CustomStreakValue) or nil
-        if targetStreak ~= nil then
-            targetStreak = math.floor(targetStreak)
-            if LocalPlayer:GetAttribute("User_Streak") ~= targetStreak then
-                LocalPlayer:SetAttribute("User_Streak", targetStreak)
-            end
-            if container then
-                local streakImg = container:FindFirstChild("Streak")
-                if streakImg and streakImg:IsA("GuiObject") then
-                    streakImg.Visible = targetStreak > 0
-                    local lvlStyle = streakImg:FindFirstChild("LvlStyle")
-                    if lvlStyle and lvlStyle:IsA("TextLabel") then
-                        lvlStyle.Text = tostring(targetStreak)
+        -- Update WinScreen MVP text if MVP has Custom Name enabled
+        if WinScreenStateRef and type(WinScreenStateRef.data) == "function" then
+            local wData = WinScreenStateRef.data()
+            if type(wData) == "table" and type(wData.MVP) == "string" then
+                for plr, entry in pairs(activeMap) do
+                    if entry.cfg.nOn and entry.cfg.n ~= "" and (wData.MVP == plr.Name or wData.MVP == entry.orig.Name) then
+                        wData.MVP = entry.cfg.n
+                        pcall(withNormalIdentity, WinScreenStateRef.data, table.clone(wData))
+                        break
                     end
-                end
-            end
-            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
-                if type(PlayerInspectStateRef.streak) == "function" then
-                    pcall(withNormalIdentity, PlayerInspectStateRef.streak, targetStreak)
-                end
-            end
-        elseif forceUIRebuild then
-            LocalPlayer:SetAttribute("User_Streak", OriginalTrueStats.Streak)
-        end
-
-        -- 3. CUSTOM RANK (Overhead Rank Badge Next to Winstreak + Tab Leaderboard + Inspect)
-        if Config.CustomRankEnabled then
-            local rankId = getTargetCustomRankId()
-            local rankIcon = getTargetCustomRankIcon()
-            if LocalPlayer:GetAttribute("CurrentRank") ~= rankId then
-                LocalPlayer:SetAttribute("CurrentRank", rankId)
-            end
-            if container then
-                local rankImg = container:FindFirstChild("Rank")
-                if rankImg and rankImg:IsA("ImageLabel") then
-                    rankImg.Image = rankIcon
-                    rankImg.Visible = (rankIcon ~= "")
-                end
-            end
-            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
-                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
-                if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
-                    if rec.Entry.RankIcon() ~= rankIcon then
-                        pcall(withNormalIdentity, rec.Entry.RankIcon, rankIcon)
-                    end
-                end
-            end
-            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
-                if type(PlayerInspectStateRef.rank) == "function" then
-                    pcall(withNormalIdentity, PlayerInspectStateRef.rank, { Type = "Sixes", Rank = rankId })
-                end
-            end
-            if SessionStateRef and type(SessionStateRef.seasonal) == "function" and RanksCfgMod and type(RanksCfgMod.getEloFromRank) == "function" then
-                local seasonal = SessionStateRef.seasonal()
-                if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
-                    if OriginalTrueStats.RankedElos == nil then
-                        OriginalTrueStats.RankedElos = {}
-                        for modeKey, modeTbl in pairs(seasonal.Ranked) do
-                            if type(modeTbl) == "table" then
-                                OriginalTrueStats.RankedElos[modeKey] = {
-                                    Elo = modeTbl.Elo,
-                                    Games = modeTbl.Games,
-                                }
-                            end
-                        end
-                    end
-                    local targetElo = (rankId >= 0) and RanksCfgMod.getEloFromRank(rankId) or 0
-                    local changedAny = false
-                    for _, modeTbl in pairs(seasonal.Ranked) do
-                        if type(modeTbl) == "table" then
-                            if modeTbl.Elo ~= targetElo or (rankId >= 0 and (modeTbl.Games or 0) < 5) then
-                                modeTbl.Elo = targetElo
-                                if rankId >= 0 and (modeTbl.Games or 0) < 5 then
-                                    modeTbl.Games = 5
-                                end
-                                changedAny = true
-                            end
-                        end
-                    end
-                    if changedAny and forceUIRebuild then
-                        pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
-                    end
-                end
-            end
-        elseif forceUIRebuild then
-            LocalPlayer:SetAttribute("CurrentRank", OriginalTrueStats.Rank)
-            local origIcon = RANK_ID_TO_ICON[OriginalTrueStats.Rank] or ""
-            if ScoreboardCtrlRef and type(ScoreboardCtrlRef._Records) == "table" then
-                local rec = ScoreboardCtrlRef._Records[LocalPlayer]
-                if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
-                    pcall(withNormalIdentity, rec.Entry.RankIcon, origIcon)
-                end
-            end
-            if OriginalTrueStats.RankedElos and SessionStateRef and type(SessionStateRef.seasonal) == "function" then
-                local seasonal = SessionStateRef.seasonal()
-                if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
-                    for modeKey, origData in pairs(OriginalTrueStats.RankedElos) do
-                        if type(seasonal.Ranked[modeKey]) == "table" then
-                            seasonal.Ranked[modeKey].Elo = origData.Elo
-                            seasonal.Ranked[modeKey].Games = origData.Games
-                        end
-                    end
-                    pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
                 end
             end
         end
 
-        -- 4. CUSTOM LEVEL (Overhead Nametag + Lobby LeftSidePanel Level Button + Inspect)
-        local targetLvl = Config.CustomLevelEnabled and tonumber(Config.CustomLevelValue) or nil
-        if targetLvl ~= nil then
-            targetLvl = math.max(1, math.floor(targetLvl))
-            if LocalPlayer:GetAttribute("User_Level") ~= targetLvl then
-                LocalPlayer:SetAttribute("User_Level", targetLvl)
-            end
-            if container then
-                local pLvl = container:FindFirstChild("PlayerLvl")
-                if pLvl and pLvl:IsA("TextLabel") then
-                    local expectedTxt = "Lvl " .. tostring(targetLvl) .. " - "
-                    if pLvl.Text ~= expectedTxt then
-                        pLvl.Text = expectedTxt
-                    end
-                end
-            end
-            if SessionStateRef and type(SessionStateRef.experience) == "function" and LevelToolRef and type(LevelToolRef.toExperience) == "function" then
-                if OriginalTrueStats.Experience == nil then
-                    OriginalTrueStats.Experience = SessionStateRef.experience()
-                end
-                local okExp, targetExp = pcall(withNormalIdentity, LevelToolRef.toExperience, targetLvl)
-                if okExp and type(targetExp) == "number" and SessionStateRef.experience() ~= targetExp then
-                    pcall(withNormalIdentity, SessionStateRef.experience, targetExp)
-                end
-            end
-            if PlayerInspectStateRef and type(PlayerInspectStateRef.userId) == "function" and PlayerInspectStateRef.userId() == LocalPlayer.UserId then
-                if type(PlayerInspectStateRef.level) == "function" then
-                    pcall(withNormalIdentity, PlayerInspectStateRef.level, targetLvl)
-                end
-            end
-        elseif forceUIRebuild then
-            LocalPlayer:SetAttribute("User_Level", OriginalTrueStats.Level)
-            if OriginalTrueStats.Experience ~= nil and SessionStateRef and type(SessionStateRef.experience) == "function" then
-                pcall(withNormalIdentity, SessionStateRef.experience, OriginalTrueStats.Experience)
-            end
-        end
-
-        -- 5. Sync Active PlayerGui Elements Directly (Tab Leaderboard Rows & Lobby Level Text)
+        -- Sync Active PlayerGui Elements Directly (Tab Leaderboard Rows for Self & All P2P Peers + Lobby Level Text)
         local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
         local iface = pg and pg:FindFirstChild("Interface")
         if iface then
@@ -4012,24 +4163,40 @@ applyVisualProfileSpoof = function(forceUIRebuild)
                                 local uLbl = row:FindFirstChild("Username")
                                 local rImg = row:FindFirstChild("Rank")
                                 if uLbl and uLbl:IsA("TextLabel") then
-                                    local isMyRow = (uLbl.Text == LocalPlayer.Name)
-                                        or (uLbl.Text == OriginalTrueStats.Name)
-                                        or (targetName and uLbl.Text == targetName)
-                                        or row:GetAttribute("YDX_IsLocalRow") == true
-                                    if isMyRow then
-                                        row:SetAttribute("YDX_IsLocalRow", true)
-                                        if Config.CustomNameEnabled and targetName and targetName ~= "" then
-                                            uLbl.Text = targetName
+                                    local matchedPlr, matchedEntry = nil, nil
+                                    local taggedUid = row:GetAttribute("YDX_RowOwnerUid")
+                                    if taggedUid then
+                                        local p = Players:GetPlayerByUserId(tonumber(taggedUid) or 0)
+                                        if p and activeMap[p] then
+                                            matchedPlr, matchedEntry = p, activeMap[p]
+                                        end
+                                    end
+                                    if not matchedEntry then
+                                        for plr, entry in pairs(activeMap) do
+                                            if uLbl.Text == plr.Name
+                                                or uLbl.Text == entry.orig.Name
+                                                or (entry.cfg.n ~= "" and uLbl.Text == entry.cfg.n) then
+                                                matchedPlr, matchedEntry = plr, entry
+                                                row:SetAttribute("YDX_RowOwnerUid", plr.UserId)
+                                                break
+                                            end
+                                        end
+                                    end
+                                    if matchedPlr and matchedEntry then
+                                        local cfg, orig = matchedEntry.cfg, matchedEntry.orig
+                                        if cfg.nOn and cfg.n ~= "" then
+                                            uLbl.Text = cfg.n
                                         elseif forceUIRebuild then
-                                            uLbl.Text = OriginalTrueStats.Name
+                                            uLbl.Text = orig.Name
                                         end
                                         if rImg and rImg:IsA("ImageLabel") then
-                                            if Config.CustomRankEnabled then
-                                                local rIcon = getTargetCustomRankIcon()
+                                            if cfg.rOn then
+                                                local rId = RANK_NAME_TO_ID[tostring(cfg.r or "")] or tonumber(cfg.rId) or 17
+                                                local rIcon = RANK_ID_TO_ICON[rId] or ""
                                                 rImg.Image = rIcon
                                                 rImg.Visible = (rIcon ~= "")
                                             elseif forceUIRebuild then
-                                                local origIcon = RANK_ID_TO_ICON[OriginalTrueStats.Rank] or ""
+                                                local origIcon = RANK_ID_TO_ICON[orig.Rank] or ""
                                                 rImg.Image = origIcon
                                                 rImg.Visible = (origIcon ~= "")
                                             end
@@ -4047,8 +4214,9 @@ applyVisualProfileSpoof = function(forceUIRebuild)
             local lvlBtn = leftPanel and leftPanel:FindFirstChild("PlayerLevelButton")
             local amtLbl = lvlBtn and lvlBtn:FindFirstChild("Amount")
             if amtLbl and amtLbl:IsA("TextLabel") then
-                if Config.CustomLevelEnabled and targetLvl then
-                    amtLbl.Text = "LVL " .. tostring(targetLvl)
+                local targetLvl = Config.CustomLevelEnabled and tonumber(Config.CustomLevelValue) or nil
+                if targetLvl then
+                    amtLbl.Text = "LVL " .. tostring(math.max(1, math.floor(targetLvl)))
                 elseif forceUIRebuild then
                     amtLbl.Text = "LVL " .. tostring(OriginalTrueStats.Level)
                 end
@@ -4058,6 +4226,180 @@ applyVisualProfileSpoof = function(forceUIRebuild)
 
     isWritingVisualAttributes = false
 end
+
+-- Real-Time P2P Visual Broadcast & Receiver
+broadcastVisualP2P = function(force)
+    myVisSeq = myVisSeq + 1
+    local visTbl = {
+        nOn = Config.CustomNameEnabled == true,
+        n   = tostring(Config.CustomNameValue or ""),
+        lOn = Config.CustomLevelEnabled == true,
+        l   = tonumber(Config.CustomLevelValue) or 1,
+        sOn = Config.CustomStreakEnabled == true,
+        s   = tonumber(Config.CustomStreakValue) or 0,
+        rOn = Config.CustomRankEnabled == true,
+        r   = tostring(Config.CustomRankValue or "Ultimate Champion"),
+        rId = getTargetCustomRankId(),
+    }
+    local sig = table.concat({
+        tostring(visTbl.nOn), visTbl.n,
+        tostring(visTbl.lOn), tostring(visTbl.l),
+        tostring(visTbl.sOn), tostring(visTbl.s),
+        tostring(visTbl.rOn), visTbl.r
+    }, "|")
+    local now = os.clock()
+    if not force and sig == lastVisBroadcastSig and (now - lastVisBroadcastAt) < 4 then
+        return
+    end
+    lastVisBroadcastSig = sig
+    lastVisBroadcastAt = now
+
+    local okEnc, encoded = pcall(HttpService.JSONEncode, HttpService, {
+        uid = tostring(LocalPlayer.UserId),
+        visSeq = myVisSeq,
+        vis = visTbl,
+    })
+    if not okEnc or type(encoded) ~= "string" then
+        return
+    end
+    for _, relayBase in ipairs(P2P_RELAYS) do
+        local relayUrl = relayBase .. "/" .. P2P_LEADFEET_TOPIC
+        task.spawn(function()
+            if type(httpRequest) == "function" then
+                pcall(httpRequest, {
+                    Url = relayUrl,
+                    Method = "POST",
+                    Headers = {
+                        ["Content-Type"] = "text/plain",
+                        ["Title"] = "VBLVIS",
+                    },
+                    Body = encoded,
+                })
+            else
+                pcall(function()
+                    game:HttpGet(relayUrl .. "/publish?message=" .. HttpService:UrlEncode(encoded))
+                end)
+            end
+        end)
+    end
+end
+
+handleIncomingVisualP2P = function(uidStr, msgData)
+    local seq = tonumber(msgData.visSeq) or 0
+    if peerVisLastSeq[uidStr] and seq < peerVisLastSeq[uidStr] then
+        return
+    end
+    local isFirstSeen = (peerVisualStates[uidStr] == nil)
+    peerVisLastSeq[uidStr] = seq
+
+    local v = msgData.vis
+    peerVisualStates[uidStr] = {
+        nOn = v.nOn == true,
+        n   = tostring(v.n or ""),
+        lOn = v.lOn == true,
+        l   = tonumber(v.l) or 1,
+        sOn = v.sOn == true,
+        s   = tonumber(v.s) or 0,
+        rOn = v.rOn == true,
+        r   = tostring(v.r or "Ultimate Champion"),
+        rId = tonumber(v.rId) or RANK_NAME_TO_ID[tostring(v.r or "")] or 17,
+    }
+    hasActiveVisualPeers = true
+
+    local peerPlr = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+    if peerPlr then
+        ensurePeerOrigStats(peerPlr)
+    end
+    applyVisualProfileSpoof(true)
+
+    -- Handshake reply when discovering a new peer so both players immediately see each other's Visuals!
+    if isFirstSeen then
+        task.delay(0.4, function()
+            if _G.__YDX_VBL_HitboxToken == scriptRunToken then
+                broadcastVisualP2P(true)
+            end
+        end)
+    end
+end
+
+-- Hook PlayerInspectService promises so inspecting a P2P peer immediately populates their custom @Name, Level, Streak & Rank!
+pcall(function()
+    if KnitMod and type(KnitMod.GetService) == "function" then
+        local okPI, piSvc = pcall(withNormalIdentity, KnitMod.GetService, "PlayerInspectService")
+        if okPI and type(piSvc) == "table" then
+            local function patchVisualInspectRes(uid, ok, res)
+                if not ok or type(res) ~= "table" then return ok, res end
+                local idNum = tonumber(uid) or tonumber(res.UserId) or 0
+                local cfg = (idNum == LocalPlayer.UserId) and _G.__YDX_VBL_LocalVisual or peerVisualStates[tostring(idNum)]
+                if type(cfg) == "table" then
+                    if cfg.nOn and type(cfg.n) == "string" and cfg.n ~= "" then
+                        res.Username = cfg.n
+                    end
+                    if cfg.lOn and tonumber(cfg.l) then
+                        res.Level = math.max(1, math.floor(tonumber(cfg.l)))
+                    end
+                    if cfg.sOn and tonumber(cfg.s) then
+                        res.Streak = math.max(0, math.floor(tonumber(cfg.s)))
+                    end
+                    if cfg.rOn then
+                        local rId = RANK_NAME_TO_ID[tostring(cfg.r or "")] or tonumber(cfg.rId) or 17
+                        res.Rank = { Type = "Sixes", Rank = rId }
+                    end
+                end
+                return ok, res
+            end
+            for _, fnName in ipairs({ "GetInspectData", "FetchPlayerInspectResults", "FetchPlayerInspectResultsByUserId" }) do
+                local origKey = "__ydxVisOrig_" .. fnName
+                if type(piSvc[fnName]) == "function" and not piSvc[origKey] then
+                    piSvc[origKey] = piSvc[fnName]
+                    local origFn = piSvc[origKey]
+                    piSvc[fnName] = function(self, targetArg, ...)
+                        local uid = (typeof(targetArg) == "Instance" and targetArg:IsA("Player") and targetArg.UserId) or tonumber(targetArg)
+                        return origFn(self, targetArg, ...):andThen(function(ok, res)
+                            return patchVisualInspectRes(uid, ok, res)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+local function bindPeerCharacterVisual(plr)
+    if plr == LocalPlayer then return end
+    table.insert(Connections, plr.CharacterAdded:Connect(function()
+        task.delay(0.25, function()
+            if peerVisualStates[tostring(plr.UserId)] then
+                applyVisualProfileSpoof(true)
+            end
+        end)
+    end))
+end
+
+for _, p in ipairs(Players:GetPlayers()) do
+    bindPeerCharacterVisual(p)
+end
+table.insert(Connections, Players.PlayerAdded:Connect(function(p)
+    bindPeerCharacterVisual(p)
+    task.delay(1.5, function()
+        if _G.__YDX_VBL_HitboxToken == scriptRunToken then
+            broadcastVisualP2P(true)
+        end
+    end)
+end))
+
+task.spawn(function()
+    task.wait(0.4)
+    if _G.__YDX_VBL_HitboxToken == scriptRunToken then
+        broadcastVisualP2P(true)
+    end
+    while _G.__YDX_VBL_HitboxToken == scriptRunToken do
+        task.wait(22)
+        if _G.__YDX_VBL_HitboxToken == scriptRunToken then
+            broadcastVisualP2P(true)
+        end
+    end
+end)
 
 -- Track true server updates when spoofing is off
 table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("User_Level"):Connect(function()
@@ -4104,7 +4446,10 @@ VisualNameSection:AddToggle({
     callback = function(bool)
         Config.CustomNameEnabled = bool
         applyVisualProfileSpoof(true)
-        if not isInitializingUI then saveHitboxConfig() end
+        if not isInitializingUI then
+            saveHitboxConfig()
+            broadcastVisualP2P(true)
+        end
     end
 })
 
@@ -4116,7 +4461,10 @@ VisualNameSection:AddBox({
         if type(val) == "string" and val ~= "" then
             Config.CustomNameValue = val
             applyVisualProfileSpoof(true)
-            if not isInitializingUI then saveHitboxConfig() end
+            if not isInitializingUI then
+                saveHitboxConfig()
+                broadcastVisualP2P(true)
+            end
         end
     end
 })
@@ -4128,7 +4476,10 @@ VisualNameSection:AddToggle({
     callback = function(bool)
         Config.CustomLevelEnabled = bool
         applyVisualProfileSpoof(true)
-        if not isInitializingUI then saveHitboxConfig() end
+        if not isInitializingUI then
+            saveHitboxConfig()
+            broadcastVisualP2P(true)
+        end
     end
 })
 
@@ -4141,7 +4492,10 @@ VisualNameSection:AddBox({
         if num then
             Config.CustomLevelValue = tostring(math.max(1, math.floor(num)))
             applyVisualProfileSpoof(true)
-            if not isInitializingUI then saveHitboxConfig() end
+            if not isInitializingUI then
+                saveHitboxConfig()
+                broadcastVisualP2P(true)
+            end
         end
     end
 })
@@ -4153,7 +4507,10 @@ VisualRankSection:AddToggle({
     callback = function(bool)
         Config.CustomStreakEnabled = bool
         applyVisualProfileSpoof(true)
-        if not isInitializingUI then saveHitboxConfig() end
+        if not isInitializingUI then
+            saveHitboxConfig()
+            broadcastVisualP2P(true)
+        end
     end
 })
 
@@ -4166,7 +4523,10 @@ VisualRankSection:AddBox({
         if num then
             Config.CustomStreakValue = tostring(math.max(0, math.floor(num)))
             applyVisualProfileSpoof(true)
-            if not isInitializingUI then saveHitboxConfig() end
+            if not isInitializingUI then
+                saveHitboxConfig()
+                broadcastVisualP2P(true)
+            end
         end
     end
 })
@@ -4178,7 +4538,10 @@ VisualRankSection:AddToggle({
     callback = function(bool)
         Config.CustomRankEnabled = bool
         applyVisualProfileSpoof(true)
-        if not isInitializingUI then saveHitboxConfig() end
+        if not isInitializingUI then
+            saveHitboxConfig()
+            broadcastVisualP2P(true)
+        end
     end
 })
 
@@ -4192,10 +4555,46 @@ VisualRankSection:AddList({
         if type(val) == "string" and RANK_NAME_TO_ID[val] ~= nil then
             Config.CustomRankValue = val
             applyVisualProfileSpoof(true)
-            if not isInitializingUI then saveHitboxConfig() end
+            if not isInitializingUI then
+                saveHitboxConfig()
+                broadcastVisualP2P(true)
+            end
         end
     end
 })
+
+_G.__YDX_VBL_VisualRestore = function()
+    pcall(function()
+        isWritingVisualAttributes = true
+        if PlayerCardHelperRef and PlayerCardHelperRef.__ydxOrigPlayerDisplay then
+            PlayerCardHelperRef.playerDisplayFromPlayer = PlayerCardHelperRef.__ydxOrigPlayerDisplay
+        end
+        if KnitMod and type(KnitMod.GetService) == "function" then
+            local okPI, piSvc = pcall(withNormalIdentity, KnitMod.GetService, "PlayerInspectService")
+            if okPI and type(piSvc) == "table" then
+                for _, fnName in ipairs({ "GetInspectData", "FetchPlayerInspectResults", "FetchPlayerInspectResultsByUserId" }) do
+                    local origKey = "__ydxVisOrig_" .. fnName
+                    if piSvc[origKey] then
+                        piSvc[fnName] = piSvc[origKey]
+                        piSvc[origKey] = nil
+                    end
+                end
+            end
+        end
+        local offCfg = { nOn = false, lOn = false, sOn = false, rOn = false }
+        applyPlayerVisualEntry(LocalPlayer, offCfg, OriginalTrueStats, true, true)
+        for uidStr, origSt in pairs(peerOrigStats) do
+            local p = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+            if p then
+                applyPlayerVisualEntry(p, offCfg, origSt, false, true)
+            end
+        end
+        _G.__YDX_VBL_VisualPeers = nil
+        _G.__YDX_VBL_LocalVisual = nil
+        hasActiveVisualPeers = false
+        isWritingVisualAttributes = false
+    end)
+end
 
 pcall(function()
     VisualNameSection:UpdateOptions()
@@ -4204,7 +4603,7 @@ pcall(function()
 end)
 
 applyVisualProfileSpoof(true)
-end -- end 6C. Visual Tab block
+end)() -- end 6C. Visual Tab block
 
 -- Also allow RightShift to toggle the Octohook menu open/closed (in addition to Octohook's Settings bind)
 table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gp)
@@ -4236,7 +4635,7 @@ table.insert(Connections, RunService.RenderStepped:Connect(function()
         updatePlayerHeadAimLines()
     end
 
-    if Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
+    if hasActiveVisualPeers or Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
         local now = os.clock()
         if (now - lastVisualSpoofTick) > 0.25 then
             lastVisualSpoofTick = now
@@ -4248,6 +4647,10 @@ end))
 -- Cleanup handler if re-executed
 _G.YDX_VBL_HitboxCleanup = function()
     _G.__YDX_VBL_HitboxToken = nil
+    if type(_G.__YDX_VBL_VisualRestore) == "function" then
+        pcall(_G.__YDX_VBL_VisualRestore)
+        _G.__YDX_VBL_VisualRestore = nil
+    end
     pcall(function()
         RunService:UnbindFromRenderStep("YDX_VBL_FreeShiftLock")
     end)

@@ -1226,20 +1226,16 @@ local function pickResolvedPlayerCard(cardId, favMap, detSeed)
         end
         if #pool > 0 then
             table.sort(pool)
-            local chosen = nil
+            -- Pure deterministic selection when detSeed is provided (never shifted by local UI history!)
             if type(detSeed) == "number" then
                 local idx = (math.floor(math.abs(detSeed)) % #pool) + 1
-                if #pool > 1 and pool[idx] == lastPickedPlayerCard then
-                    idx = (idx % #pool) + 1
-                end
-                chosen = pool[idx]
-            else
-                local idx = math.random(1, #pool)
-                if #pool > 1 and pool[idx] == lastPickedPlayerCard then
-                    idx = (idx % #pool) + 1
-                end
-                chosen = pool[idx]
+                return pool[idx]
             end
+            local idx = math.random(1, #pool)
+            if #pool > 1 and pool[idx] == lastPickedPlayerCard then
+                idx = (idx % #pool) + 1
+            end
+            local chosen = pool[idx]
             lastPickedPlayerCard = chosen
             return chosen
         end
@@ -2346,10 +2342,10 @@ local httpRequest = (syn and syn.request)
     or request
 
 local P2P_RELAYS = {
-    "https://ntfy.hostux.net",
-    "https://ntfy.adminforge.de",
+    "https://ntfy.sh",
     "https://ntfy.envs.net",
-    "https://ntfy.sh"
+    "https://ntfy.adminforge.de",
+    "https://ntfy.hostux.net"
 }
 
 local jobClean = (game.JobId ~= "" and game.JobId or ("local_" .. tostring(game.PlaceId))):gsub("[^%w]", ""):sub(1, 24)
@@ -2368,6 +2364,10 @@ local function buildP2PPayload()
         end
     end
     table.sort(favList)
+    local shwList = {}
+    for i = 1, 4 do
+        shwList[i] = tostring(customShowcaseItems[i] or "")
+    end
     if not nextResolvedScoreEffect or customEquipped.ScoreEffect ~= "RandomFavoriteScoreEffect" then
         nextResolvedScoreEffect = pickResolvedScoreEffect(customEquipped.ScoreEffect, customFavorited)
     end
@@ -2392,7 +2392,7 @@ local function buildP2PPayload()
             PlayerCard = nextResolvedPlayerCard
         },
         fav = favList,
-        shw = customShowcaseItems,
+        shw = shwList,
         em = currentEmoteId,
         emSeq = currentEmoteSeq,
         cb = currentBubbleId,
@@ -2420,6 +2420,8 @@ broadcastP2P = function(force)
         tostring(payload.eq.WinScreen),
         tostring(payload.res.ScoreEffect),
         tostring(payload.res.PlayerCard),
+        table.concat(payload.fav or {}, ","),
+        table.concat(payload.shw or {}, ","),
         tostring(payload.em),
         tostring(payload.emSeq),
         tostring(payload.cb),
@@ -2851,7 +2853,7 @@ end))
 cleanupOrphanedBalls()
 refreshAllWeldedBalls()
 
-local function applyPeerData(data)
+local function applyPeerData(data, isHistorical)
     if type(data) ~= "table" or not data.uid then
         return
     end
@@ -2874,11 +2876,13 @@ local function applyPeerData(data)
         end
     end
 
+    local hasShw = (type(data.shw) == "table")
     local peerState = {
         equipped = type(data.eq) == "table" and data.eq or (prev.equipped or {}),
         resolved = type(data.res) == "table" and data.res or (prev.resolved or {}),
         favorited = favMap,
-        showcaseItems = type(data.shw) == "table" and data.shw or (prev.showcaseItems or {}),
+        showcaseItems = hasShw and data.shw or (prev.showcaseItems or {}),
+        hasShowcase = hasShw or (prev.hasShowcase == true),
         emote = data.em or "",
         emoteSeq = tonumber(data.emSeq) or 0,
         bubble = data.cb or "",
@@ -2890,7 +2894,7 @@ local function applyPeerData(data)
 
     local peerPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
 
-    if peerState.serveSeq > (prev.serveSeq or 0) then
+    if not isHistorical and peerState.serveSeq > (prev.serveSeq or 0) then
         peerState.serveAt = os.clock()
         if peerPlayer then
             lastKnownBallOwner = peerPlayer
@@ -2924,8 +2928,8 @@ local function applyPeerData(data)
         applyJerseyToCharacter(peerPlayer, peerPlayer.Character, peerState.equipped.Jersey)
     end
 
-    -- 3. Trigger Emote if new emoteSeq (or if first seen while playing an emote)
-    if peerState.emoteSeq > (prev.emoteSeq or 0) then
+    -- 3. Trigger Emote if new emoteSeq (skip stale historical messages from minutes ago on initial catch-up)
+    if not isHistorical and peerState.emoteSeq > (prev.emoteSeq or 0) then
         if peerState.emote == "" or peerState.emote == "__STOP__" then
             stopCustomEmoteOnPlayer(peerPlayer)
         else
@@ -2933,8 +2937,8 @@ local function applyPeerData(data)
         end
     end
 
-    -- 4. Trigger ChatBubble if new bubbleSeq
-    if peerState.bubbleSeq > (prev.bubbleSeq or 0) and peerState.bubble ~= "" then
+    -- 4. Trigger ChatBubble if new bubbleSeq (skip stale historical messages on initial catch-up)
+    if not isHistorical and peerState.bubbleSeq > (prev.bubbleSeq or 0) and peerState.bubble ~= "" then
         showChatBubbleOnPlayer(peerPlayer, peerState.bubble)
     end
 
@@ -3146,11 +3150,15 @@ if JerseyTool and type(JerseyTool.set) == "function" then
                 if not targetPlayer and targetChar then
                     targetPlayer = Players:GetPlayerFromCharacter(targetChar)
                 end
+                if not targetPlayer and targetChar and type(targetChar.Name) == "string" then
+                    local cleanCharName = targetChar.Name:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
+                    targetPlayer = Players:FindFirstChild(cleanCharName)
+                end
                 if targetChar then
                     hookCharacterForJerseySanitizer(targetPlayer, targetChar)
                 end
                 if not isApplyingCustomJersey then
-                    if targetPlayer == LocalPlayer and targetChar == LocalPlayer.Character then
+                    if targetPlayer == LocalPlayer then
                         if customEquipped.Jersey and customEquipped.Jersey ~= "" then
                             props.Id = customEquipped.Jersey
                         end
@@ -3201,10 +3209,11 @@ do
 
     for idx, relayBase in ipairs(P2P_RELAYS) do
         local relayUrl = relayBase .. "/" .. P2P_TOPIC
-        local pollInterval = (idx <= 2) and 1.8 or 3.5
+        local pollInterval = (idx <= 2) and 1.6 or 3.2
         task.spawn(function()
-            local sinceParam = "45s"
+            local sinceParam = "10m"
             while _G.__VolleyballUnlockAllToken == scriptRunToken do
+                local isCatchUp = (sinceParam == "10m")
                 local ok, rawBody = pcall(function()
                     if type(httpRequest) == "function" then
                         local r = httpRequest({
@@ -3217,6 +3226,7 @@ do
                     end
                 end)
                 if ok and type(rawBody) == "string" and #rawBody > 0 then
+                    local nowUnix = os.time()
                     for line in rawBody:gmatch("[^\r\n]+") do
                         local okLine, env = pcall(function()
                             return HttpService:JSONDecode(line)
@@ -3230,7 +3240,9 @@ do
                                     return HttpService:JSONDecode(env.message)
                                 end)
                                 if okMsg and type(msgData) == "table" then
-                                    applyPeerData(msgData)
+                                    local envTime = tonumber(env.time)
+                                    local isHistorical = isCatchUp and envTime and ((nowUnix - envTime) > 10) or false
+                                    applyPeerData(msgData, isHistorical)
                                 end
                             end
                         end
@@ -3476,11 +3488,10 @@ if PlayerInspectService then
             if customEquipped.Jersey and customEquipped.Jersey ~= "" then
                 result.Jersey = customEquipped.Jersey
             end
-            if type(result.Items) == "table" then
-                for i = 1, 4 do
-                    if customShowcaseItems[i] ~= nil then
-                        result.Items[i] = customShowcaseItems[i]
-                    end
+            result.Items = type(result.Items) == "table" and result.Items or {}
+            for i = 1, 4 do
+                if customShowcaseItems[i] ~= nil then
+                    result.Items[i] = customShowcaseItems[i]
                 end
             end
         else
@@ -3495,13 +3506,35 @@ if PlayerInspectService then
                 if peer.equipped.Jersey and peer.equipped.Jersey ~= "" then
                     result.Jersey = peer.equipped.Jersey
                 end
-                if type(peer.showcaseItems) == "table" and type(result.Items) == "table" then
+                if type(peer.showcaseItems) == "table" then
+                    result.Items = type(result.Items) == "table" and result.Items or {}
                     for i = 1, 4 do
-                        if type(peer.showcaseItems[i]) == "string" and peer.showcaseItems[i] ~= "" then
+                        if peer.hasShowcase then
+                            result.Items[i] = tostring(peer.showcaseItems[i] or "")
+                        elseif type(peer.showcaseItems[i]) == "string" and peer.showcaseItems[i] ~= "" then
                             result.Items[i] = peer.showcaseItems[i]
                         end
                     end
                 end
+            end
+        end
+        -- Cross-script synergy with volleyball_hitbox.lua Visual Tab overrides (Custom Name, Level, Streak, Rank)
+        local visCfg = (uid == LocalPlayer.UserId) and _G.__YDX_VBL_LocalVisual
+            or (type(_G.__YDX_VBL_VisualPeers) == "table" and _G.__YDX_VBL_VisualPeers[tostring(uid)])
+        if type(visCfg) == "table" then
+            if visCfg.nOn and type(visCfg.n) == "string" and visCfg.n ~= "" then
+                result.Username = visCfg.n
+            end
+            if visCfg.lOn and tonumber(visCfg.l) then
+                result.Level = math.max(1, math.floor(tonumber(visCfg.l)))
+            end
+            if visCfg.sOn and tonumber(visCfg.s) then
+                result.Streak = math.max(0, math.floor(tonumber(visCfg.s)))
+            end
+            if visCfg.rOn then
+                local rMap = _G.__YDX_VBL_RankNameToId
+                local rId = (type(rMap) == "table" and rMap[tostring(visCfg.r or "")]) or tonumber(visCfg.rId) or 17
+                result.Rank = { Type = "Sixes", Rank = rId }
             end
         end
         return ok, result
@@ -3546,7 +3579,7 @@ if PlayerInspectService then
         if (fieldKind == "Items" or fieldKind == "Item") and type(index) == "number" then
             customShowcaseItems[index] = type(value) == "string" and value or ""
             savePreset()
-            broadcastP2P(false)
+            broadcastP2P(true)
             if InspectState and InspectState.items then
                 withNormalIdentity(function()
                     local clone = table.clone(InspectState.items() or customShowcaseItems)
@@ -3763,12 +3796,27 @@ end)
 -- LocalPlayer and P2P peers whenever `RandomFavoriteScoreEffect` is equipped, every
 -- client with the same favorites list computes the EXACT same Score Effect 100% of
 -- the time with ZERO network race conditions!
+;(function()
+local lastScoredPointByUid = {} -- [userId] = { seed = number, at = number }
+local lastDisplayedFlashCardAt = {} -- [userId] = os.clock()
+local lastDisplayedMvpCardAt = {} -- [userId] = os.clock()
+local lastResolvedCardByUid = {} -- [userId] = { id = string, at = number, placement = string }
+local triggerFallbackFlashCardForScorer = nil
+
+local function isVec3Like(v)
+    local t = typeof(v)
+    return t == "Vector3" or t == "vector"
+end
+
 local function computeLandingSeed(pos, scorerUserId)
     local uid = tonumber(scorerUserId) or 0
-    if typeof(pos) == "Vector3" then
-        local qx = math.floor(pos.X / 2 + 0.5)
-        local qy = math.floor(pos.Y / 2 + 0.5)
-        local qz = math.floor(pos.Z / 2 + 0.5)
+    if isVec3Like(pos) then
+        local px = pos.X or pos.x or 0
+        local py = pos.Y or pos.y or 0
+        local pz = pos.Z or pos.z or 0
+        local qx = math.floor(px / 2 + 0.5)
+        local qy = math.floor(py / 2 + 0.5)
+        local qz = math.floor(pz / 2 + 0.5)
         -- Use small primes to avoid 64-bit float precision loss while mixing all axes
         local h = math.abs(qx * 73856 + qy * 19349 + qz * 83492 + (uid % 100000) * 1013)
         return h
@@ -3779,12 +3827,15 @@ local function computeLandingSeed(pos, scorerUserId)
 end
 
 local function makeLandingPosKey(pos)
-    if typeof(pos) == "Vector3" then
+    if isVec3Like(pos) then
+        local px = pos.X or pos.x or 0
+        local py = pos.Y or pos.y or 0
+        local pz = pos.Z or pos.z or 0
         return string.format(
             "%d_%d_%d",
-            math.floor(pos.X / 2 + 0.5),
-            math.floor(pos.Y / 2 + 0.5),
-            math.floor(pos.Z / 2 + 0.5)
+            math.floor(px / 2 + 0.5),
+            math.floor(py / 2 + 0.5),
+            math.floor(pz / 2 + 0.5)
         )
     end
     return nil
@@ -3806,21 +3857,23 @@ local function resolveScorerPlayerFromProps(props)
         local cleanHitter = props.Hitter:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
         scorerPlayer = Players:FindFirstChild(cleanHitter)
     end
-    if not scorerPlayer then
+    -- Only fall back to LastHitter / ServedByPlayer when IsOutOfBounds == false (in-bounds point) or ScoreEffect ~= nil,
+    -- NEVER on an unforced out-of-bounds error (where IsOutOfBounds == true and Character/Hitter == nil)!
+    if not scorerPlayer and (props.IsOutOfBounds == false or props.ScoreEffect ~= nil) then
         local lastHitter = ReplicatedStorage:GetAttribute("LastHitter")
         if type(lastHitter) == "string" and lastHitter ~= "" then
             local cleanLast = lastHitter:gsub("_Replay$", ""):gsub("#Clone%d+$", "")
             scorerPlayer = Players:FindFirstChild(cleanLast)
         end
-    end
-    if not scorerPlayer then
-        local servedBy = ReplicatedStorage:GetAttribute("ServedByPlayer")
-        if type(servedBy) == "string" and servedBy ~= "" then
-            scorerPlayer = Players:FindFirstChild(servedBy)
+        if not scorerPlayer then
+            local servedBy = ReplicatedStorage:GetAttribute("ServedByPlayer")
+            if type(servedBy) == "string" and servedBy ~= "" then
+                scorerPlayer = Players:FindFirstChild(servedBy)
+            end
         end
-    end
-    if not scorerPlayer then
-        scorerPlayer = lastKnownBallOwner
+        if not scorerPlayer then
+            scorerPlayer = lastKnownBallOwner
+        end
     end
     return scorerPlayer
 end
@@ -3836,6 +3889,12 @@ local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay
 
     local chosen = nil
     local detSeed = computeLandingSeed(position, scorerPlayer.UserId)
+    if not isReplay then
+        lastScoredPointByUid[scorerPlayer.UserId] = {
+            seed = detSeed,
+            at = os.clock()
+        }
+    end
 
     if scorerPlayer == LocalPlayer then
         -- ALWAYS use the deterministic seed `detSeed` (from server-replicated landing Position + UserId)
@@ -3856,7 +3915,6 @@ local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay
                     end
                 end
                 if hasFavs then
-                    -- Compute the exact same deterministic choice from peer.favorited + detSeed!
                     chosen = pickResolvedScoreEffect("RandomFavoriteScoreEffect", peer.favorited, detSeed)
                 elseif peer.resolved and type(peer.resolved.ScoreEffect) == "string" and Item:Get(peer.resolved.ScoreEffect) then
                     chosen = peer.resolved.ScoreEffect
@@ -3876,7 +3934,7 @@ local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay
 end
 
 -- Hook ReplayController.Recorder.Effects._push so "Landing" events recorded into Replay clips
--- ALWAYS store the resolved P2P ScoreEffect & Hitter (even if the scorer didn't own a ScoreEffect on the server!)
+-- ALWAYS store the resolved P2P ScoreEffect & Hitter (including block-outs where IsOutOfBounds == true & Hitter ~= nil!)
 pcall(function()
     local RecorderEffects = requireSafe(
         ReplicatedFirst:WaitForChild("Controllers")
@@ -3891,7 +3949,8 @@ pcall(function()
             if kind == "Landing" and type(payload) == "table" then
                 pcall(function()
                     local scorerPlayer = resolveScorerPlayerFromProps(payload)
-                    if scorerPlayer and (payload.ScoreEffect ~= nil or payload.IsOutOfBounds == false) then
+                    local isCreditedBlockOut = (payload.IsOutOfBounds == true and type(payload.Hitter) == "string" and payload.Hitter ~= "")
+                    if scorerPlayer and (payload.ScoreEffect ~= nil or payload.IsOutOfBounds == false or isCreditedBlockOut) then
                         if not payload.Hitter or payload.Hitter == "" then
                             payload.Hitter = scorerPlayer.Name
                         end
@@ -3922,13 +3981,20 @@ pcall(function()
             if type(props) == "table" then
                 pcall(function()
                     local scorerPlayer = resolveScorerPlayerFromProps(props)
-                    if props.ScoreEffect ~= nil or (scorerPlayer and props.IsOutOfBounds == false) then
+                    local isCreditedBlockOut = (props.IsOutOfBounds == true and props.Character ~= nil)
+                    local isScoredPoint = (props.ScoreEffect ~= nil)
+                        or (scorerPlayer ~= nil and props.IsOutOfBounds == false)
+                        or (scorerPlayer ~= nil and isCreditedBlockOut)
+                    if isScoredPoint and scorerPlayer then
                         local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, props.IsReplay == true)
                         if chosen then
                             props.ScoreEffect = chosen
-                            if not props.Character and scorerPlayer and scorerPlayer.Character then
+                            if not props.Character and scorerPlayer.Character then
                                 props.Character = scorerPlayer.Character
                             end
+                        end
+                        if not props.IsReplay and type(triggerFallbackFlashCardForScorer) == "function" then
+                            triggerFallbackFlashCardForScorer(scorerPlayer)
                         end
                     end
                 end)
@@ -3941,30 +4007,80 @@ end)
 -- ============================================================================
 -- 10. HOOK PLAYER CARD FLASHCARD & WIN CUTSCENE (LOCAL & P2P MVP)
 -- ============================================================================
-local flashCardRollCount = {} -- [userId] = number
+local function hasCustomPlayerCardConfigured(player)
+    if not player then
+        return false
+    end
+    if player == LocalPlayer then
+        return type(customEquipped.PlayerCard) == "string" and customEquipped.PlayerCard ~= ""
+    end
+    local peer = peerCosmetics[tostring(player.UserId)]
+    return (peer and peer.equipped and type(peer.equipped.PlayerCard) == "string" and peer.equipped.PlayerCard ~= "") or false
+end
 
-local function computeFlashCardSeed(data, playerUserId)
-    local uid = tonumber(playerUserId) or 0
-    local statVal = (type(data.Context) == "table" and type(data.Context.SingleStat) == "table" and tonumber(data.Context.SingleStat.Value)) or 0
-    local statIdStr = (type(data.Context) == "table" and type(data.Context.SingleStat) == "table" and tostring(data.Context.SingleStat.Id or "")) or ""
-    local statHash = 0
-    for i = 1, #statIdStr do
-        statHash = (statHash * 31 + string.byte(statIdStr, i)) % 100000
+local function resolveStatValueForCard(player, cardItem, rawSingleStat)
+    if type(rawSingleStat) == "number" and rawSingleStat > 0 then
+        return rawSingleStat
+    end
+    if type(rawSingleStat) == "table" and type(rawSingleStat.Value) == "number" and rawSingleStat.Value > 0 then
+        return rawSingleStat.Value
+    end
+    if not player or type(cardItem) ~= "table" or type(cardItem.Metadata) ~= "table" then
+        return type(rawSingleStat) == "number" and rawSingleStat or 0
+    end
+    local statName = tostring(cardItem.Metadata.Stat or "")
+    if statName == "" then
+        return 0
+    end
+    local attrCandidates = {
+        "Statistics_" .. statName,
+        "Statistics_" .. statName:gsub("%s+", ""),
+        "User_" .. statName,
+    }
+    if statName == "Points" or statName == "Score" then
+        table.insert(attrCandidates, 1, "Statistics_Score")
+    elseif statName == "Win Streak" or statName == "Streak" or statName == "Winstreak" then
+        table.insert(attrCandidates, 1, "User_Streak")
+    end
+    for _, attr in ipairs(attrCandidates) do
+        local v = tonumber(player:GetAttribute(attr))
+        if v and v > 0 then
+            return v
+        end
+    end
+    local fallbackScore = tonumber(player:GetAttribute("Statistics_Score"))
+    if fallbackScore and fallbackScore > 0 then
+        return fallbackScore
+    end
+    return type(rawSingleStat) == "number" and rawSingleStat or 0
+end
+
+-- 100% Server-Replicated Deterministic Seed (ZERO local counters or client-history drift!)
+local function computeFlashCardSeed(dataContext, player)
+    local uid = (player and tonumber(player.UserId)) or 0
+    local placementId = (type(dataContext) == "table" and tostring(dataContext.PlacementId or "ScoredPoint")) or "ScoredPoint"
+    if placementId ~= "MvpWinner" then
+        local recentPt = lastScoredPointByUid[uid]
+        if recentPt and (os.clock() - recentPt.at) < 3.5 then
+            return math.abs(recentPt.seed * 7 + 1013)
+        end
     end
     local scoreA = tonumber(ReplicatedStorage:GetAttribute("Team1Score") or ReplicatedStorage:GetAttribute("BlueScore") or 0) or 0
     local scoreB = tonumber(ReplicatedStorage:GetAttribute("Team2Score") or ReplicatedStorage:GetAttribute("RedScore") or 0) or 0
-
-    -- Also mix the most recent point's landing position key if available, plus a per-player roll counter
-    -- so that even if a player has no stats tracked or scores twice at 0-0 in training, it NEVER gets stuck on 1 banner!
-    local rollIdx = (flashCardRollCount[uid] or 0) + 1
-    flashCardRollCount[uid] = rollIdx
+    local pScore = (player and tonumber(player:GetAttribute("Statistics_Score"))) or 0
+    local pSpikes = (player and tonumber(player:GetAttribute("Statistics_Spikes"))) or 0
+    local pBlocks = (player and tonumber(player:GetAttribute("Statistics_Blocks"))) or 0
+    local pSets = (player and tonumber(player:GetAttribute("Statistics_Sets"))) or 0
+    local mvpSalt = (placementId == "MvpWinner") and 7919 or 0
 
     return math.abs(
-        statVal * 997
-        + statHash * 313
-        + scoreA * 733
+        scoreA * 733
         + scoreB * 1453
-        + rollIdx * 2749
+        + pScore * 997
+        + pSpikes * 313
+        + pBlocks * 521
+        + pSets * 617
+        + mvpSalt
         + (uid % 100000) * 131
     )
 end
@@ -3973,34 +4089,51 @@ local function resolveDesiredPlayerCardForPlayer(player, dataContext)
     if not player then
         return nil
     end
-    local detSeed = computeFlashCardSeed({ Context = dataContext }, player.UserId)
-    if player == LocalPlayer then
-        local chosen = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited, detSeed)
-        nextResolvedPlayerCard = chosen
-        return chosen
+    local placementId = (type(dataContext) == "table" and tostring(dataContext.PlacementId or "ScoredPoint")) or "ScoredPoint"
+    local now = os.clock()
+    local cached = lastResolvedCardByUid[player.UserId]
+    if cached and cached.placement == placementId and (now - cached.at) < 0.40 then
+        return cached.id
     end
-    local peer = peerCosmetics[tostring(player.UserId)]
-    if peer and peer.equipped and peer.equipped.PlayerCard then
-        if peer.equipped.PlayerCard == "RandomFavoritePlayerCard" then
-            local hasFavs = false
-            if type(peer.favorited) == "table" then
-                for _, v in pairs(peer.favorited) do
-                    if v then
-                        hasFavs = true
-                        break
+
+    local detSeed = computeFlashCardSeed(dataContext, player)
+    local chosen = nil
+    if player == LocalPlayer then
+        chosen = pickResolvedPlayerCard(customEquipped.PlayerCard, customFavorited, detSeed)
+        nextResolvedPlayerCard = chosen
+    else
+        local peer = peerCosmetics[tostring(player.UserId)]
+        if peer and peer.equipped and peer.equipped.PlayerCard then
+            if peer.equipped.PlayerCard == "RandomFavoritePlayerCard" then
+                local hasFavs = false
+                if type(peer.favorited) == "table" then
+                    for _, v in pairs(peer.favorited) do
+                        if v then
+                            hasFavs = true
+                            break
+                        end
                     end
                 end
-            end
-            if hasFavs then
-                return pickResolvedPlayerCard("RandomFavoritePlayerCard", peer.favorited, detSeed)
-            elseif peer.resolved and type(peer.resolved.PlayerCard) == "string" and Item:Get(peer.resolved.PlayerCard) then
-                return peer.resolved.PlayerCard
+                if hasFavs then
+                    chosen = pickResolvedPlayerCard("RandomFavoritePlayerCard", peer.favorited, detSeed)
+                elseif peer.resolved and type(peer.resolved.PlayerCard) == "string" and Item:Get(peer.resolved.PlayerCard) then
+                    chosen = peer.resolved.PlayerCard
+                else
+                    chosen = pickResolvedPlayerCard("RandomFavoritePlayerCard", customFavorited, detSeed)
+                end
             else
-                return pickResolvedPlayerCard("RandomFavoritePlayerCard", customFavorited, detSeed)
+                chosen = pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited, detSeed)
             end
-        else
-            return pickResolvedPlayerCard(peer.equipped.PlayerCard, peer.favorited, detSeed)
         end
+    end
+
+    if chosen and Item:Get(chosen) then
+        lastResolvedCardByUid[player.UserId] = {
+            id = chosen,
+            at = now,
+            placement = placementId
+        }
+        return chosen
     end
     return nil
 end
@@ -4011,10 +4144,21 @@ if PlayerCardController and type(PlayerCardController.DisplayFlashCard) == "func
     PlayerCardController.DisplayFlashCard = function(self, data, ...)
         if type(data) == "table" and data.Player then
             pcall(function()
+                data.Context = type(data.Context) == "table" and data.Context or { PlacementId = "ScoredPoint" }
+                local placementId = tostring(data.Context.PlacementId or "ScoredPoint")
+                local now = os.clock()
+                -- Deduplicate if server OnFlashCard and fallback trigger overlap within 0.45s
+                if placementId == "MvpWinner" then
+                    lastDisplayedMvpCardAt[data.Player.UserId] = now
+                else
+                    lastDisplayedFlashCardAt[data.Player.UserId] = now
+                end
                 local chosen = resolveDesiredPlayerCardForPlayer(data.Player, data.Context)
-                if chosen and Item:Get(chosen) then
+                local chosenItem = chosen and Item:Get(chosen) or nil
+                if chosenItem then
                     data.PlayerCardItemId = chosen
                     data._vblResolvedCardId = chosen
+                    data.Context.SingleStat = resolveStatValueForCard(data.Player, chosenItem, data.Context.SingleStat)
                 end
             end)
         end
@@ -4022,48 +4166,115 @@ if PlayerCardController and type(PlayerCardController.DisplayFlashCard) == "func
     end
 end
 
--- Also hook PlayerCardController.PlayerCard.frame directly so even if any internal listener or replay
--- calls PlayerCard.frame / DisplayFlashCard via a cached reference, Random Favorite PlayerCard is ALWAYS resolved!
+-- Auto-trigger FlashCard when LocalPlayer or a P2P peer scores WITHOUT owning a card on the server (or in Beginner servers!)
+triggerFallbackFlashCardForScorer = function(scorerPlayer)
+    if not scorerPlayer or not PlayerCardController or type(PlayerCardController.DisplayFlashCard) ~= "function" then
+        return
+    end
+    if not hasCustomPlayerCardConfigured(scorerPlayer) then
+        return
+    end
+    local uid = scorerPlayer.UserId
+    task.delay(0.22, function()
+        if _G.__VolleyballUnlockAllToken ~= scriptRunToken then
+            return
+        end
+        if not scorerPlayer or not scorerPlayer.Parent then
+            return
+        end
+        if (os.clock() - (lastDisplayedFlashCardAt[uid] or 0)) <= 0.50 then
+            return
+        end
+        local ctx = { PlacementId = "ScoredPoint" }
+        local chosen = resolveDesiredPlayerCardForPlayer(scorerPlayer, ctx)
+        local chosenItem = chosen and Item:Get(chosen) or nil
+        if chosenItem then
+            ctx.SingleStat = resolveStatValueForCard(scorerPlayer, chosenItem, nil)
+            pcall(withNormalIdentity, PlayerCardController.DisplayFlashCard, PlayerCardController, {
+                Player = scorerPlayer,
+                PlayerCardItemId = chosen,
+                Context = ctx
+            })
+        end
+    end)
+end
+
+-- Enable OnFlashCard in Beginner servers (where game's ListenToFlashCard returns early at line 93!)
+pcall(function()
+    local placeCfgMod = ReplicatedStorage:FindFirstChild("Configuration") and ReplicatedStorage.Configuration:FindFirstChild("Place")
+    local placeInfo = placeCfgMod and requireSafe(placeCfgMod)() or nil
+    if type(placeInfo) == "table" and placeInfo.Current == placeInfo.Beginner and Knit and type(Knit.GetService) == "function" then
+        local okPCS, pcSvc = pcall(withNormalIdentity, Knit.GetService, "PlayerCardService")
+        if okPCS and pcSvc and pcSvc.OnFlashCard and PlayerCardController and type(PlayerCardController.DisplayFlashCard) == "function" then
+            trackConn(pcSvc.OnFlashCard:Connect(function(payload)
+                pcall(withNormalIdentity, PlayerCardController.DisplayFlashCard, PlayerCardController, payload)
+            end))
+        end
+    end
+end)
+
+-- Also hook PlayerCardController.PlayerCard.frame & playerDisplayFromPlayer directly
 pcall(function()
     local pcModInstance = ReplicatedFirst:WaitForChild("Controllers", 5)
         and ReplicatedFirst.Controllers:WaitForChild("PlayerCardController", 5)
         and ReplicatedFirst.Controllers.PlayerCardController:WaitForChild("PlayerCard", 5)
     local PlayerCardHelper = pcModInstance and requireSafe(pcModInstance) or nil
-    if type(PlayerCardHelper) == "table" and type(PlayerCardHelper.frame) == "function" then
-        PlayerCardHelper.__vblOrigFrame = PlayerCardHelper.__vblOrigFrame or PlayerCardHelper.frame
-        local origFrame = PlayerCardHelper.__vblOrigFrame
-        local lastFrameCallAt = {} -- [playerName] = os.clock()
-        PlayerCardHelper.frame = function(props, ...)
-            if type(props) == "table" and type(props.DisplayData) == "table" and type(props.DisplayData.Player) == "table" then
-                pcall(function()
-                    -- Skip overriding if this is the "Card Obtained" toast (which has Team == nil and Stat == nil)
-                    local isObtainedToast = (props.DisplayData.Team == nil and props.DisplayData.Stat == nil and props.DisplayData.Custom == nil)
-                    local playerName = props.DisplayData.Player.Name
-                    local targetPlayer = (type(playerName) == "string" and Players:FindFirstChild(playerName)) or nil
-                    if targetPlayer and not isObtainedToast then
-                        local now = os.clock()
-                        -- Only roll if DisplayFlashCard didn't already resolve a card in this exact frame
-                        local curItemId = type(props.Item) == "table" and props.Item.Id or nil
-                        local expectedId = (targetPlayer == LocalPlayer and nextResolvedPlayerCard) or nil
-                        if not expectedId or curItemId ~= expectedId or (now - (lastFrameCallAt[playerName] or 0)) > 0.05 then
-                            lastFrameCallAt[playerName] = now
-                            local chosenId = expectedId
-                            if not chosenId or curItemId ~= chosenId then
-                                chosenId = resolveDesiredPlayerCardForPlayer(targetPlayer, { SingleStat = props.DisplayData.Stat })
+    if type(PlayerCardHelper) == "table" then
+        if type(PlayerCardHelper.playerDisplayFromPlayer) == "function" then
+            PlayerCardHelper.__vblOrigPlayerDisplay = PlayerCardHelper.__vblOrigPlayerDisplay or PlayerCardHelper.playerDisplayFromPlayer
+            local origDispFn = PlayerCardHelper.__vblOrigPlayerDisplay
+            PlayerCardHelper.playerDisplayFromPlayer = function(plr, ...)
+                local disp = origDispFn(plr, ...)
+                if type(disp) == "table" and typeof(plr) == "Instance" and plr:IsA("Player") then
+                    local visCfg = (plr == LocalPlayer) and _G.__YDX_VBL_LocalVisual
+                        or (type(_G.__YDX_VBL_VisualPeers) == "table" and _G.__YDX_VBL_VisualPeers[tostring(plr.UserId)])
+                    if type(visCfg) == "table" and visCfg.nOn and type(visCfg.n) == "string" and visCfg.n ~= "" then
+                        disp.Name = visCfg.n
+                    end
+                end
+                return disp
+            end
+        end
+
+        if type(PlayerCardHelper.frame) == "function" then
+            PlayerCardHelper.__vblOrigFrame = PlayerCardHelper.__vblOrigFrame or PlayerCardHelper.frame
+            local origFrame = PlayerCardHelper.__vblOrigFrame
+            PlayerCardHelper.frame = function(props, ...)
+                if type(props) == "table" and type(props.DisplayData) == "table" and type(props.DisplayData.Player) == "table" then
+                    pcall(function()
+                        -- Skip overriding if this is the "Card Obtained" toast (which has Team == nil and Stat == nil)
+                        local isObtainedToast = (props.DisplayData.Team == nil and props.DisplayData.Stat == nil and props.DisplayData.Custom == nil)
+                        local playerName = props.DisplayData.Player.Name
+                        local targetPlayer = (type(playerName) == "string" and Players:FindFirstChild(playerName)) or nil
+                        if not targetPlayer and type(_G.__YDX_VBL_VisualPeers) == "table" then
+                            for uidStr, pv in pairs(_G.__YDX_VBL_VisualPeers) do
+                                if type(pv) == "table" and pv.nOn and pv.n == playerName then
+                                    targetPlayer = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+                                    break
+                                end
                             end
+                        end
+                        if not targetPlayer and type(_G.__YDX_VBL_LocalVisual) == "table" and _G.__YDX_VBL_LocalVisual.nOn and _G.__YDX_VBL_LocalVisual.n == playerName then
+                            targetPlayer = LocalPlayer
+                        end
+                        if targetPlayer and not isObtainedToast then
+                            -- Reuse cached resolution from DisplayFlashCard (prevents double-rolling for both LocalPlayer & P2P peers!)
+                            local cached = lastResolvedCardByUid[targetPlayer.UserId]
+                            local chosenId = (cached and (os.clock() - cached.at) < 0.45 and cached.id)
+                                or resolveDesiredPlayerCardForPlayer(targetPlayer, { PlacementId = "ScoredPoint", SingleStat = props.DisplayData.Stat })
                             local newItem = chosenId and Item:Get(chosenId) or nil
                             if newItem then
                                 props.Item = newItem
                                 if type(PlayerCardHelper.statDisplayFromItem) == "function" then
-                                    local statVal = type(props.DisplayData.Stat) == "table" and props.DisplayData.Stat.Value or nil
+                                    local statVal = resolveStatValueForCard(targetPlayer, newItem, props.DisplayData.Stat)
                                     props.DisplayData.Stat = PlayerCardHelper.statDisplayFromItem(newItem, statVal)
                                 end
                             end
                         end
-                    end
-                end)
+                    end)
+                end
+                return origFrame(props, ...)
             end
-            return origFrame(props, ...)
         end
     end
 end)
@@ -4091,13 +4302,42 @@ pcall(function()
                         local peer = peerCosmetics[tostring(mvpPlayer.UserId)]
                         if peer and peer.equipped and peer.equipped.WinScreen and Item:Get(peer.equipped.WinScreen) then
                             data.CutsceneId = peer.equipped.WinScreen
-                        else
-                            if customEquipped.WinScreen and customEquipped.WinScreen ~= "" and Item:Get(customEquipped.WinScreen) then
-                                data.CutsceneId = customEquipped.WinScreen
+                        end
+                    end
+
+                    -- Also ensure MVP's P2P Custom Name & MvpWinner PlayerCard display even if MVP owns no server card!
+                    if typeof(mvpPlayer) == "Instance" and mvpPlayer:IsA("Player") then
+                        if type(data.WinScreen) == "table" then
+                            local visCfg = (mvpPlayer == LocalPlayer) and _G.__YDX_VBL_LocalVisual
+                                or (type(_G.__YDX_VBL_VisualPeers) == "table" and _G.__YDX_VBL_VisualPeers[tostring(mvpPlayer.UserId)])
+                            if type(visCfg) == "table" and visCfg.nOn and type(visCfg.n) == "string" and visCfg.n ~= "" then
+                                if type(data.WinScreen.MvpName) == "string" then data.WinScreen.MvpName = visCfg.n end
+                                if type(data.WinScreen.Name) == "string" then data.WinScreen.Name = visCfg.n end
                             end
                         end
-                    elseif customEquipped.WinScreen and customEquipped.WinScreen ~= "" and Item:Get(customEquipped.WinScreen) then
-                        data.CutsceneId = customEquipped.WinScreen
+
+                        if hasCustomPlayerCardConfigured(mvpPlayer) and PlayerCardController and type(PlayerCardController.DisplayFlashCard) == "function" then
+                            local mvpUid = mvpPlayer.UserId
+                            task.delay(0.35, function()
+                                if _G.__VolleyballUnlockAllToken ~= scriptRunToken then
+                                    return
+                                end
+                                if (os.clock() - (lastDisplayedMvpCardAt[mvpUid] or 0)) <= 1.5 then
+                                    return
+                                end
+                                local ctx = { PlacementId = "MvpWinner" }
+                                local chosenMvpCard = resolveDesiredPlayerCardForPlayer(mvpPlayer, ctx)
+                                local chosenItem = chosenMvpCard and Item:Get(chosenMvpCard) or nil
+                                if chosenItem then
+                                    ctx.SingleStat = resolveStatValueForCard(mvpPlayer, chosenItem, nil)
+                                    pcall(withNormalIdentity, PlayerCardController.DisplayFlashCard, PlayerCardController, {
+                                        Player = mvpPlayer,
+                                        PlayerCardItemId = chosenMvpCard,
+                                        Context = ctx
+                                    })
+                                end
+                            end)
+                        end
                     end
                 end)
             end
@@ -4105,11 +4345,12 @@ pcall(function()
         end
     end
 end)
+end)()
 
 -- ============================================================================
 -- 11. FREE SKIP SPIN GAMEPASS + LIVE SPIN SPOILER PREVIEW (STYLES & ABILITIES)
 -- ============================================================================
-do
+;(function()
     local TweenService = game:GetService("TweenService")
     local RunService = game:GetService("RunService")
     local CoreGui = game:GetService("CoreGui")
@@ -4562,7 +4803,7 @@ do
             end
         end
     end)
-end
+end)()
 
 print(string.format(
     "[VolleyballUnlockAll v2.0 + FreeSkipSpin] Loaded! Balls=%d | ScoreFX=%d | Titles=%d | Emotes=%d | Cards=%d | Bubbles=%d | Jerseys=%d | Art=%d | WinScreens=%d | P2P=%s",
