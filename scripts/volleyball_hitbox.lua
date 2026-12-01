@@ -3692,10 +3692,12 @@ local RANK_ID_TO_ICON = {
     [17] = "rbxassetid://114774272779136",
 }
 
+local RanksCfgMod = nil
 pcall(function()
     local cfg = ReplicatedStorage:FindFirstChild("Configuration")
     if cfg and cfg:FindFirstChild("Ranks") then
         local ranksMod = requireSafe(cfg.Ranks)
+        RanksCfgMod = ranksMod
         if type(ranksMod) == "table" and type(ranksMod.Data) == "table" then
             for id, data in pairs(ranksMod.Data) do
                 if type(data) == "table" and type(data.Name) == "string" then
@@ -3753,6 +3755,7 @@ local OriginalTrueStats = {
     Streak = LocalPlayer:GetAttribute("User_Streak") or 0,
     Rank = LocalPlayer:GetAttribute("CurrentRank") or -1,
     Experience = nil,
+    RankedElos = nil,
 }
 
 pcall(function()
@@ -3900,6 +3903,38 @@ applyVisualProfileSpoof = function(forceUIRebuild)
                     pcall(withNormalIdentity, PlayerInspectStateRef.rank, { Type = "Sixes", Rank = rankId })
                 end
             end
+            if SessionStateRef and type(SessionStateRef.seasonal) == "function" and RanksCfgMod and type(RanksCfgMod.getEloFromRank) == "function" then
+                local seasonal = SessionStateRef.seasonal()
+                if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
+                    if OriginalTrueStats.RankedElos == nil then
+                        OriginalTrueStats.RankedElos = {}
+                        for modeKey, modeTbl in pairs(seasonal.Ranked) do
+                            if type(modeTbl) == "table" then
+                                OriginalTrueStats.RankedElos[modeKey] = {
+                                    Elo = modeTbl.Elo,
+                                    Games = modeTbl.Games,
+                                }
+                            end
+                        end
+                    end
+                    local targetElo = (rankId >= 0) and RanksCfgMod.getEloFromRank(rankId) or 0
+                    local changedAny = false
+                    for _, modeTbl in pairs(seasonal.Ranked) do
+                        if type(modeTbl) == "table" then
+                            if modeTbl.Elo ~= targetElo or (rankId >= 0 and (modeTbl.Games or 0) < 5) then
+                                modeTbl.Elo = targetElo
+                                if rankId >= 0 and (modeTbl.Games or 0) < 5 then
+                                    modeTbl.Games = 5
+                                end
+                                changedAny = true
+                            end
+                        end
+                    end
+                    if changedAny and forceUIRebuild then
+                        pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
+                    end
+                end
+            end
         elseif forceUIRebuild then
             LocalPlayer:SetAttribute("CurrentRank", OriginalTrueStats.Rank)
             local origIcon = RANK_ID_TO_ICON[OriginalTrueStats.Rank] or ""
@@ -3907,6 +3942,18 @@ applyVisualProfileSpoof = function(forceUIRebuild)
                 local rec = ScoreboardCtrlRef._Records[LocalPlayer]
                 if rec and type(rec.Entry) == "table" and type(rec.Entry.RankIcon) == "function" then
                     pcall(withNormalIdentity, rec.Entry.RankIcon, origIcon)
+                end
+            end
+            if OriginalTrueStats.RankedElos and SessionStateRef and type(SessionStateRef.seasonal) == "function" then
+                local seasonal = SessionStateRef.seasonal()
+                if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
+                    for modeKey, origData in pairs(OriginalTrueStats.RankedElos) do
+                        if type(seasonal.Ranked[modeKey]) == "table" then
+                            seasonal.Ranked[modeKey].Elo = origData.Elo
+                            seasonal.Ranked[modeKey].Games = origData.Games
+                        end
+                    end
+                    pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
                 end
             end
         end
