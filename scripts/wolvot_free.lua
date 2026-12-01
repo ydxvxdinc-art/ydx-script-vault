@@ -455,6 +455,7 @@ if type(env.WolvotFreeUnload) == "function" then pcall(env.WolvotFreeUnload) end
 local alive, enabled, ready = true, true, true
 local connections = {}
 local sslConfig = {
+    autoMatch = true,
     freeplayFreestyle = true,
     airMechanics = true,
     bumpsEnabled = true,
@@ -495,7 +496,7 @@ gui.DisplayOrder = 80
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LP:WaitForChild("PlayerGui")
 
-local PANEL_W, PANEL_H = 304, 276
+local PANEL_W, PANEL_H = 304, 310
 
 local shadow = Instance.new("Frame")
 shadow.Name = "Shadow"
@@ -657,6 +658,35 @@ local function tween(obj, props, t)
     TweenService:Create(obj, TweenInfo.new(t or .18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
 end
 
+local AUTO_MATCH_ON_BG = Color3.fromRGB(22, 68, 56)
+local AUTO_MATCH_OFF_BG = Color3.fromRGB(30, 34, 48)
+local AUTO_MATCH_ON_STROKE = Color3.fromRGB(46, 224, 152)
+
+local autoMatchBtn = Instance.new("TextButton")
+autoMatchBtn.Name = "AutoMatchBtn"
+autoMatchBtn.Size = UDim2.new(1, -24, 0, 30)
+autoMatchBtn.Position = UDim2.fromOffset(12, 86)
+autoMatchBtn.BackgroundColor3 = sslConfig.autoMatch and AUTO_MATCH_ON_BG or AUTO_MATCH_OFF_BG
+autoMatchBtn.Text = sslConfig.autoMatch and "AUTO MATCH: ON  [SO QUANDO ACABA]" or "AUTO MATCH: OFF"
+autoMatchBtn.Font = Enum.Font.GothamBlack
+autoMatchBtn.TextSize = 11
+autoMatchBtn.TextColor3 = sslConfig.autoMatch and Color3.fromRGB(224, 255, 240) or Color3.fromRGB(148, 158, 188)
+autoMatchBtn.BorderSizePixel = 0
+autoMatchBtn.ZIndex = 3
+autoMatchBtn.Parent = bodyFrame
+corner(autoMatchBtn, 8)
+local autoMatchStroke = strokeOf(autoMatchBtn, sslConfig.autoMatch and AUTO_MATCH_ON_STROKE or ACCENT, 1, sslConfig.autoMatch and .32 or .74)
+
+autoMatchBtn.MouseButton1Click:Connect(function()
+    sslConfig.autoMatch = not sslConfig.autoMatch
+    local on = sslConfig.autoMatch
+    tween(autoMatchBtn, { BackgroundColor3 = on and AUTO_MATCH_ON_BG or AUTO_MATCH_OFF_BG }, .15)
+    autoMatchBtn.Text = on and "AUTO MATCH: ON  [SO QUANDO ACABA]" or "AUTO MATCH: OFF"
+    autoMatchBtn.TextColor3 = on and Color3.fromRGB(224, 255, 240) or Color3.fromRGB(148, 158, 188)
+    autoMatchStroke.Color = on and AUTO_MATCH_ON_STROKE or ACCENT
+    autoMatchStroke.Transparency = on and .32 or .74
+end)
+
 local function makeFeatureChip(name, labelText, xPos, yPos, initial, accentOn, onToggle)
     local btn = Instance.new("TextButton")
     btn.Name = name
@@ -705,23 +735,23 @@ local function makeFeatureChip(name, labelText, xPos, yPos, initial, accentOn, o
     return btn
 end
 
-makeFeatureChip("ChipFreestyle", "Freeplay Freestyle", 12, 88, sslConfig.freeplayFreestyle, FREESTYLE_COLOR, function(v)
+makeFeatureChip("ChipFreestyle", "Freeplay Freestyle", 12, 124, sslConfig.freeplayFreestyle, FREESTYLE_COLOR, function(v)
     sslConfig.freeplayFreestyle = v
 end)
-makeFeatureChip("ChipAir", "Smart Dashes", 156, 88, sslConfig.airMechanics, ON_COLOR, function(v)
+makeFeatureChip("ChipAir", "Smart Dashes", 156, 124, sslConfig.airMechanics, ON_COLOR, function(v)
     sslConfig.airMechanics = v
 end)
-makeFeatureChip("ChipBump", "Bumps & Demos", 12, 122, sslConfig.bumpsEnabled, ON_COLOR, function(v)
+makeFeatureChip("ChipBump", "Bumps & Demos", 12, 158, sslConfig.bumpsEnabled, ON_COLOR, function(v)
     sslConfig.bumpsEnabled = v
 end)
-makeFeatureChip("ChipBoost", "Boost Pathing", 156, 122, sslConfig.boostPathing, ON_COLOR, function(v)
+makeFeatureChip("ChipBoost", "Boost Pathing", 156, 158, sslConfig.boostPathing, ON_COLOR, function(v)
     sslConfig.boostPathing = v
 end)
 
 local modeBadge = Instance.new("TextLabel")
 modeBadge.Name = "ModeBadge"
 modeBadge.Size = UDim2.new(1, -24, 0, 24)
-modeBadge.Position = UDim2.fromOffset(12, 158)
+modeBadge.Position = UDim2.fromOffset(12, 194)
 modeBadge.BackgroundColor3 = Color3.fromRGB(22, 26, 40)
 modeBadge.Text = "MODE: STANDBY"
 modeBadge.Font = Enum.Font.GothamBlack
@@ -736,7 +766,7 @@ local modeBadgeStroke = strokeOf(modeBadge, ACCENT, 1, .72)
 local statusPill = Instance.new("Frame")
 statusPill.Name = "StatusBar"
 statusPill.Size = UDim2.new(1, -24, 0, 34)
-statusPill.Position = UDim2.fromOffset(12, 190)
+statusPill.Position = UDim2.fromOffset(12, 226)
 statusPill.BackgroundColor3 = Color3.fromRGB(24, 28, 44)
 statusPill.BackgroundTransparency = 0
 statusPill.ZIndex = 3
@@ -788,6 +818,9 @@ bindGrad.Parent = bindBtn
 local skinGrad = toggleGrad:Clone()
 skinGrad.Parent = skinBtn
 
+local autoMatchGrad = toggleGrad:Clone()
+autoMatchGrad.Parent = autoMatchBtn
+
 local toggleScale = Instance.new("UIScale")
 toggleScale.Parent = toggle
 
@@ -801,9 +834,12 @@ local bindScale = Instance.new("UIScale")
 bindScale.Parent = bindBtn
 local skinScale = Instance.new("UIScale")
 skinScale.Parent = skinBtn
+local autoMatchScale = Instance.new("UIScale")
+autoMatchScale.Parent = autoMatchBtn
 hoverable(toggle, toggleScale)
 hoverable(bindBtn, bindScale)
 hoverable(skinBtn, skinScale)
+hoverable(autoMatchBtn, autoMatchScale)
 
 ----------------------------------------------------------------------
 -- Instant Visual Skin Changer & Native Garage Unlocker (Turbo Soccer)
@@ -1144,6 +1180,211 @@ end
 
 connect(toggle.Activated, flipToggle)
 connect(bindBtn.Activated, function() setBinding(true) end)
+
+----------------------------------------------------------------------
+-- Overnight Anti-AFK & Post-Match Only Auto-Match (ZERO Forfeit Risk)
+----------------------------------------------------------------------
+local autoMatchHint = nil
+do
+    -- 1. Anti-AFK: prevents Roblox 20m idle disconnect and AfkHop while running overnight
+    local VirtualUser = nil
+    pcall(function() VirtualUser = game:GetService("VirtualUser") end)
+    if LP then
+        connect(LP.Idled, function()
+            if not alive or not VirtualUser then return end
+            pcall(function()
+                VirtualUser:CaptureController()
+                local cam = workspace.CurrentCamera
+                VirtualUser:ClickButton2(Vector2.zero, cam and cam.CFrame or CFrame.identity)
+            end)
+        end)
+    end
+
+    -- 2. Post-Match Only Auto-Match Engine
+    -- STRICT GUARANTEE: NEVER fires on startup/autoexec, NEVER fires in lobby/searching,
+    -- NEVER fires during countdown, active play, goal replay, or overtime.
+    -- ONLY invokes MatchResult.live:pressAgain() AFTER a match has officially ended
+    -- and the post-match result screen (CarSoccerMatchResult) is open!
+    local bootClock = os.clock()
+    local MatchResultMod, MatchLoadingMod = nil, nil
+    local lastRequireTry = 0
+    local lastSimTickVal, lastSimTickTime = nil, 0
+    local trackedOpenToken = nil
+    local resultOpenedAt = nil
+    local nextPressAllowedAt = 0
+    local completedResultToken = nil
+    local lastQueueActionAt = 0
+
+    local function resolveMatchModules()
+        if MatchResultMod and MatchLoadingMod then return end
+        local now = os.clock()
+        if now - lastRequireTry < 2.0 then return end
+        lastRequireTry = now
+        local ps = LP and LP:FindFirstChild("PlayerScripts")
+        local client = ps and ps:FindFirstChild("Client")
+        if not client then return end
+        if not MatchResultMod then
+            local mr = client:FindFirstChild("MatchResult")
+            if mr and mr:IsA("ModuleScript") then
+                local ok, mod = pcall(require, mr)
+                if ok and type(mod) == "table" then MatchResultMod = mod end
+            end
+        end
+        if not MatchLoadingMod then
+            local ml = client:FindFirstChild("MatchLoading")
+            if ml and ml:IsA("ModuleScript") then
+                local ok, mod = pcall(require, ml)
+                if ok and type(mod) == "table" then MatchLoadingMod = mod end
+            end
+        end
+    end
+
+    local function isAlreadySearchingOrLoading()
+        if LP and LP:GetAttribute("CarSoccerSearching") == true then
+            return true
+        end
+        local pg = LP and LP:FindFirstChild("PlayerGui")
+        if pg then
+            local entryStill = pg:FindFirstChild("CarSoccerEntryStill")
+            if entryStill and entryStill:IsA("ScreenGui") and entryStill.Enabled then
+                return true
+            end
+            local initLoad = pg:FindFirstChild("CarSoccerLoading")
+            if initLoad and LP:GetAttribute("CarSoccerLoadingDone") ~= true then
+                return true
+            end
+        end
+        if MatchLoadingMod and type(MatchLoadingMod.backdropOf) == "table" then
+            for guiObj in pairs(MatchLoadingMod.backdropOf) do
+                if typeof(guiObj) == "Instance" and guiObj.Parent and guiObj:IsA("ScreenGui") and guiObj.Enabled then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function isActiveMatchRunning(now)
+        if trainActive then return true end
+        local arena = P and P.arena
+        if arena then
+            local phase = arena.phase
+            -- In Turbo Soccer, arena.phase is "countdown", "play", "goal", or "over".
+            -- Any phase other than "over" while simulation ticked recently = match IN PROGRESS!
+            if type(phase) == "string" and phase ~= "over" and (now - lastSimTickTime) < 3.0 then
+                return true
+            end
+            -- In Blox League (no arena.phase string), if P.tick advanced in last 2.0s, match is running
+            if phase == nil and (now - lastSimTickTime) < 2.0 then
+                return true
+            end
+        end
+        return false
+    end
+
+    local pollAccum = 0
+    connect(RunService.Heartbeat, function(dt)
+        if not alive then return end
+        local now = os.clock()
+        local curTick = P and P.tick
+        if curTick ~= nil and curTick ~= lastSimTickVal then
+            lastSimTickVal = curTick
+            lastSimTickTime = now
+        end
+
+        pollAccum += dt
+        if pollAccum < 0.25 then return end
+        pollAccum = 0
+
+        if not enabled or not sslConfig.autoMatch then
+            autoMatchHint = nil
+            resultOpenedAt = nil
+            trackedOpenToken = nil
+            return
+        end
+
+        if LP and LP:GetAttribute("CarSoccerSearching") == true then
+            autoMatchHint = "Auto Match | Na fila buscando partida..."
+        elseif (now - lastQueueActionAt) >= 4.0 and resultOpenedAt == nil then
+            autoMatchHint = nil
+        end
+
+        -- Lock 1: Never fire during initial autoexec / server join boot window
+        if (now - bootClock) < 4.0 or (now - lastQueueActionAt) < 5.0 then
+            return
+        end
+
+        resolveMatchModules()
+        local mrLive = MatchResultMod and MatchResultMod.live
+        -- Lock 2: Official post-match screen (CarSoccerMatchResult) MUST be open and visible
+        if type(mrLive) ~= "table"
+            or mrLive.isOpen ~= true
+            or not mrLive.gui
+            or not mrLive.gui.Parent
+            or mrLive.gui.Enabled ~= true then
+            resultOpenedAt = nil
+            trackedOpenToken = nil
+            return
+        end
+
+        -- Lock 3: Hard veto if any match simulation is still active or client is already searching/loading
+        if isActiveMatchRunning(now) or isAlreadySearchingOrLoading() then
+            resultOpenedAt = nil
+            return
+        end
+
+        -- Lock 4: Skip private lobbies (where Play Again is hidden) or non-leader party guests
+        if mrLive.private == true or (mrLive.againHolder and mrLive.againHolder.Visible == false) then
+            return
+        end
+        if mrLive.hooks and type(mrLive.hooks.partyMember) == "function" then
+            local okParty, isGuest = pcall(mrLive.hooks.partyMember)
+            if okParty and isGuest == true then return end
+        end
+        if mrLive.seasonRevealing == true then
+            autoMatchHint = "Auto Match | Aguardando animacao de rank..."
+            return
+        end
+
+        local token = mrLive.token or 0
+        if completedResultToken == token then
+            return
+        end
+
+        if trackedOpenToken ~= token or resultOpenedAt == nil then
+            trackedOpenToken = token
+            resultOpenedAt = now
+            nextPressAllowedAt = now + 2.4
+            autoMatchHint = "Auto Match | Partida acabou! Puxando em 2s..."
+            return
+        end
+
+        -- Lock 5: Wait settle delay (2.4s) after post-match screen opens before pressing Play Again
+        local waitLeft = math.max(nextPressAllowedAt - now, 2.4 - (now - resultOpenedAt))
+        if waitLeft > 0 then
+            autoMatchHint = string.format("Auto Match | Fim confirmado (%.1fs)...", waitLeft)
+            return
+        end
+
+        if type(mrLive.pressAgain) == "function" then
+            local hadRankedPending = (mrLive.rankedPending ~= nil)
+            local okPress = pcall(mrLive.pressAgain, mrLive)
+            if okPress then
+                if hadRankedPending and mrLive.isOpen == true then
+                    nextPressAllowedAt = now + 1.8
+                    autoMatchHint = "Auto Match | Confirmando rank..."
+                else
+                    completedResultToken = token
+                    lastQueueActionAt = now
+                    resultOpenedAt = nil
+                    autoMatchHint = "Auto Match | Puxando proxima partida!"
+                end
+            else
+                nextPressAllowedAt = now + 3.0
+            end
+        end
+    end)
+end
 
 ----------------------------------------------------------------------
 -- Skin Changer & Native Garage Unlocker Logic
@@ -6203,7 +6444,7 @@ task.spawn(function()
                         updateModeBadgeUI(false, false)
                         if job or action or pending then reset() SSL.reset() end
                         centered = false
-                        status("ON | " .. tostring(waiting))
+                        status("ON | " .. tostring(autoMatchHint or waiting))
                         return
                     end
 
