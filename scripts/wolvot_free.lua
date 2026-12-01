@@ -5672,16 +5672,6 @@ task.spawn(function()
                                         handled = true
                                         setTag(isFreestyleMode and "Freestyle Air" or "Air Drag")
                                     end
-                                end
-                            end
-                                            outJump = false
-                                        end
-                                        local noseAligned = vdot(st.rot.forward, guideDir) > 0.78
-                                        local softTouchOk = (ballDist > 165) or (closingSpeed < 205) or (vz < ball.vel.z + 20)
-                                        outBoost = (st.boost > 0) and noseAligned and softTouchOk
-                                        handled = true
-                                        setTag("Air Drag")
-                                    end
 
                                 -- 2C. High Fast-Aerial Constant-Bearing Guidance (only when policy is already boosting up!)
                                 elseif aerPos and aerT and pBoost and not st.isJumping and ballDist > 370 and aerPos.z > 320 then
