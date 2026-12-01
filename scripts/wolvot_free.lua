@@ -5685,9 +5685,16 @@ task.spawn(function()
                                 handled = true
                                 setTag("Dribble")
 
-                            -- 3. Precision Boost-Pad Acquisition & Path Magnetism (NEVER touches outJump!)
+                            -- 3. Precision Boost-Pad Acquisition & Path Magnetism (NEVER touches outJump or cancels bumps!)
                             elseif not isKickoff and not pJump and padsList and st.boost < 92 and not st.isFlipping then
-                                local lowBoost = (st.boost < 34) and (ballDist > 540) and (not ballThreatOwnGoal)
+                                local chasingBump = false
+                                if opp and not opp.isDemoed and forwardSpeed > 800 then
+                                    local odx, ody, od = safeUnit2D(opp.pos.x - st.pos.x, opp.pos.y - st.pos.y, 0, 1)
+                                    if od > 20 and od < 780 and (odx * fwd2Dx + ody * fwd2Dy) > 0.86 then
+                                        chasingBump = true
+                                    end
+                                end
+                                local lowBoost = (not chasingBump) and (st.boost < 34) and (ballDist > 540) and (not ballThreatOwnGoal)
                                 local bestPad, bestScore = nil, math.huge
 
                                 local desX, desY = fwd2Dx, fwd2Dy
