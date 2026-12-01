@@ -5347,39 +5347,78 @@ task.spawn(function()
                             outPitch = -1
                         end
 
-                        -- 3. Aerial, Air Dribble & Wall Drag Alignment Assist
+                        -- 3. Horse Dash / WaveDash Landing Stability: level roll & nose before touchdown
+                        if st.hasJumped and not st.isOnGround and not st.hasFlipped and not st.isFlipping
+                            and st.pos.z < 95 and st.vel.z < -25 and ballDist > 260 then
+                            outRoll = math.clamp(-st.rot.right.z * 2.8, -1, 1)
+                            outPitch = math.clamp(-0.22 - st.rot.forward.z * 1.5, -1, 1)
+                        end
+
+                        -- 4. Aerial, Air Drag & Flip Reset Solver
                         if not st.isOnGround and ballSt and st.pos.z > 120 and ballSt.pos.z > 180 and not st.isFlipping then
+                            local oppGoalY = (own.team == 1) and -5120 or 5120
+                            local goalTarget = vector.create(0, oppGoalY, 180)
                             local targetPos = ballSt.pos + ballSt.vel * 0.16
-                            if ballDist < 260 then
-                                -- Air dribble / wall drag: aim just under ball center and feather boost
-                                targetPos = ballSt.pos - vector.create(0, 0, 32)
-                                if ballDist < 165 and st.boost > 0 then
-                                    outBoost = true
+
+                            if ballDist < 290 then
+                                if st.hasFlipped and ballDist < 175 then
+                                    -- Flip Reset: orient wheels/belly (up vector) toward the ball center!
+                                    local toBall = ballSt.pos - st.pos
+                                    local dist = math.max(1, vector.magnitude(toBall))
+                                    local dir = toBall / dist
+                                    local pitchErr = vector.dot(dir, st.rot.forward)
+                                    local rollErr = vector.dot(dir, st.rot.right)
+                                    outPitch = math.clamp(pitchErr * 2.2, -1, 1)
+                                    outRoll = math.clamp(-rollErr * 2.2, -1, 1)
+                                    outYaw = 0
+                                    if ballDist < 140 and st.boost > 0 then
+                                        outBoost = true
+                                    end
+                                else
+                                    -- Air Dribble / Carry: stay under ball & align toward opponent goal
+                                    targetPos = ballSt.pos - vector.create(0, 0, 34)
+                                    if ballDist < 175 and st.boost > 0 then
+                                        outBoost = true
+                                    end
+                                    -- If we have a flip (or reset!) and are in prime position, flip into ball toward goal
+                                    if not st.hasFlipped and ballDist < 175 and st.pos.z < ballSt.pos.z - 12 then
+                                        local toGoal = goalTarget - ballSt.pos
+                                        local gDist = math.max(1, vector.magnitude(toGoal))
+                                        local gDir = toGoal / gDist
+                                        if vector.dot(gDir, st.rot.forward) > 0.45 then
+                                            outJump = true
+                                            outPitch = -1
+                                            outYaw = math.clamp(vector.dot(gDir, st.rot.right) * 1.8, -1, 1)
+                                        end
+                                    end
+                                    local toBall = targetPos - st.pos
+                                    local dist = vector.magnitude(toBall)
+                                    if dist > 10 then
+                                        local dir = toBall / dist
+                                        outPitch = math.clamp(outPitch * 0.45 - vector.dot(dir, st.rot.up) * 1.6, -1, 1)
+                                        outYaw = math.clamp(outYaw * 0.45 + vector.dot(dir, st.rot.right) * 1.6, -1, 1)
+                                    end
                                 end
-                            end
-                            local toBall = targetPos - st.pos
-                            local dist = vector.magnitude(toBall)
-                            if dist > 10 and (outBoost or ballDist < 320) then
-                                local dir = toBall / dist
-                                local fwd = st.rot.forward
-                                local up = st.rot.up
-                                local right = st.rot.right
-                                local pitchErr = vector.dot(dir, up)
-                                local yawErr = vector.dot(dir, right)
-                                outPitch = math.clamp(outPitch * 0.55 - pitchErr * 1.4, -1, 1)
-                                outYaw = math.clamp(outYaw * 0.55 + yawErr * 1.4, -1, 1)
+                            else
+                                local toBall = targetPos - st.pos
+                                local dist = vector.magnitude(toBall)
+                                if dist > 10 and (outBoost or ballDist < 420) then
+                                    local dir = toBall / dist
+                                    outPitch = math.clamp(outPitch * 0.50 - vector.dot(dir, st.rot.up) * 1.5, -1, 1)
+                                    outYaw = math.clamp(outYaw * 0.50 + vector.dot(dir, st.rot.right) * 1.5, -1, 1)
+                                end
                             end
                         end
 
-                        -- 4. Flick Aim Assist: when ball is on roof and bot flips, aim toward opponent goal
-                        if ballSt and ballDist < 210 and ballSt.pos.z > st.pos.z + 45 and ballSt.pos.z < st.pos.z + 180 and outJump and st.hasJumped and not st.hasFlipped then
+                        -- 5. Goal-Directed Flip & Flick Aim Assist: never miss open-goal flips
+                        if ballSt and ballDist < 240 and outJump and st.hasJumped and not st.hasFlipped then
                             local oppGoalY = (own.team == 1) and -5120 or 5120
-                            local toGoal = vector.create(0 - st.pos.x, oppGoalY - st.pos.y, 0)
+                            local toGoal = vector.create(0 - ballSt.pos.x, oppGoalY - ballSt.pos.y, 0)
                             local gDist = math.sqrt(toGoal.x * toGoal.x + toGoal.y * toGoal.y)
                             if gDist > 50 then
                                 local gx, gy = toGoal.x / gDist, toGoal.y / gDist
                                 local yawErr = gx * st.rot.right.x + gy * st.rot.right.y
-                                outYaw = math.clamp(yawErr * 1.5, -1, 1)
+                                outYaw = math.clamp(yawErr * 1.8, -1, 1)
                                 outPitch = -1
                             end
                         end
