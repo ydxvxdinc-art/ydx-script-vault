@@ -211,7 +211,6 @@ do
         task.spawn(function()
             local Players = game:GetService("Players")
             local TweenService = game:GetService("TweenService")
-            local HttpService = game:GetService("HttpService")
             local CoreGui = game:GetService("CoreGui")
             local lp = Players.LocalPlayer
             if not lp then
@@ -521,7 +520,7 @@ frame.ClipsDescendants = false -- Keep false so SkinChangerPanel on the right is
 frame.ZIndex = 2
 frame.Parent = gui
 corner(frame, 14)
-local panelStroke = strokeOf(frame, ACCENT, 1.3, .42)
+strokeOf(frame, ACCENT, 1.3, .42)
 
 local frameGradient = Instance.new("UIGradient")
 frameGradient.Color = ColorSequence.new(Color3.fromRGB(30, 35, 54), Color3.fromRGB(13, 15, 24))
@@ -651,7 +650,7 @@ skinBtn.BorderSizePixel = 0
 skinBtn.ZIndex = 3
 skinBtn.Parent = bodyFrame
 corner(skinBtn, 8)
-local skinBtnStroke = strokeOf(skinBtn, Color3.fromRGB(255, 200, 70), 1, .42)
+strokeOf(skinBtn, Color3.fromRGB(255, 200, 70), 1, .42)
 
 local TweenService = game:GetService("TweenService")
 local function tween(obj, props, t)
@@ -1098,7 +1097,7 @@ local generation = 0
 local action, job, pending
 local nextTick, _lastTick = 0, nil
 local decisions = 0
-local identity, arenaIdentity, carIdentity, opponentIdentity
+local identity, arenaIdentity, carIdentity, _opponentIdentity
 local centered = false
 local previous = { 0, 0, 0, 0, 0, 0, 0, 0 }
 local P, Input, refreshGame
@@ -1391,7 +1390,7 @@ end
 ----------------------------------------------------------------------
 local cyclePresetByKey
 ;(function()
-    local ItemsMod, LoadoutMod, MatchViewMod, ProgressMod, InventoryMod
+    local ItemsMod, LoadoutMod, MatchViewMod, ProgressMod, _InventoryMod
     local skinReady = false
     local customOverrideActive = false
     local desiredBlue = nil
@@ -1583,13 +1582,12 @@ local cyclePresetByKey
     local lastAppliedPeerLookByView = setmetatable({}, { __mode = "k" })
     local peerStates = {} -- [uidStr] = { uid = num, name = str, displayName = str, blueIds = tbl, orangeIds = tbl, split = bool, goalStyle = str, ts = num }
     local broadcastMyState = nil
-    local inRebuildCarHook = false
     local lastGcScanAt = -999
     local TeamPaintModCache = nil
     local GarageMod = nil
     local ArtMod = nil
-    local CarModelMod = nil
-    local SettingsMod = nil
+    local _CarModelMod = nil
+    local _SettingsMod = nil
     local applyingSkinNow = false
 
     local function cleanText(str)
@@ -2703,11 +2701,11 @@ local cyclePresetByKey
             if matchViewModule then MatchViewMod = require(matchViewModule) end
             if matchSessionModule then MatchSessionMod = require(matchSessionModule) end
             if progressModule then ProgressMod = require(progressModule) end
-            if inventoryModule then InventoryMod = require(inventoryModule) end
+            if inventoryModule then _InventoryMod = require(inventoryModule) end
             if garageModule then GarageMod = require(garageModule) end
             if artModule then ArtMod = require(artModule) end
-            if carModelModule then CarModelMod = require(carModelModule) end
-            if settingsModule then SettingsMod = require(settingsModule) end
+            if carModelModule then _CarModelMod = require(carModelModule) end
+            if settingsModule then _SettingsMod = require(settingsModule) end
             if teamPaintModule then TeamPaintModCache = require(teamPaintModule) end
             local rwMod = shared:FindFirstChild("ReworkLook")
             if rwMod then ReworkLookMod = require(rwMod) end
@@ -2919,7 +2917,7 @@ local cyclePresetByKey
                 local QuadViewMod = client:FindFirstChild("QuadView") and require(client.QuadView) or nil
                 local HoopsViewMod = client:FindFirstChild("HoopsView") and require(client.HoopsView) or nil
                 local VolleyViewMod = client:FindFirstChild("VolleyView") and require(client.VolleyView) or nil
-                local UnitsMod = client:FindFirstChild("Units") and require(client.Units) or nil
+                local _UnitsMod = client:FindFirstChild("Units") and require(client.Units) or nil
                 local UiMod = client:FindFirstChild("Ui") and require(client.Ui) or nil
                 local ClubBadgeMod = client:FindFirstChild("ClubBadge") and require(client.ClubBadge) or nil
                 local MasteryEmblemMod = client:FindFirstChild("MasteryEmblem") and require(client.MasteryEmblem) or nil
@@ -3294,7 +3292,7 @@ local cyclePresetByKey
                         if not (p136 and p137 and p136.cars and p137.cars) then return end
                         local mark = MatchViewMod.mark
                         local cam = workspace.CurrentCamera
-                        local camPos = not cam and Vector3.new(0, 0, 0) or cam.CFrame.Position
+                        local _camPos = not cam and Vector3.new(0, 0, 0) or cam.CFrame.Position
                         for i, v in p134.cars do
                             local v144 = p136.cars[i]
                             local v145 = p137.cars[i]
@@ -3411,7 +3409,7 @@ local cyclePresetByKey
                         end
                         p134.ball:update(v177, v173, v174, v175, p142 or p135)
                         if mark then mark("v.bola") end
-                        local okC, errC = pcall(MatchViewMod._paintCovers, p134)
+                        local okC, _errC = pcall(MatchViewMod._paintCovers, p134)
                         if not okC then
                             pcall(MatchViewMod._unsinkAll, p134)
                         end
@@ -5712,7 +5710,7 @@ task.spawn(function()
                 task.wait()
                 writeCache(bytes)
             end
-            encoded = nil
+            table.clear(encoded)
             local network = Policy.load(bytes, loading)
             bytes = nil
             ready = true
@@ -6128,10 +6126,10 @@ task.spawn(function()
             -- Interface acquisition
             ------------------------------------------------------------------
             local acquisitionAt, acquiring = 0, false
-            local simBall, simPredictor
+            local simBall, _simPredictor
             pcall(function()
                 local sim = RS.Shared.Sim
-                simBall, simPredictor = require(sim.Ball).new(), require(sim.BallPrediction).new()
+                simBall, _simPredictor = require(sim.Ball).new(), require(sim.BallPrediction).new()
             end)
 
             local function modules(holder, clientOverride)
@@ -6154,7 +6152,7 @@ task.spawn(function()
                     if not simBall and sim then
                         pcall(function()
                             simBall = require(sim.Ball).new()
-                            simPredictor = require(sim.BallPrediction).new()
+                            _simPredictor = require(sim.BallPrediction).new()
                         end)
                     end
                     return im, pm, cm
@@ -6235,7 +6233,7 @@ task.spawn(function()
                     Observation.reset()
                     SSL.reset()
                 end
-                identity, arenaIdentity, carIdentity, opponentIdentity = P, arena, car, opponent
+                identity, arenaIdentity, carIdentity, _opponentIdentity = P, arena, car, opponent
                 centered = isCenter
                 return {
                     tick = P.tick,
@@ -6442,7 +6440,10 @@ task.spawn(function()
                     end
                     if not frameData then
                         updateModeBadgeUI(false, false)
-                        if job or action or pending then reset() SSL.reset() end
+                        if job or action or pending then
+                            reset()
+                            SSL.reset()
+                        end
                         centered = false
                         status("ON | " .. tostring(autoMatchHint or waiting))
                         return
