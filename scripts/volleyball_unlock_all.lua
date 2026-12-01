@@ -3933,8 +3933,21 @@ local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay
     return chosen
 end
 
--- Hook ReplayController.Recorder.Effects._push so "Landing" events recorded into Replay clips
--- ALWAYS store the resolved P2P ScoreEffect & Hitter (including block-outs where IsOutOfBounds == true & Hitter ~= nil!)
+-- Hook ReplayController.Recorder.Effects._push & HitGround.play & GameService.PointScore
+-- Strictly triggers ScoreEffect & FlashCard ONLY on real server-confirmed points (never on non-point spikes, lobby/practice hits, or own-side errors!)
+local lastLandingRecPayload = nil
+local lastLandingRecAt = 0
+local pendingUnownedPointHit = nil
+local lastPointScoreEvent = { teamIdx = nil, at = -999, consumed = true }
+local playDeferredPointScoreEffect = nil
+
+local function getPlayerMatchTeamIndex(plr)
+    if not plr or not plr.Team then
+        return nil
+    end
+    return plr.Team:GetAttribute("Index")
+end
+
 pcall(function()
     local RecorderEffects = requireSafe(
         ReplicatedFirst:WaitForChild("Controllers")
@@ -3948,15 +3961,19 @@ pcall(function()
         RecorderEffects._push = function(kind, payload, ...)
             if kind == "Landing" and type(payload) == "table" then
                 pcall(function()
-                    local scorerPlayer = resolveScorerPlayerFromProps(payload)
-                    local isCreditedBlockOut = (payload.IsOutOfBounds == true and type(payload.Hitter) == "string" and payload.Hitter ~= "")
-                    if scorerPlayer and (payload.ScoreEffect ~= nil or payload.IsOutOfBounds == false or isCreditedBlockOut) then
-                        if not payload.Hitter or payload.Hitter == "" then
-                            payload.Hitter = scorerPlayer.Name
-                        end
-                        local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, payload.Position, false)
-                        if chosen then
-                            payload.ScoreEffect = chosen
+                    lastLandingRecPayload = payload
+                    lastLandingRecAt = os.clock()
+                    -- Only override immediately if the server already marked payload.ScoreEffect (100% real point!)
+                    if type(payload.ScoreEffect) == "string" and payload.ScoreEffect ~= "" then
+                        local scorerPlayer = resolveScorerPlayerFromProps(payload)
+                        if scorerPlayer then
+                            if not payload.Hitter or payload.Hitter == "" then
+                                payload.Hitter = scorerPlayer.Name
+                            end
+                            local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, payload.Position, false)
+                            if chosen then
+                                payload.ScoreEffect = chosen
+                            end
                         end
                     end
                 end)
@@ -3977,24 +3994,127 @@ pcall(function()
     if type(HitGround) == "table" and type(HitGround.play) == "function" then
         HitGround.__vblOrigPlay = HitGround.__vblOrigPlay or HitGround.play
         local origHitGroundPlay = HitGround.__vblOrigPlay
+
+        playDeferredPointScoreEffect = function(entry)
+            if not entry or entry.fired then
+                return
+            end
+            entry.fired = true
+            local scorerPlayer = entry.scorer
+            if not scorerPlayer or not scorerPlayer.Parent then
+                return
+            end
+            local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, entry.pos, false)
+            if entry.recPayload and (os.clock() - entry.recAt) <= 0.5 then
+                if not entry.recPayload.Hitter or entry.recPayload.Hitter == "" then
+                    entry.recPayload.Hitter = scorerPlayer.Name
+                end
+                if chosen then
+                    entry.recPayload.ScoreEffect = chosen
+                end
+            end
+            if chosen then
+                -- Pass IsOutOfBounds = nil so HitGround.play runs only Sound + PlayScoreEffect without duplicating HitIndicator!
+                local okPlay, extraClear = pcall(origHitGroundPlay, {
+                    Position = entry.pos,
+                    ScoreEffect = chosen,
+                    Character = entry.char or scorerPlayer.Character,
+                    IsReplay = false,
+                    IsOutOfBounds = nil
+                })
+                if okPlay and type(extraClear) == "function" then
+                    local prevClear = HitGround._clearLive
+                    HitGround._clearLive = function()
+                        if type(prevClear) == "function" then
+                            pcall(prevClear)
+                        end
+                        pcall(extraClear)
+                    end
+                end
+            end
+            if type(triggerFallbackFlashCardForScorer) == "function" then
+                triggerFallbackFlashCardForScorer(scorerPlayer)
+            end
+        end
+
         HitGround.play = function(props, ...)
             if type(props) == "table" then
                 pcall(function()
-                    local scorerPlayer = resolveScorerPlayerFromProps(props)
-                    local isCreditedBlockOut = (props.IsOutOfBounds == true and props.Character ~= nil)
-                    local isScoredPoint = (props.ScoreEffect ~= nil)
-                        or (scorerPlayer ~= nil and props.IsOutOfBounds == false)
-                        or (scorerPlayer ~= nil and isCreditedBlockOut)
-                    if isScoredPoint and scorerPlayer then
-                        local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, props.IsReplay == true)
-                        if chosen then
-                            props.ScoreEffect = chosen
-                            if not props.Character and scorerPlayer.Character then
-                                props.Character = scorerPlayer.Character
+                    local now = os.clock()
+                    if props.IsReplay == true then
+                        -- In Replay, only apply ScoreEffect if server set one OR if this landing position was confirmed as a real point!
+                        local scorerPlayer = resolveScorerPlayerFromProps(props)
+                        local posKey = makeLandingPosKey(props.Position)
+                        if (type(props.ScoreEffect) == "string" and props.ScoreEffect ~= "") or (posKey and lastReplayPointScoreEffect[posKey]) then
+                            local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, true)
+                            if chosen then
+                                props.ScoreEffect = chosen
+                                if not props.Character and scorerPlayer and scorerPlayer.Character then
+                                    props.Character = scorerPlayer.Character
+                                end
                             end
                         end
-                        if not props.IsReplay and type(triggerFallbackFlashCardForScorer) == "function" then
-                            triggerFallbackFlashCardForScorer(scorerPlayer)
+                        return
+                    end
+
+                    -- Case A: Server explicitly sent props.ScoreEffect -> 100% confirmed scored point!
+                    if type(props.ScoreEffect) == "string" and props.ScoreEffect ~= "" then
+                        pendingUnownedPointHit = nil
+                        lastPointScoreEvent.consumed = true
+                        local scorerPlayer = resolveScorerPlayerFromProps(props)
+                        if scorerPlayer then
+                            local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, false)
+                            if chosen then
+                                props.ScoreEffect = chosen
+                                if not props.Character and scorerPlayer.Character then
+                                    props.Character = scorerPlayer.Character
+                                end
+                            end
+                            if type(triggerFallbackFlashCardForScorer) == "function" then
+                                triggerFallbackFlashCardForScorer(scorerPlayer)
+                            end
+                        end
+                        return
+                    end
+
+                    -- Case B: props.ScoreEffect is nil (scorer owns NO ScoreEffect on server, OR this bounce is NOT a point!).
+                    -- NEVER play a ScoreEffect unless we are in an active match AND GameService.PointScore confirms scorerPlayer's team won the point!
+                    local roundState = ReplicatedStorage:GetAttribute("RoundState")
+                    local scorerPlayer = resolveScorerPlayerFromProps(props)
+                    local scorerTeamIdx = getPlayerMatchTeamIndex(scorerPlayer)
+                    local canCreditHit = (props.IsOutOfBounds == false) or (props.IsOutOfBounds == true and props.Character ~= nil)
+
+                    if scorerPlayer and scorerTeamIdx ~= nil and canCreditHit and (roundState == 3 or (not lastPointScoreEvent.consumed and (now - lastPointScoreEvent.at) <= 0.15)) then
+                        if not lastPointScoreEvent.consumed and (now - lastPointScoreEvent.at) <= 0.15 and lastPointScoreEvent.teamIdx == scorerTeamIdx then
+                            -- PointScore arrived just before HitGround in the same tick -> apply synchronously!
+                            lastPointScoreEvent.consumed = true
+                            pendingUnownedPointHit = nil
+                            local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, false)
+                            if chosen then
+                                props.ScoreEffect = chosen
+                                if not props.Character and scorerPlayer.Character then
+                                    props.Character = scorerPlayer.Character
+                                end
+                                if lastLandingRecPayload and (now - lastLandingRecAt) <= 0.25 then
+                                    lastLandingRecPayload.Hitter = scorerPlayer.Name
+                                    lastLandingRecPayload.ScoreEffect = chosen
+                                end
+                            end
+                            if type(triggerFallbackFlashCardForScorer) == "function" then
+                                triggerFallbackFlashCardForScorer(scorerPlayer)
+                            end
+                        else
+                            -- Wait up to 0.18s for GameService.PointScore to confirm if this bounce actually scored a point!
+                            pendingUnownedPointHit = {
+                                pos = props.Position,
+                                scorer = scorerPlayer,
+                                char = props.Character,
+                                teamIdx = scorerTeamIdx,
+                                recPayload = (now - lastLandingRecAt) <= 0.25 and lastLandingRecPayload or nil,
+                                recAt = lastLandingRecAt,
+                                at = now,
+                                fired = false
+                            }
                         end
                     end
                 end)
@@ -4003,6 +4123,28 @@ pcall(function()
         end
     end
 end)
+
+-- Listen to authoritative GameService.PointScore(winningTeamIndex) from server
+if GameService and GameService.PointScore then
+    pcall(function()
+        trackConn(GameService.PointScore:Connect(function(winningTeamIdx)
+            local now = os.clock()
+            if pendingUnownedPointHit and not pendingUnownedPointHit.fired and (now - pendingUnownedPointHit.at) <= 0.20 then
+                if pendingUnownedPointHit.teamIdx == winningTeamIdx and type(playDeferredPointScoreEffect) == "function" then
+                    lastPointScoreEvent = { teamIdx = winningTeamIdx, at = now, consumed = true }
+                    local hitEntry = pendingUnownedPointHit
+                    pendingUnownedPointHit = nil
+                    playDeferredPointScoreEffect(hitEntry)
+                    return
+                else
+                    -- Point went to the OTHER team (own-side spike or unforced out-of-bounds error) -> discard!
+                    pendingUnownedPointHit = nil
+                end
+            end
+            lastPointScoreEvent = { teamIdx = winningTeamIdx, at = now, consumed = false }
+        end))
+    end)
+end
 
 -- ============================================================================
 -- 10. HOOK PLAYER CARD FLASHCARD & WIN CUTSCENE (LOCAL & P2P MVP)
