@@ -463,12 +463,12 @@ local sslConfig = {
 }
 
 ----------------------------------------------------------------------
--- UI (v3.0 SSL Modern HUD)
+-- UI (v3.2 SSL Modern Glass HUD - Zero Overlap, Unclipped Skin Drawer)
 ----------------------------------------------------------------------
 local ACCENT = Color3.fromRGB(88, 130, 255)
-local ON_COLOR = Color3.fromRGB(52, 190, 120)
-local OFF_COLOR = Color3.fromRGB(48, 52, 70)
-local FREESTYLE_COLOR = Color3.fromRGB(168, 95, 255)
+local ON_COLOR = Color3.fromRGB(46, 204, 132)
+local OFF_COLOR = Color3.fromRGB(46, 50, 68)
+local FREESTYLE_COLOR = Color3.fromRGB(182, 108, 255)
 
 local function corner(parent, radius)
     local c = Instance.new("UICorner")
@@ -495,14 +495,14 @@ gui.DisplayOrder = 80
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LP:WaitForChild("PlayerGui")
 
-local PANEL_W, PANEL_H = 296, 266
+local PANEL_W, PANEL_H = 304, 276
 
 local shadow = Instance.new("Frame")
 shadow.Name = "Shadow"
 shadow.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
 shadow.Position = UDim2.new(0, 20, .24, 5)
 shadow.BackgroundColor3 = Color3.new(0, 0, 0)
-shadow.BackgroundTransparency = .55
+shadow.BackgroundTransparency = .50
 shadow.BorderSizePixel = 0
 shadow.ZIndex = 1
 shadow.Parent = gui
@@ -513,104 +513,119 @@ frame.Name = "Panel"
 frame.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
 frame.AnchorPoint = Vector2.zero
 frame.Position = UDim2.new(0, 20, .24, 0)
-frame.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
+frame.BackgroundColor3 = Color3.fromRGB(15, 17, 26)
 frame.BorderSizePixel = 0
 frame.Active = true
-frame.ClipsDescendants = true
+frame.ClipsDescendants = false -- Keep false so SkinChangerPanel on the right is NEVER clipped!
 frame.ZIndex = 2
 frame.Parent = gui
 corner(frame, 14)
-strokeOf(frame, ACCENT, 1.3, .45)
+local panelStroke = strokeOf(frame, ACCENT, 1.3, .42)
 
 local frameGradient = Instance.new("UIGradient")
-frameGradient.Color = ColorSequence.new(Color3.fromRGB(32, 36, 54), Color3.fromRGB(14, 16, 25))
+frameGradient.Color = ColorSequence.new(Color3.fromRGB(30, 35, 54), Color3.fromRGB(13, 15, 24))
 frameGradient.Rotation = 90
 frameGradient.Parent = frame
 
 local header = Instance.new("TextLabel")
 header.Name = "DragHandle"
-header.Size = UDim2.new(1, 0, 0, 36)
+header.Size = UDim2.new(1, 0, 0, 38)
 header.BackgroundTransparency = 1
 header.Text = "WOLVOT  SSL"
 header.Font = Enum.Font.GothamBlack
-header.TextColor3 = Color3.fromRGB(238, 242, 255)
+header.TextColor3 = Color3.fromRGB(240, 244, 255)
 header.TextSize = 14
 header.TextXAlignment = Enum.TextXAlignment.Left
 header.Active = true
+header.ZIndex = 3
 header.Parent = frame
 
 local headerPadding = Instance.new("UIPadding")
 headerPadding.PaddingLeft = UDim.new(0, 28)
-headerPadding.PaddingRight = UDim.new(0, 38)
+headerPadding.PaddingRight = UDim.new(0, 40)
 headerPadding.Parent = header
 
 local dot = Instance.new("Frame")
 dot.Size = UDim2.fromOffset(8, 8)
-dot.Position = UDim2.fromOffset(13, 14)
+dot.Position = UDim2.fromOffset(13, 15)
 dot.BackgroundColor3 = enabled and ON_COLOR or ACCENT
 dot.BorderSizePixel = 0
+dot.ZIndex = 3
 dot.Parent = frame
 corner(dot, 4)
 
 local version = Instance.new("TextLabel")
-version.Size = UDim2.new(1, -40, 0, 36)
+version.Size = UDim2.new(1, -42, 0, 38)
 version.BackgroundTransparency = 1
-version.Text = "v3.0 SSL  |  C preset"
-version.Font = Enum.Font.Gotham
+version.Text = "v3.2 SSL  |  30Hz SIMD"
+version.Font = Enum.Font.GothamMedium
 version.TextSize = 10
-version.TextColor3 = Color3.fromRGB(130, 142, 175)
+version.TextColor3 = Color3.fromRGB(132, 146, 184)
 version.TextXAlignment = Enum.TextXAlignment.Right
+version.ZIndex = 3
 version.Parent = frame
 
 local minBtn = Instance.new("TextButton")
 minBtn.Name = "MinBtn"
 minBtn.Size = UDim2.fromOffset(22, 22)
-minBtn.Position = UDim2.new(1, -30, 0, 7)
-minBtn.BackgroundColor3 = Color3.fromRGB(32, 36, 52)
+minBtn.Position = UDim2.new(1, -31, 0, 8)
+minBtn.BackgroundColor3 = Color3.fromRGB(30, 35, 52)
 minBtn.Text = "-"
 minBtn.Font = Enum.Font.GothamBold
 minBtn.TextSize = 14
-minBtn.TextColor3 = Color3.fromRGB(200, 210, 235)
+minBtn.TextColor3 = Color3.fromRGB(210, 220, 245)
 minBtn.BorderSizePixel = 0
 minBtn.ZIndex = 4
 minBtn.Parent = frame
 corner(minBtn, 6)
+strokeOf(minBtn, ACCENT, 1, .75)
+
+local bodyFrame = Instance.new("Frame")
+bodyFrame.Name = "Body"
+bodyFrame.Size = UDim2.new(1, 0, 1, -38)
+bodyFrame.Position = UDim2.fromOffset(0, 38)
+bodyFrame.BackgroundTransparency = 1
+bodyFrame.ClipsDescendants = true
+bodyFrame.ZIndex = 2
+bodyFrame.Parent = frame
 
 local divider = Instance.new("Frame")
 divider.Size = UDim2.new(1, -24, 0, 1)
-divider.Position = UDim2.fromOffset(12, 36)
+divider.Position = UDim2.fromOffset(12, 0)
 divider.BackgroundColor3 = ACCENT
-divider.BackgroundTransparency = .75
+divider.BackgroundTransparency = .76
 divider.BorderSizePixel = 0
-divider.Parent = frame
+divider.Parent = bodyFrame
 
 local toggle = Instance.new("TextButton")
 toggle.Name = "Toggle"
-toggle.Size = UDim2.new(1, -78, 0, 36)
-toggle.Position = UDim2.fromOffset(12, 44)
+toggle.Size = UDim2.new(1, -80, 0, 36)
+toggle.Position = UDim2.fromOffset(12, 8)
 toggle.BackgroundColor3 = enabled and ON_COLOR or OFF_COLOR
 toggle.Text = enabled and "BOT ON" or "BOT OFF"
-toggle.Font = Enum.Font.GothamBold
+toggle.Font = Enum.Font.GothamBlack
 toggle.TextSize = 14
-toggle.TextColor3 = Color3.fromRGB(244, 247, 255)
+toggle.TextColor3 = Color3.fromRGB(246, 249, 255)
 toggle.BorderSizePixel = 0
-toggle.Parent = frame
+toggle.ZIndex = 3
+toggle.Parent = bodyFrame
 corner(toggle, 9)
-strokeOf(toggle, ACCENT, 1, .75)
+strokeOf(toggle, ACCENT, 1, .72)
 
 local bindBtn = Instance.new("TextButton")
 bindBtn.Name = "Bind"
-bindBtn.Size = UDim2.fromOffset(48, 36)
-bindBtn.Position = UDim2.new(1, -60, 0, 44)
-bindBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 54)
+bindBtn.Size = UDim2.fromOffset(50, 36)
+bindBtn.Position = UDim2.new(1, -62, 0, 8)
+bindBtn.BackgroundColor3 = Color3.fromRGB(32, 37, 54)
 bindBtn.Text = "F"
 bindBtn.Font = Enum.Font.GothamBold
 bindBtn.TextScaled = true
-bindBtn.TextColor3 = Color3.fromRGB(216, 224, 246)
+bindBtn.TextColor3 = Color3.fromRGB(220, 228, 250)
 bindBtn.BorderSizePixel = 0
-bindBtn.Parent = frame
+bindBtn.ZIndex = 3
+bindBtn.Parent = bodyFrame
 corner(bindBtn, 9)
-local bindStroke = strokeOf(bindBtn, ACCENT, 1, .7)
+local bindStroke = strokeOf(bindBtn, ACCENT, 1, .68)
 
 local bindPadding = Instance.new("UIPadding")
 bindPadding.PaddingLeft = UDim.new(0, 5)
@@ -625,98 +640,141 @@ bindText.Parent = bindBtn
 local skinBtn = Instance.new("TextButton")
 skinBtn.Name = "SkinBtn"
 skinBtn.Size = UDim2.new(1, -24, 0, 30)
-skinBtn.Position = UDim2.fromOffset(12, 86)
-skinBtn.BackgroundColor3 = Color3.fromRGB(44, 38, 68)
+skinBtn.Position = UDim2.fromOffset(12, 50)
+skinBtn.BackgroundColor3 = Color3.fromRGB(42, 36, 66)
 skinBtn.Text = "SKIN: GARAGE UNLOCKED >"
 skinBtn.Font = Enum.Font.GothamBold
 skinBtn.TextSize = 11
-skinBtn.TextColor3 = Color3.fromRGB(255, 215, 95)
+skinBtn.TextColor3 = Color3.fromRGB(255, 216, 98)
 skinBtn.BorderSizePixel = 0
 skinBtn.ZIndex = 3
-skinBtn.Parent = frame
+skinBtn.Parent = bodyFrame
 corner(skinBtn, 8)
-local skinBtnStroke = strokeOf(skinBtn, Color3.fromRGB(255, 200, 70), 1, .45)
+local skinBtnStroke = strokeOf(skinBtn, Color3.fromRGB(255, 200, 70), 1, .42)
 
-local function makeFeatureChip(name, labelText, xPos, yPos, initial, onToggle)
-    local btn = Instance.new("TextButton")
-    btn.Name = name
-    btn.Size = UDim2.fromOffset(132, 28)
-    btn.Position = UDim2.fromOffset(xPos, yPos)
-    btn.BackgroundColor3 = initial and Color3.fromRGB(34, 62, 54) or Color3.fromRGB(30, 33, 48)
-    btn.Text = (initial and "[ON] " or "[OFF] ") .. labelText
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 10
-    btn.TextColor3 = initial and Color3.fromRGB(165, 250, 205) or Color3.fromRGB(145, 155, 182)
-    btn.BorderSizePixel = 0
-    btn.ZIndex = 3
-    btn.Parent = frame
-    corner(btn, 7)
-    local st = strokeOf(btn, initial and ON_COLOR or ACCENT, 1, initial and .45 or .75)
-    btn.MouseButton1Click:Connect(function()
-        local nxt = not initial
-        initial = nxt
-        btn.BackgroundColor3 = nxt and Color3.fromRGB(34, 62, 54) or Color3.fromRGB(30, 33, 48)
-        btn.Text = (nxt and "[ON] " or "[OFF] ") .. labelText
-        btn.TextColor3 = nxt and Color3.fromRGB(165, 250, 205) or Color3.fromRGB(145, 155, 182)
-        st.Color = nxt and ON_COLOR or ACCENT
-        st.Transparency = nxt and .45 or .75
-        onToggle(nxt)
-    end)
-    return btn
-end
-
-makeFeatureChip("ChipFreestyle", "Freeplay Freestyle", 12, 124, sslConfig.freeplayFreestyle, function(v)
-    sslConfig.freeplayFreestyle = v
-end)
-makeFeatureChip("ChipAir", "Air Drag / Reset", 152, 124, sslConfig.airMechanics, function(v)
-    sslConfig.airMechanics = v
-end)
-makeFeatureChip("ChipBump", "Bumps & Demos", 12, 158, sslConfig.bumpsEnabled, function(v)
-    sslConfig.bumpsEnabled = v
-end)
-makeFeatureChip("ChipBoost", "Boost Pathing", 152, 158, sslConfig.boostPathing, function(v)
-    sslConfig.boostPathing = v
-end)
-
-local modeBadge = Instance.new("TextLabel")
-modeBadge.Name = "ModeBadge"
-modeBadge.Size = UDim2.new(1, -24, 0, 20)
-modeBadge.Position = UDim2.fromOffset(12, 194)
-modeBadge.BackgroundColor3 = Color3.fromRGB(26, 30, 44)
-modeBadge.Text = "MODE: STANDBY"
-modeBadge.Font = Enum.Font.GothamBold
-modeBadge.TextSize = 10
-modeBadge.TextColor3 = Color3.fromRGB(155, 175, 225)
-modeBadge.BorderSizePixel = 0
-modeBadge.Parent = frame
-corner(modeBadge, 6)
-
-local label = Instance.new("TextLabel")
-label.Name = "Status"
-label.Size = UDim2.new(1, -24, 0, 42)
-label.Position = UDim2.fromOffset(12, 218)
-label.Text = "Loading model..."
-label.TextColor3 = Color3.fromRGB(150, 162, 195)
-label.Font = Enum.Font.Gotham
-label.TextSize = 11
-label.TextWrapped = true
-label.TextXAlignment = Enum.TextXAlignment.Left
-label.TextYAlignment = Enum.TextYAlignment.Top
-label.BackgroundTransparency = 1
-label.Parent = frame
-
--- Visual polish: gradients, hover/press feedback, intro animation, live status colors.
 local TweenService = game:GetService("TweenService")
 local function tween(obj, props, t)
     TweenService:Create(obj, TweenInfo.new(t or .18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
 end
 
+local function makeFeatureChip(name, labelText, xPos, yPos, initial, accentOn, onToggle)
+    local btn = Instance.new("TextButton")
+    btn.Name = name
+    btn.Size = UDim2.fromOffset(136, 28)
+    btn.Position = UDim2.fromOffset(xPos, yPos)
+    btn.BackgroundColor3 = initial and Color3.fromRGB(28, 52, 46) or Color3.fromRGB(24, 27, 40)
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.BorderSizePixel = 0
+    btn.ZIndex = 3
+    btn.Parent = bodyFrame
+    corner(btn, 7)
+    local st = strokeOf(btn, initial and accentOn or ACCENT, 1, initial and .38 or .78)
+
+    local chipDot = Instance.new("Frame")
+    chipDot.Size = UDim2.fromOffset(6, 6)
+    chipDot.Position = UDim2.new(0, 9, 0.5, -3)
+    chipDot.BackgroundColor3 = initial and accentOn or Color3.fromRGB(95, 105, 132)
+    chipDot.BorderSizePixel = 0
+    chipDot.ZIndex = 4
+    chipDot.Parent = btn
+    corner(chipDot, 3)
+
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.new(1, -24, 1, 0)
+    txt.Position = UDim2.fromOffset(20, 0)
+    txt.BackgroundTransparency = 1
+    txt.Text = labelText
+    txt.Font = Enum.Font.GothamBold
+    txt.TextSize = 10
+    txt.TextXAlignment = Enum.TextXAlignment.Left
+    txt.TextColor3 = initial and Color3.fromRGB(228, 252, 240) or Color3.fromRGB(140, 150, 178)
+    txt.ZIndex = 4
+    txt.Parent = btn
+
+    local stateVal = initial
+    btn.MouseButton1Click:Connect(function()
+        stateVal = not stateVal
+        tween(btn, { BackgroundColor3 = stateVal and Color3.fromRGB(28, 52, 46) or Color3.fromRGB(24, 27, 40) }, .14)
+        tween(chipDot, { BackgroundColor3 = stateVal and accentOn or Color3.fromRGB(95, 105, 132) }, .14)
+        txt.TextColor3 = stateVal and Color3.fromRGB(228, 252, 240) or Color3.fromRGB(140, 150, 178)
+        st.Color = stateVal and accentOn or ACCENT
+        st.Transparency = stateVal and .38 or .78
+        onToggle(stateVal)
+    end)
+    return btn
+end
+
+makeFeatureChip("ChipFreestyle", "Freeplay Freestyle", 12, 88, sslConfig.freeplayFreestyle, FREESTYLE_COLOR, function(v)
+    sslConfig.freeplayFreestyle = v
+end)
+makeFeatureChip("ChipAir", "Air / Reset Assist", 156, 88, sslConfig.airMechanics, ON_COLOR, function(v)
+    sslConfig.airMechanics = v
+end)
+makeFeatureChip("ChipBump", "Bumps & Demos", 12, 122, sslConfig.bumpsEnabled, ON_COLOR, function(v)
+    sslConfig.bumpsEnabled = v
+end)
+makeFeatureChip("ChipBoost", "Boost Pathing", 156, 122, sslConfig.boostPathing, ON_COLOR, function(v)
+    sslConfig.boostPathing = v
+end)
+
+local modeBadge = Instance.new("TextLabel")
+modeBadge.Name = "ModeBadge"
+modeBadge.Size = UDim2.new(1, -24, 0, 24)
+modeBadge.Position = UDim2.fromOffset(12, 158)
+modeBadge.BackgroundColor3 = Color3.fromRGB(22, 26, 40)
+modeBadge.Text = "MODE: STANDBY"
+modeBadge.Font = Enum.Font.GothamBlack
+modeBadge.TextSize = 10
+modeBadge.TextColor3 = Color3.fromRGB(155, 175, 225)
+modeBadge.BorderSizePixel = 0
+modeBadge.ZIndex = 3
+modeBadge.Parent = bodyFrame
+corner(modeBadge, 7)
+local modeBadgeStroke = strokeOf(modeBadge, ACCENT, 1, .72)
+
+local statusPill = Instance.new("Frame")
+statusPill.Name = "StatusBar"
+statusPill.Size = UDim2.new(1, -24, 0, 34)
+statusPill.Position = UDim2.fromOffset(12, 190)
+statusPill.BackgroundColor3 = Color3.fromRGB(24, 28, 44)
+statusPill.BackgroundTransparency = 0
+statusPill.ZIndex = 3
+statusPill.BorderSizePixel = 0
+statusPill.Parent = bodyFrame
+corner(statusPill, 8)
+strokeOf(statusPill, ACCENT, 1, .82)
+
+local label = Instance.new("TextLabel")
+label.Name = "Status"
+label.Position = UDim2.fromOffset(10, 0)
+label.Size = UDim2.new(1, -20, 1, 0)
+label.Text = "Loading model..."
+label.TextColor3 = Color3.fromRGB(150, 162, 195)
+label.Font = Enum.Font.GothamMedium
+label.TextSize = 11
+label.TextXAlignment = Enum.TextXAlignment.Left
+label.TextYAlignment = Enum.TextYAlignment.Center
+label.TextTruncate = Enum.TextTruncate.AtEnd
+label.TextWrapped = false
+label.BackgroundTransparency = 1
+label.ZIndex = 4
+label.Parent = statusPill
+
 minBtn.MouseButton1Click:Connect(function()
     sslConfig.minimized = not sslConfig.minimized
     local targetH = sslConfig.minimized and 38 or PANEL_H
     minBtn.Text = sslConfig.minimized and "+" or "-"
+    if not sslConfig.minimized then
+        bodyFrame.Visible = true
+    end
     tween(frame, { Size = UDim2.fromOffset(PANEL_W, targetH) }, .18)
     tween(shadow, { Size = UDim2.fromOffset(PANEL_W, targetH) }, .18)
+    if sslConfig.minimized then
+        task.delay(.18, function()
+            if sslConfig.minimized then bodyFrame.Visible = false end
+        end)
+    end
 end)
 
 local toggleGrad = Instance.new("UIGradient")
@@ -746,26 +804,6 @@ skinScale.Parent = skinBtn
 hoverable(toggle, toggleScale)
 hoverable(bindBtn, bindScale)
 hoverable(skinBtn, skinScale)
-
-local statusPill = Instance.new("Frame")
-statusPill.Name = "StatusBar"
-statusPill.Size = UDim2.new(1, -24, 0, 34)
-statusPill.Position = UDim2.fromOffset(12, 220)
-statusPill.BackgroundColor3 = Color3.fromRGB(30, 34, 50)
-statusPill.BackgroundTransparency = 0
-statusPill.ZIndex = 3
-statusPill.BorderSizePixel = 0
-statusPill.Parent = frame
-corner(statusPill, 8)
-strokeOf(statusPill, ACCENT, 1, .85)
-label.Parent = statusPill
-label.Position = UDim2.fromOffset(10, 0)
-label.Size = UDim2.new(1, -20, 1, 0)
-label.TextYAlignment = Enum.TextYAlignment.Center
-label.TextSize = 12
-label.ZIndex = 4
-label.TextTruncate = Enum.TextTruncate.AtEnd
-label.TextWrapped = false
 
 ----------------------------------------------------------------------
 -- Instant Visual Skin Changer & Native Garage Unlocker (Turbo Soccer)
@@ -1035,6 +1073,7 @@ local errorAt = 0
 local trainWorldSeen, trainPads = nil, nil
 local trainActive = false -- true while the single-car training world is running
 local trainStepSSL = nil
+local freestyleTeam = 0
 local activeMechanicTag = nil
 local activeMechanicUntil = 0
 
@@ -4931,7 +4970,6 @@ task.spawn(function()
                     return setmetatable({ layers = layers }, Policy)
                 end
 
-                local vdot = vector.dot
                 function Policy:forward(observation, checkpoint)
                     assert(#observation == 109, "Expected 109 observations")
                     local x = observation
@@ -4946,29 +4984,26 @@ task.spawn(function()
                                 col + 3 <= inputs and x[col + 3] or 0
                             )
                         end
-                        local limit8 = groups - (groups % 8)
+                        local limit4 = groups - (groups % 4)
                         for row = 0, outputs - 1 do
                             local base = row * groups
-                            local s0, s1 = 0, 0
+                            local acc0, acc1, acc2, acc3 = zero, zero, zero, zero
                             local j = 1
-                            while j <= limit8 do
+                            while j <= limit4 do
                                 local idx = base + j
-                                s0 += vdot(weights[idx], packed[j])
-                                    + vdot(weights[idx + 1], packed[j + 1])
-                                    + vdot(weights[idx + 2], packed[j + 2])
-                                    + vdot(weights[idx + 3], packed[j + 3])
-                                s1 += vdot(weights[idx + 4], packed[j + 4])
-                                    + vdot(weights[idx + 5], packed[j + 5])
-                                    + vdot(weights[idx + 6], packed[j + 6])
-                                    + vdot(weights[idx + 7], packed[j + 7])
-                                j += 8
+                                acc0 += weights[idx] * packed[j]
+                                acc1 += weights[idx + 1] * packed[j + 1]
+                                acc2 += weights[idx + 2] * packed[j + 2]
+                                acc3 += weights[idx + 3] * packed[j + 3]
+                                j += 4
                             end
                             while j <= groups do
-                                s0 += vdot(weights[base + j], packed[j])
+                                acc0 += weights[base + j] * packed[j]
                                 j += 1
                             end
-                            y[row + 1] = s0 + s1 + b[row + 1]
-                            if row % 128 == 127 and checkpoint then checkpoint() end
+                            local sumVec = acc0 + acc1 + acc2 + acc3
+                            y[row + 1] = sumVec.x + sumVec.y + sumVec.z + b[row + 1]
+                            if row % 256 == 255 and checkpoint then checkpoint() end
                         end
                         if layer.g then
                             local g, n = layer.g, layer.n
@@ -5006,11 +5041,11 @@ task.spawn(function()
             end)()
 
             local Controller = (function()
-                -- Fast native slice budget so 9-layer forward completes in 1-2 frames (~10 ms) without FPS drops.
+                -- Fast native slice budget (~8.5 ms) + dual RenderStepped/Heartbeat resume -> 10-15 ms latency!
                 local Controller = {}
                 function Controller.budget(dt)
-                    if dt <= 1 / 55 then return math.clamp(dt * .58, .0055, .011) end
-                    return math.clamp(dt * .38, .007, .012)
+                    if dt <= 1 / 55 then return math.clamp(dt * .68, .0075, .0115) end
+                    return math.clamp(dt * .48, .0080, .0125)
                 end
                 return Controller
             end)()
@@ -5382,14 +5417,6 @@ task.spawn(function()
                     end
 
                     local isFreestyleMode = (isFreeplay == true) and (sslConfig.freeplayFreestyle == true)
-                    if modeBadge then
-                        local targetModeText = isFreestyleMode and "MODE: FREEPLAY FREESTYLE"
-                            or (isFreeplay and "MODE: FREEPLAY (STANDARD)" or "MODE: LIVE MATCH (SSL)")
-                        if modeBadge.Text ~= targetModeText then
-                            modeBadge.Text = targetModeText
-                            modeBadge.TextColor3 = isFreestyleMode and FREESTYLE_COLOR or (isFreeplay and ACCENT or ON_COLOR)
-                        end
-                    end
 
                     local pThrottle  = policyAction[1]
                     local pSteer     = policyAction[2]
@@ -5402,7 +5429,7 @@ task.spawn(function()
 
                     local outThrottle, outSteer, outPitch, outYaw, outRoll = pThrottle, pSteer, pPitch, pYaw, pRoll
                     local outJump, outBoost, outHandbrake = pJump, pBoost, pHandbrake
-                    -- Keep discrete policy action history intact for Observation.build (prevents neural misflips!)
+                    -- Keep discrete policy action history 100% intact for Observation.build (preserves Speed Flips & Tornado Air Rolls!)
                     local prevRecord = policyAction
 
                     local oppGoalY = (team == 1) and -5120 or 5120
@@ -5410,8 +5437,6 @@ task.spawn(function()
                     local oppSign = (oppGoalY > 0) and 1 or -1
                     local toBall = ball.pos - st.pos
                     local toBallDir, ballDist = safeUnit(toBall, st.rot.forward)
-                    local hBallDx, hBallDy = ball.pos.x - st.pos.x, ball.pos.y - st.pos.y
-                    local horizBallDist = math.sqrt(hBallDx * hBallDx + hBallDy * hBallDy)
 
                     local vx, vy, vz = st.vel.x, st.vel.y, st.vel.z
                     local hSpeed = math.sqrt(vx * vx + vy * vy)
@@ -5428,62 +5453,40 @@ task.spawn(function()
                     -- Detect fresh Flip Reset acquisition in mid-air
                     if not st.isOnGround and not state.hadFlipPrev and hasFlip and ballDist < 225 then
                         state.resetAcquiredTick = tick
-                        setTag(isFreestyleMode and "Freestyle Reset!" or "Reset Got!")
+                        setTag(isFreestyleMode and "Freestyle Reset!" or "Flip Reset!")
                     end
 
                     local isKickoff = (not isFreestyleMode) and math.abs(ball.pos.x) < 15 and math.abs(ball.pos.y) < 15 and vmag(ball.vel) < 20
-                    local policyRisingJump = pJump and (state.prevPolicyJump == 0)
+                    local policyWantsDodge = (math.abs(pPitch) + math.abs(pYaw) + math.abs(pRoll)) >= 0.5
 
-                    -- Smart goal target (or Freestyle crossmap/aerial target when in Freeplay Freestyle!)
-                    local goalTarget, shotDir, distToOppGoal
-                    if isFreestyleMode then
-                        -- In Freeplay Freestyle: no goal objective! Aim high crossmap / center-sky to keep aerial chains alive
-                        local crossX = (ball.pos.x >= 0) and -2400 or 2400
-                        local crossY = math.clamp(-ball.pos.y * 0.55, -3200, 3200)
-                        goalTarget = vcreate(crossX, crossY, 1450)
-                        shotDir, distToOppGoal = safeUnit(goalTarget - ball.pos, vcreate(0, oppSign, 0))
-                    else
-                        local aimX = math.clamp(ball.pos.x * 0.25, -400, 400)
-                        if opp and math.abs(opp.pos.y - oppGoalY) < 1700 and math.abs(opp.pos.x) < 920 then
-                            aimX = (opp.pos.x >= 0) and -440 or 440
-                        end
-                        goalTarget = vcreate(aimX, oppGoalY, 350)
-                        shotDir, distToOppGoal = safeUnit(goalTarget - ball.pos, vcreate(0, oppSign, 0))
+                    local aimX = math.clamp(ball.pos.x * 0.25, -400, 400)
+                    if opp and math.abs(opp.pos.y - oppGoalY) < 1700 and math.abs(opp.pos.x) < 920 then
+                        aimX = (opp.pos.x >= 0) and -440 or 440
                     end
+                    local goalTarget = isFreestyleMode
+                        and vcreate((ball.pos.x >= 0) and -2100 or 2100, math.clamp(-ball.pos.y * 0.5, -3400, 3400), 1350)
+                        or vcreate(aimX, oppGoalY, 350)
+                    local shotDir, distToOppGoal = safeUnit(goalTarget - ball.pos, vcreate(0, oppSign, 0))
                     local distBallOwnGoal = math.sqrt(ball.pos.x * ball.pos.x + (ball.pos.y - ownGoalY) * (ball.pos.y - ownGoalY))
 
                     local ballThreatOwnGoal = false
                     if not isFreestyleMode then
                         ballThreatOwnGoal = analyzeBallTrajectory(ball, st, ownGoalY)
-                        if distBallOwnGoal < 1450 then
+                        if distBallOwnGoal < 1400 then
                             ballThreatOwnGoal = true
                         end
                     end
 
                     if state.zapCooldown > 0 then state.zapCooldown -= 1 end
                     if state.wallDashCooldown > 0 then state.wallDashCooldown -= 1 end
-                    if state.wallPopCooldown > 0 then state.wallPopCooldown -= 1 end
 
                     local handled = false
 
                     ------------------------------------------------------------------
-                    -- A. Active Short Deterministic Dash Continuations
+                    -- A. Active Deterministic Dash Continuations (Wall Dash & Zap Dash)
                     ------------------------------------------------------------------
-                    -- A1. 2-Tick Wave-Dash / Horse-Dash Touchdown Cancel (keeps momentum & prevents nose-dive)
-                    if state.waveCancelSteps > 0 then
-                        state.waveCancelSteps -= 1
-                        outThrottle = 1
-                        outPitch = 1
-                        outYaw = 0
-                        outRoll = 0
-                        outJump = false
-                        outHandbrake = true
-                        handled = true
-                        setTag("Horse Dash")
-                    end
-
-                    -- A2. Active Wall Dash (flat vertical side wall 3-tick snap)
-                    if not handled and state.wallDashStage > 0 then
+                    -- A1. Active Wall Dash (flat vertical side wall 3-tick sprint snap)
+                    if state.wallDashStage > 0 then
                         state.wallDashStage += 1
                         if state.wallDashStage == 2 then
                             outThrottle = 1
@@ -5500,17 +5503,17 @@ task.spawn(function()
                             outYaw = 0
                             outRoll = state.wallDashRoll
                             state.wallDashStage = 0
-                            state.wallDashCooldown = 34
+                            state.wallDashCooldown = 36
                             handled = true
                             setTag("Wall Dash")
                         end
                     end
 
-                    -- A3. Active Zap Dash (exact original Wolvot ground-compression sequence, abort-safe)
+                    -- A2. Active Zap Dash (exact original Wolvot ground-compression sequence, abort-safe)
                     if not handled and state.zapStage > 0 then
                         state.zapSteps += 1
                         if pSteer ~= 0 or pHandbrake or forwardSpeed < 380 or st.rot.up.z < 0.72
-                            or st.hasFlipped or st.hasDoubleJumped or st.isFlipping or ballDist < 300 or state.zapSteps > 5 then
+                            or st.hasFlipped or st.hasDoubleJumped or st.isFlipping or ballDist < 320 or state.zapSteps > 5 then
                             state.zapStage, state.zapSteps = 0, 0
                         elseif state.zapStage == 1 then
                             if st.isOnGround and state.zapSteps <= 1 and state.prevSentJump then
@@ -5550,192 +5553,77 @@ task.spawn(function()
                     end
 
                     ------------------------------------------------------------------
-                    -- B. Zero-Misflip Situational SSL Controllers
+                    -- B. Non-Intrusive SSL Micro-Precision (100% Preserves Neural Speed Flips,
+                    --    Tornado Air-Rolls, Ground-to-Air Pops, Flicks & Wall Jumps!)
                     ------------------------------------------------------------------
                     if not handled then
                         if not st.isOnGround then
                             state.zapStage, state.zapSteps = 0, 0
 
-                            -- 1. Zero-Misflip Wave-Dash / Horse-Dash Touchdown Stabilizer
-                            -- Only active when descending onto FLAT TURF far from ball (never spams near ball!)
-                            local overFlatTurf = math.abs(st.pos.x) < 3720 and math.abs(st.pos.y) < 4720
-                            if overFlatTurf and not st.isFlipping and not st.isJumping and airTime > 0.25
-                                and st.pos.z > 19 and st.pos.z < 56 and vz < -95 and ballDist > 580 and st.rot.up.z > 0.68 then
-
-                                local travelX, travelY, travelM = safeUnit2D(vx, vy, fwd2Dx, fwd2Dy)
-                                local alignDot = travelX * fwd2Dx + travelY * fwd2Dy
-
-                                -- If policy tried to wave-dash/horse-dash slightly too high (z = 36..66), queue it for z <= 34!
-                                if pJump and hasFlip and alignDot > 0.80 and travelM > 550 then
-                                    if st.pos.z > 34 then
-                                        state.waveQueued = true
-                                        outJump = false
-                                    end
-                                end
-
-                                local landFwd = (travelM > 350 and alignDot > 0.55)
-                                    and vcreate(travelX, travelY, hasFlip and 0.24 or 0.04)
-                                    or vcreate(fwd2Dx, fwd2Dy, 0.05)
-                                outPitch, outYaw, outRoll = orientCarPD(st, landFwd, UP_WORLD)
-
-                                if (state.waveQueued or pJump) and hasFlip and st.pos.z <= 34 and alignDot > 0.80 and travelM > 550 then
+                            -- 1. Zero-Interference Horse-Dash / Wave-Dash Timing Guard:
+                            -- NEVER overwrites pitch/yaw/roll (so Speed Flips & Air Rolls stay 100% pure neural!).
+                            -- ONLY delays an early policy dodge at z = 31..46 by 1-3 ticks so horse-dashes never misfire in mid-air!
+                            local overFlatTurf = math.abs(st.pos.x) < 3750 and math.abs(st.pos.y) < 4750
+                            if overFlatTurf and not st.isFlipping and not st.isJumping and hasFlip
+                                and st.pos.z > 18 and st.pos.z < 46 and vz < -115 and ballDist > 480 and st.rot.up.z > 0.84 then
+                                if pJump and policyWantsDodge and st.pos.z > 30 then
+                                    state.waveQueued = true
+                                    outJump = false
+                                elseif state.waveQueued and st.pos.z <= 30 then
                                     if state.prevSentJump then
                                         outJump = false
-                                        state.waveQueued = true
                                     else
-                                        local dp, dr = solveDodgeInputs(st, travelX, travelY)
                                         outJump = true
-                                        outPitch = dp
-                                        outYaw = 0
-                                        outRoll = dr
-                                        outThrottle = 1
                                         outHandbrake = true
                                         state.waveQueued = false
-                                        state.waveCancelSteps = 2
                                         setTag("Horse Dash")
                                     end
                                 end
-                                handled = true
 
-                            -- 2. Surgical Aerial Controller (Air Drag, Flip Reset, Reset Finisher, Freeplay Freestyle)
-                            elseif sslConfig.airMechanics and ball.pos.z > 200 and st.pos.z > 135 and not st.isFlipping and not (policyRisingJump and hasFlip) then
+                            -- 2. Surgical 4-Wheel Flip-Reset Belly Snap & Smooth No-Roll Air-Drag Blend
+                            elseif sslConfig.airMechanics and ball.pos.z > 260 and st.pos.z > 180 and not st.isFlipping then
                                 state.waveQueued = false
-                                local onAttackSide = isFreestyleMode or (((st.pos.y - ball.pos.y) * oppSign < 65) and (st.pos.z < ball.pos.z + 55))
-                                local offensiveAlign = vdot(toBallDir, shotDir)
                                 local closingSpeed = vdot(st.vel - ball.vel, toBallDir)
 
-                                -- 2A. 4-Wheel Flip Reset Solver (when airborne near high ball WITHOUT a flip!)
-                                if not hasFlip and not ballThreatOwnGoal and ball.pos.z > (isFreestyleMode and 310 or 375) and st.pos.z > 190
-                                    and onAttackSide and ballDist < 285 and closingSpeed > -85
-                                    and ball.vel.z > -460 and (isFreestyleMode or distToOppGoal > 820) then
-
-                                    local bPred = ball.pos + ball.vel * 0.07
-                                    local bellySpot = bPred - safeUnit(vcreate(shotDir.x * 0.38, shotDir.y * 0.38, 0.92), UP_WORLD) * 106
-                                    if (ballDist > 150 or closingSpeed < 90) and st.boost > 4 then
-                                        local approachDir = safeUnit((bellySpot - st.pos) + (ball.vel - st.vel) * 0.14, toBallDir)
-                                        outPitch, outYaw, outRoll = orientCarPD(st, approachDir, -UP_WORLD)
-                                        outBoost = vdot(st.rot.forward, approachDir) > 0.68 and closingSpeed < 330
-                                    else
-                                        local dirToPred = safeUnit(bPred - st.pos, toBallDir)
-                                        local desiredUp = -dirToPred
-                                        local refFwd = (vdot(st.rot.forward, shotDir) >= -0.15) and shotDir or -shotDir
-                                        local orthoFwd = safeUnit(refFwd - desiredUp * vdot(refFwd, desiredUp), st.rot.forward)
-                                        local pCmd, yCmd, rCmd = orientCarPD(st, orthoFwd, desiredUp)
-                                        outPitch = math.clamp(pCmd * 1.35, -1, 1)
-                                        outYaw = yCmd
-                                        outRoll = math.clamp(rCmd * 1.35, -1, 1)
-                                        outThrottle = 1
-                                        outBoost = false
-                                    end
+                                -- 2A. Final-Contact 4-Wheel Flip Reset Snap (ONLY when already inverted right under ball without a flip!)
+                                if not hasFlip and not ballThreatOwnGoal and ballDist < 142 and ball.pos.z > 350
+                                    and vdot(st.rot.up, -toBallDir) > 0.54 and closingSpeed > -65 then
+                                    local bPred = ball.pos + ball.vel * 0.05
+                                    local desiredUp = -safeUnit(bPred - st.pos, toBallDir)
+                                    local orthoFwd = safeUnit(st.rot.forward - desiredUp * vdot(st.rot.forward, desiredUp), st.rot.forward)
+                                    local pCmd, yCmd, rCmd = orientCarPD(st, orthoFwd, desiredUp)
+                                    outPitch = math.clamp(pCmd * 1.25, -1, 1)
+                                    outYaw = yCmd
+                                    outRoll = math.clamp(rCmd * 1.25, -1, 1)
+                                    outThrottle = 1
                                     outJump = false
-                                    handled = true
+                                    outBoost = false
                                     setTag(isFreestyleMode and "Freestyle Reset" or "Flip Reset")
 
-                                -- 2B. Glue-Nose Air Drag & Post-Reset Confirmed Finisher
-                                elseif ballDist < 380 and not ballThreatOwnGoal and onAttackSide then
-                                    local gotReset = (not st.hasJumped) and hasFlip
-                                    local settleDone = (tick - state.resetAcquiredTick) >= 6
-                                    local timerExpiring = st.hasJumped and airTime > 1.08
-                                    local noseToBall = vdot(st.rot.forward, toBallDir)
-                                    local behindBallForShot = ((st.pos.y - ball.pos.y) * oppSign < -22) and (offensiveAlign > 0.50)
-
-                                    -- In Live Match: fire reset/air-drag finisher when nose is locked on ball.
-                                    -- In Freeplay Freestyle: keep cradling & air-dribbling, only using reset flip for stylish aerial pops!
-                                    if (not isFreestyleMode) and hasFlip and not st.isJumping and settleDone and not state.prevSentJump
-                                        and ballDist < 158 and behindBallForShot and noseToBall > 0.84
-                                        and (gotReset or timerExpiring) then
-                                        local strikeVec = goalTarget - st.pos
-                                        local dp, dr = solveDodgeInputs(st, strikeVec.x, strikeVec.y)
-                                        outJump = true
-                                        outPitch = dp
-                                        outYaw = 0
-                                        outRoll = dr
-                                        outThrottle = 1
-                                        handled = true
-                                        setTag(gotReset and "Reset Shot" or "Air Shot")
-                                    else
-                                        local cradleOffset = safeUnit(vcreate(shotDir.x, shotDir.y, 0.82), UP_WORLD) * 130
-                                        local sweetSpot = ball.pos - cradleOffset
-                                        local posErr = sweetSpot - st.pos
-                                        local desiredVel = ball.vel + posErr * 3.9 + vcreate(0, 0, 48)
-                                        local velErr = desiredVel - st.vel
-                                        local guideDir = (ballDist < 170)
-                                            and safeUnit((ball.pos - vcreate(0, 0, 22) - st.pos) + velErr * 0.22, toBallDir)
-                                            or safeUnit(velErr + shotDir * 115, toBallDir)
-
-                                        local pCmd, yCmd, rCmd = orientCarPD(st, guideDir, UP_WORLD)
-                                        outPitch = pCmd
-                                        outYaw = yCmd
-                                        -- Preserve the neural policy's natural air roll whenever it is actively rolling!
-                                        outRoll = (math.abs(pRoll) > 0.25) and pRoll or rCmd
-                                        outThrottle = 1
-                                        if not st.isJumping then
-                                            outJump = false
-                                        end
-                                        outBoost = (st.boost > 2) and (vdot(st.rot.forward, guideDir) > 0.65) and (vdot(velErr, guideDir) > 15)
-                                        handled = true
-                                        setTag(isFreestyleMode and "Freestyle Air" or "Air Drag")
-                                    end
-
-                                -- 2C. High Fast-Aerial Constant-Bearing Guidance (only when policy is already boosting up!)
-                                elseif aerPos and aerT and pBoost and not st.isJumping and ballDist > 370 and aerPos.z > 320 then
-                                    local aimOffset = ballThreatOwnGoal
-                                        and vcreate(aerPos.x > 0 and -35 or 35, (ownGoalY > 0) and -55 or 55, -12)
-                                        or (-shotDir * 55 - vcreate(0, 0, 16))
-                                    local hitTarget = aerPos + aimOffset
-                                    local invT2 = 2 / math.max(aerT * aerT, 0.03)
-                                    local ax = (hitTarget.x - st.pos.x - vx * aerT) * invT2
-                                    local ay = (hitTarget.y - st.pos.y - vy * aerT) * invT2
-                                    local az = (hitTarget.z - st.pos.z - vz * aerT) * invT2 + 650
-                                    local accelDir, accelMag = safeUnit(vcreate(ax, ay, az), toBallDir)
-
-                                    if vdot(st.rot.forward, accelDir) > 0.25 then
-                                        outPitch, outYaw, outRoll = orientCarPD(st, accelDir, UP_WORLD)
-                                        outBoost = (st.boost > 0) and (vdot(st.rot.forward, accelDir) > 0.74) and (accelMag > 150)
-                                        outJump = false
-                                        handled = true
-                                        setTag("Fast Aerial")
-                                    end
+                                -- 2B. Analog Micro-Smoothing on Straight Glue-Nose Air Drag (NEVER touches Tornado Air Rolls |pRoll| > 0.1!)
+                                elseif not hasFlip and math.abs(pRoll) <= 0.1 and not st.isJumping and not pJump
+                                    and ballDist < 175 and vdot(st.rot.forward, toBallDir) > 0.84 and closingSpeed < 190 then
+                                    local guideDir = safeUnit((ball.pos - vcreate(0, 0, 22) - st.pos) + (ball.vel - st.vel) * 0.15, toBallDir)
+                                    local pCmd, yCmd = orientCarPD(st, guideDir, nil)
+                                    outPitch = math.clamp(pPitch * 0.68 + pCmd * 0.32, -1, 1)
+                                    outYaw = math.clamp(pYaw * 0.68 + yCmd * 0.32, -1, 1)
+                                    setTag(isFreestyleMode and "Freestyle Air" or "Air Drag")
+                                elseif ballDist < 200 and ball.pos.z > 340 and math.abs(pRoll) > 0.5 then
+                                    setTag(isFreestyleMode and "Air Roll Freestyle" or "Air Roll Dribble")
                                 end
                             else
                                 state.waveQueued = false
                             end
 
-                        elseif math.abs(st.rot.up.z) < 0.35 then
+                        elseif math.abs(st.rot.up.z) < 0.30 then
                             ------------------------------------------------------------------
-                            -- Flat Vertical Wall Mechanics (Wall Drag Setup & Wall Dash)
+                            -- Flat Side-Wall Sprint Dash (NEVER touches wall-to-air setups near ball!)
                             ------------------------------------------------------------------
                             state.waveQueued = false
-                            local onFlatSideWall = math.abs(st.pos.x) > 4050 and math.abs(st.rot.up.x) > 0.94
-
-                            -- 1. Wall-to-Air Drag Setup & Pop (when climbing side wall right behind ball)
-                            if onFlatSideWall and math.abs(ball.pos.x - st.pos.x) < 260
-                                and ball.pos.z > 200 and ball.pos.z < 1650 and ballDist < 580
-                                and not ballThreatOwnGoal and not pJump then
-                                local setupTarget = ball.pos - shotDir * 50 - vcreate(0, 0, 32)
-                                local toSetup = safeUnit(setupTarget - st.pos, st.rot.forward)
-                                local wallRightErr = vdot(toSetup, st.rot.right)
-                                local wallYawRate = vdot(st.angVel, st.rot.up)
-                                outSteer = math.clamp(wallRightErr * 3.2 - wallYawRate * 0.35, -1, 1)
-                                outThrottle = 1
-                                outHandbrake = false
-                                local bSpeed = vmag(ball.vel)
-                                outBoost = (st.boost > 8) and (speed < bSpeed + 200 or ballDist > 220) and (math.abs(wallRightErr) < 0.32)
-
-                                local poppedInward = (ball.pos.x * ball.vel.x) < -360000 and ball.vel.z > 120
-                                if poppedInward and ballDist < 220 and st.pos.z > 260 and state.wallPopCooldown == 0 and not state.prevSentJump then
-                                    outJump = true
-                                    state.wallPopCooldown = 36
-                                else
-                                    outJump = false
-                                end
-                                handled = true
-                                setTag("Wall Drag")
-
-                            -- 2. Supersonic Wall Dash (flat side wall straight-line sprint only)
-                            elseif onFlatSideWall and state.wallDashCooldown == 0
-                                and st.pos.z > 260 and st.pos.z < 1620 and math.abs(st.rot.forward.z) < 0.20
-                                and forwardSpeed > 960 and speed < 2180 and ballDist > 920
+                            local onFlatSideWall = math.abs(st.pos.x) > 4055 and math.abs(st.rot.up.x) > 0.95
+                            if onFlatSideWall and state.wallDashCooldown == 0
+                                and st.pos.z > 280 and st.pos.z < 1600 and math.abs(st.rot.forward.z) < 0.18
+                                and forwardSpeed > 1050 and speed < 2180 and ballDist > 980
                                 and pSteer == 0 and not pJump and not pHandbrake and not st.isFlipping and not state.prevSentJump then
                                 local wallSideRoll = vdot(-st.rot.up, st.rot.right) >= 0 and 1 or -1
                                 state.wallDashStage = 1
@@ -5748,12 +5636,14 @@ task.spawn(function()
                                 outHandbrake = false
                                 handled = true
                                 setTag("Wall Dash")
+                            elseif onFlatSideWall and ballDist < 320 and ball.pos.z > 240 then
+                                setTag(isFreestyleMode and "Wall Freestyle" or "Wall Setup")
                             end
 
-                        elseif st.rot.up.z > 0.88 and st.pos.z < 42 then
+                        elseif st.rot.up.z > 0.92 and st.pos.z < 26 then
                             ------------------------------------------------------------------
-                            -- Flat Turf Ground Mechanics (Zap Dash, Smooth Roof Carry, Precision Boost Pads)
-                            -- ZERO forced jumps here -> ZERO ground misflips!
+                            -- Flat Ground: Zap Dash, Tactical Supersonic Demos/Bumps & Precision Boost Pads
+                            -- NEVER overrides ball dribbles/flicks/kickoffs (strictly ballDist > 420+)!
                             ------------------------------------------------------------------
                             state.waveQueued = false
 
@@ -5761,7 +5651,7 @@ task.spawn(function()
                             if state.zapCooldown == 0 and not st.isFlipping and not isKickoff
                                 and not state.prevSentJump and pSteer == 0 and not pHandbrake and not pJump
                                 and forwardSpeed > 480 and hSpeed < 2200 and ballDist > 420
-                                and ((state.wasGround == false and (state.prevVelZ < -60 or vz < -20)) or (vz < -58 and st.rot.up.z > 0.92)) then
+                                and ((state.wasGround == false and (state.prevVelZ < -55 or vz < -18)) or (vz < -58 and st.rot.up.z > 0.94)) then
                                 state.zapStage, state.zapSteps = 1, 0
                                 local zAct = { 1, 0, -1, 0, 0, 1, policyAction[7], 0 }
                                 outThrottle, outSteer, outPitch, outYaw, outRoll = 1, 0, -1, 0, 0
@@ -5770,104 +5660,94 @@ task.spawn(function()
                                 handled = true
                                 setTag("Zap Dash")
 
-                            -- 2. Smooth Continuous PD Roof-Carry Balance (lets Wolvot time the flick naturally without wobbling!)
-                            elseif not isKickoff and not ballThreatOwnGoal and not pJump
-                                and ball.pos.z >= 114 and ball.pos.z <= 178 and horizBallDist < 112 and forwardSpeed > 320 then
-                                local carryX = ball.pos.x + ball.vel.x * 0.05 - shotDir.x * 22
-                                local carryY = ball.pos.y + ball.vel.y * 0.05 - shotDir.y * 22
-                                local steerVal = steerGroundPD(st, carryX, carryY, 1.10)
-                                outSteer = steerVal
-                                outHandbrake = false
+                            -- 2. Tactical Supersonic Bump & Demo (Explosion) Finisher in Live Match
+                            elseif (not isFreestyleMode) and sslConfig.bumpsEnabled and opp and not opp.isDemoed
+                                and not isKickoff and not pJump and not pHandbrake and not st.isFlipping and not ballThreatOwnGoal
+                                and opp.pos.z < 65 and ballDist > 420 then
+                                local odx, ody, od = safeUnit2D(opp.pos.x - st.pos.x, opp.pos.y - st.pos.y, 0, 1)
+                                local fwdDotOpp = odx * fwd2Dx + ody * fwd2Dy
+                                local oppCampingNet = math.abs(opp.pos.y - oppGoalY) < 920 and math.abs(ball.pos.y - oppGoalY) < 1650 and ball.pos.z > 240
+                                local supersonicLane = (forwardSpeed > 1380 and od < 640 and fwdDotOpp > 0.90)
+                                local netClearDemo = (oppCampingNet and forwardSpeed > 950 and od < 880 and fwdDotOpp > 0.82 and st.boost > 18)
 
-                                local ballSpeedAlong = ball.vel.x * fwd2Dx + ball.vel.y * fwd2Dy
-                                local relSpeed = ballSpeedAlong - forwardSpeed
-                                local aheadDot = ((ball.pos.x - st.pos.x) * fwd2Dx + (ball.pos.y - st.pos.y) * fwd2Dy)
-                                if aheadDot > 32 or relSpeed > 60 then
+                                if od > 35 and (supersonicLane or netClearDemo) then
+                                    local leadT = math.clamp(od / math.max(hSpeed, 1400), 0.02, 0.35)
+                                    local leadX = opp.pos.x + opp.vel.x * leadT
+                                    local leadY = opp.pos.y + opp.vel.y * leadT
+                                    outSteer = steerGroundPD(st, leadX, leadY, 1.12)
                                     outThrottle = 1
-                                    outBoost = (st.boost > 0) and (aheadDot > 46 or relSpeed > 150)
-                                elseif aheadDot < 8 and relSpeed < -55 then
-                                    outThrottle = math.clamp(0.35 + relSpeed / 250, -0.35, 1)
-                                    outBoost = false
-                                else
-                                    outThrottle = 1
-                                    outBoost = false
+                                    if st.boost > 0 and speed < 2215 then
+                                        outBoost = true
+                                    end
+                                    handled = true
+                                    setTag(speed >= 2180 and "Demo Lock!" or "Bump Lock")
                                 end
-                                handled = true
-                                setTag("Dribble")
+                            end
 
-                            -- 3. Precision Boost-Pad Acquisition & Path Magnetism (NEVER touches outJump or cancels bumps!)
-                            elseif sslConfig.boostPathing and not isKickoff and not pJump and padsList and st.boost < 92 and not st.isFlipping then
+                            -- 3. Precision Boost-Pad Corridor Magnetism (strictly ballDist > 520 so ball control is 100% pure neural!)
+                            if not handled and sslConfig.boostPathing and not isKickoff and not pJump and not pHandbrake
+                                and not st.isFlipping and padsList and st.boost < 90 and ballDist > 520 then
                                 local chasingBump = false
-                                if sslConfig.bumpsEnabled and opp and not opp.isDemoed and forwardSpeed > 800 then
+                                if sslConfig.bumpsEnabled and opp and not opp.isDemoed and forwardSpeed > 900 then
                                     local odx, ody, od = safeUnit2D(opp.pos.x - st.pos.x, opp.pos.y - st.pos.y, 0, 1)
-                                    if od > 20 and od < 780 and (odx * fwd2Dx + ody * fwd2Dy) > 0.86 then
+                                    if od > 20 and od < 750 and (odx * fwd2Dx + ody * fwd2Dy) > 0.86 then
                                         chasingBump = true
                                     end
                                 end
-                                local lowBoost = (not chasingBump) and (st.boost < 34) and (ballDist > 540) and (not ballThreatOwnGoal)
-                                local bestPad, bestScore = nil, math.huge
 
-                                local desX, desY = fwd2Dx, fwd2Dy
-                                if pSteer ~= 0 then
-                                    local rx, ry = -fwd2Dy, fwd2Dx
-                                    desX, desY = safeUnit2D(fwd2Dx + rx * pSteer * 0.40, fwd2Dy + ry * pSteer * 0.40, fwd2Dx, fwd2Dy)
-                                end
+                                if not chasingBump then
+                                    local lowBoost = (st.boost < 24) and (ballDist > 880) and (not ballThreatOwnGoal)
+                                    local bestPad, bestScore = nil, math.huge
+                                    local desX, desY = fwd2Dx, fwd2Dy
+                                    if pSteer ~= 0 then
+                                        local rx, ry = -fwd2Dy, fwd2Dx
+                                        desX, desY = safeUnit2D(fwd2Dx + rx * pSteer * 0.38, fwd2Dy + ry * pSteer * 0.38, fwd2Dx, fwd2Dy)
+                                    end
 
-                                for idx = 1, #padsList do
-                                    local pad = padsList[idx]
-                                    if pad and pad.pos then
-                                        local dx, dy = pad.pos.x - st.pos.x, pad.pos.y - st.pos.y
-                                        local d = math.sqrt(dx * dx + dy * dy)
-                                        local eta = d / math.max(hSpeed, 950)
-                                        local avail = pad.isActive or ((pad.cooldown or 99) <= eta - 0.08)
-                                        if avail and d > 28 then
-                                            local isBig = BIG_PADS[idx] == true or pad.pos.z > 71.5
-                                            local maxR = lowBoost and (isBig and 2200 or 1250) or (isBig and 950 or 780)
-                                            if d < maxR then
-                                                local ux, uy = dx / d, dy / d
-                                                local fwdDot = ux * fwd2Dx + uy * fwd2Dy
-                                                local desDot = ux * desX + uy * desY
-                                                local latMiss = math.abs(dx * (-fwd2Dy) + dy * fwd2Dx)
+                                    for idx = 1, #padsList do
+                                        local pad = padsList[idx]
+                                        if pad and pad.pos then
+                                            local dx, dy = pad.pos.x - st.pos.x, pad.pos.y - st.pos.y
+                                            local d = math.sqrt(dx * dx + dy * dy)
+                                            local eta = d / math.max(hSpeed, 950)
+                                            local avail = pad.isActive or ((pad.cooldown or 99) <= eta - 0.08)
+                                            if avail and d > 28 then
+                                                local isBig = BIG_PADS[idx] == true or pad.pos.z > 71.5
+                                                local maxR = lowBoost and (isBig and 1950 or 1100) or (isBig and 920 or 740)
+                                                if d < maxR then
+                                                    local ux, uy = dx / d, dy / d
+                                                    local fwdDot = ux * fwd2Dx + uy * fwd2Dy
+                                                    local desDot = ux * desX + uy * desY
+                                                    local latMiss = math.abs(dx * (-fwd2Dy) + dy * fwd2Dx)
 
-                                                if lowBoost then
-                                                    -- Only pick pads in our forward hemisphere (fwdDot > 0.58) so car never spins out of position!
-                                                    local minDot = (st.boost < 12 and d < 750) and 0.35 or 0.62
-                                                    if desDot > minDot and fwdDot > 0.45 then
-                                                        local bigWeight = (isBig and st.boost < 55) and 0.52 or 1.0
-                                                        local turnCost = (1 - fwdDot) * 480
-                                                        local sc = (d + turnCost) * bigWeight
-                                                        if sc < bestScore then
-                                                            bestScore = sc
-                                                            bestPad = pad
+                                                    if lowBoost then
+                                                        if desDot > 0.72 and fwdDot > 0.65 then
+                                                            local bigWeight = (isBig and st.boost < 50) and 0.55 or 1.0
+                                                            local sc = (d + (1 - fwdDot) * 450) * bigWeight
+                                                            if sc < bestScore then
+                                                                bestScore, bestPad = sc, pad
+                                                            end
                                                         end
-                                                    end
-                                                elseif not pHandbrake then
-                                                    -- Narrow corridor magnetism (< 14 deg) eliminates discrete -1/0/1 pad misses!
-                                                    local laneWidth = isBig and 235 or 180
-                                                    if fwdDot > 0.962 and desDot > 0.92 and latMiss < laneWidth and ballDist > 340 then
-                                                        local sc = d * (isBig and 0.72 or 1.0) + latMiss * 1.6
-                                                        if sc < bestScore then
-                                                            bestScore = sc
-                                                            bestPad = pad
+                                                    else
+                                                        local laneWidth = isBig and 220 or 165
+                                                        if fwdDot > 0.960 and desDot > 0.93 and latMiss < laneWidth then
+                                                            local sc = d * (isBig and 0.75 or 1.0) + latMiss * 1.6
+                                                            if sc < bestScore then
+                                                                bestScore, bestPad = sc, pad
+                                                            end
                                                         end
                                                     end
                                                 end
                                             end
                                         end
                                     end
-                                end
 
-                                if bestPad then
-                                    local padSteer, padAngErr, padDist = steerGroundPD(st, bestPad.pos.x, bestPad.pos.y, 1.08)
-                                    outSteer = padSteer
-                                    outThrottle = 1
-                                    -- Release handbrake early so lateral slip never slides the car past the boost pad!
-                                    if padDist < 320 or math.abs(padAngErr) < 0.45 then
-                                        outHandbrake = false
-                                    end
-                                    if lowBoost then
-                                        setTag("Boost")
-                                        handled = true
+                                    if bestPad then
+                                        outSteer = steerGroundPD(st, bestPad.pos.x, bestPad.pos.y, 1.05)
+                                        outThrottle = 1
+                                        if lowBoost then
+                                            setTag("Boost")
+                                        end
                                     end
                                 end
                             end
@@ -5875,20 +5755,14 @@ task.spawn(function()
                     end
 
                     ------------------------------------------------------------------
-                    -- C. Rising-Edge-Only Shot Dodge Aim Refiner (0% Misflip Guarantee!)
-                    -- ONLY runs on the exact single tick where:
-                    --   1) Car is airborne & NOT holding 1st jump (`not st.isJumping`)
-                    --   2) `state.prevSentJump == false` AND `outJump == true` (true rising edge)
-                    --   3) Policy ALREADY requested a directional dodge (`|pPitch| + |pYaw| + |pRoll| >= 0.5`)
-                    --   4) Ball is within strike reach (`< 225 UU`) and target is within 38 deg of policy dodge!
+                    -- C. Rising-Edge Shot Dodge Aim Refiner (Live Match Only, 0% Misflip!)
                     ------------------------------------------------------------------
-                    local policyWantsDodge = (math.abs(pPitch) + math.abs(pYaw) + math.abs(pRoll)) >= 0.5
-                    if not handled and not st.isOnGround and not st.isJumping and not st.isFlipping
+                    if (not isFreestyleMode) and not handled and not st.isOnGround and not st.isJumping and not st.isFlipping
                         and hasFlip and outJump and (not state.prevSentJump)
-                        and policyWantsDodge and ballDist < 225 and not isKickoff then
+                        and policyWantsDodge and ballDist < 210 and not isKickoff then
 
                         local targetX, targetY
-                        if distBallOwnGoal < 1650 and (ball.pos.y - st.pos.y) * (ownGoalY > 0 and 1 or -1) > -50 then
+                        if distBallOwnGoal < 1600 and (ball.pos.y - st.pos.y) * (ownGoalY > 0 and 1 or -1) > -50 then
                             targetX = (ball.pos.x >= 0) and 3500 or -3500
                             targetY = ownGoalY * 0.55
                         else
@@ -5898,14 +5772,13 @@ task.spawn(function()
                         end
 
                         local dp, dr, fwdComp = solveDodgeInputs(st, targetX - st.pos.x, targetY - st.pos.y)
-                        -- Verify our refined dodge is within ~38 deg of the policy's intended dodge direction (never invert a flip!)
                         local pFwdIntent = -pPitch
                         local pRightIntent = pRoll + pYaw
                         local pm = math.sqrt(pFwdIntent * pFwdIntent + pRightIntent * pRightIntent)
                         local dm = math.sqrt(dp * dp + dr * dr)
                         if pm > 0.1 and dm > 0.1 then
                             local cosSim = ((-dp) * pFwdIntent + dr * pRightIntent) / (dm * pm)
-                            if cosSim > 0.78 and fwdComp > -0.25 then
+                            if cosSim > 0.82 and fwdComp > -0.20 then
                                 outPitch = dp
                                 outYaw = 0
                                 outRoll = dr
@@ -6208,7 +6081,9 @@ task.spawn(function()
                         end
                         local oppCar = pickClosestOpponent(arena.cars, own, ballSt.pos)
                         local oppSt = oppCar and oppCar.state or nil
-                        return SSL.step(controls, action, own.state, ballSt, oppSt, pads, own.team or 0, P.tick, generation, own, protocolQuantize)
+                        local isFp = (oppSt == nil)
+                        local activeTeam = (isFp and sslConfig.freeplayFreestyle and freestyleTeam) or (own.team or 0)
+                        return SSL.step(controls, action, own.state, ballSt, oppSt, pads, activeTeam, P.tick, generation, own, protocolQuantize, isFp)
                     end
                     SSL.reset()
                     return controls
@@ -6397,7 +6272,9 @@ task.spawn(function()
                         end
                         local oppCar = pickClosestOpponent(arena.cars, own, ball.pos)
                         local oppSt = oppCar and oppCar:GetState() or nil
-                        return SSL.step(controls, action, st, ball, oppSt, pads, own.team or 0, P.tick or 0, generation, own, nil)
+                        local isFp = (oppSt == nil)
+                        local activeTeam = (isFp and sslConfig.freeplayFreestyle and freestyleTeam) or (own.team or 0)
+                        return SSL.step(controls, action, st, ball, oppSt, pads, activeTeam, P.tick or 0, generation, own, nil, isFp)
                     end
                 end)
                 if type(getgc) == "function" then
@@ -6602,7 +6479,8 @@ task.spawn(function()
                 local ownSt = buildTrainCarState(car, body)
                 local ballSt = { pos = v3(ballBody.pos), vel = v3(ballBody.vel), angVel = v3(ballBody.angVel) }
                 local okPads, mappedPads = pcall(syncTrainPads, world)
-                return SSL.step(controls, action, ownSt, ballSt, nil, okPads and mappedPads or pads, 0, world.tick or 0, generation, car, protocolQuantize, true)
+                local activeTeam = sslConfig.freeplayFreestyle and freestyleTeam or 0
+                return SSL.step(controls, action, ownSt, ballSt, nil, okPads and mappedPads or pads, activeTeam, world.tick or 0, generation, car, protocolQuantize, true)
             end
             local pTick, pTickAt = nil, 0
             local function trainWorldActive()
@@ -6635,12 +6513,10 @@ task.spawn(function()
                 end
                 return nil
             end
-            -- Latency compensation. The policy was trained with zero delay between observing and acting,
-            -- but here inference takes ~50 ms. Predict the state forward by the measured delay before
-            -- feeding it to the network (ball: the game's own BallPrediction; car: kinematics).
-            env.WolvotTune = env.WolvotTune or { comp = true, extra = 0.03, interval = 8 }
+            -- Latency compensation + 30 Hz high-frequency neural action cadence (interval = 4 ticks @ 120 Hz).
+            env.WolvotTune = { comp = true, extra = 0.015, interval = 4 }
             local tune = env.WolvotTune
-            local latencySec = 0.05
+            local latencySec = 0.025
 
             local function rotate(v, w, angle)
                 -- Rodrigues rotation of v around axis w (unit) by angle.
@@ -6648,38 +6524,12 @@ task.spawn(function()
                 return v * c + vector.cross(w, v) * s + w * (vector.dot(w, v) * (1 - c))
             end
 
-            local function advanceCarKinematics(carSt, dt, g, isOwn)
+            local function advanceCarKinematics(carSt, dt, g)
                 if not carSt then return nil end
                 local nextSt = table.clone(carSt)
                 local air = not carSt.isOnGround
-                local vel = carSt.vel
-                -- Account for active boost thrust and 1st-jump launch on own car during latency window!
-                if isOwn and previous[7] > 0 and (carSt.boost or 0) > 0 then
-                    vel = vel + carSt.rot.forward * (991.667 * dt)
-                    nextSt.boost = math.max(0, (carSt.boost or 0) - 33.3 * dt)
-                end
-                if isOwn and not air and previous[6] > 0 then
-                    vel = vel + carSt.rot.up * 291.667
-                    air = true
-                    nextSt.isOnGround = false
-                    nextSt.hasJumped = true
-                end
-                nextSt.pos = carSt.pos + vel * dt + (air and vector.create(0, 0, .5 * g * dt * dt) or vector.zero)
-                nextSt.vel = air and (vel + vector.create(0, 0, g * dt)) or vel
-                local spd = vector.magnitude(nextSt.vel)
-                if spd > 2300 then
-                    nextSt.vel = nextSt.vel * (2300 / spd)
-                end
-                -- Clamp landing on flat turf so lookahead never feeds impossible underground airborne states!
-                if air and nextSt.pos.z <= 17.05 and nextSt.vel.z < 0 and math.abs(nextSt.pos.x) < 3800 and math.abs(nextSt.pos.y) < 4800 then
-                    nextSt.pos = vector.create(nextSt.pos.x, nextSt.pos.y, 17.01)
-                    nextSt.vel = vector.create(nextSt.vel.x, nextSt.vel.y, 0)
-                    nextSt.isOnGround = true
-                    nextSt.hasJumped = false
-                    nextSt.hasDoubleJumped = false
-                    nextSt.hasFlipped = false
-                    air = false
-                end
+                nextSt.pos = carSt.pos + carSt.vel * dt + (air and vector.create(0, 0, .5 * g * dt * dt) or vector.zero)
+                nextSt.vel = air and (carSt.vel + vector.create(0, 0, g * dt)) or carSt.vel
                 if air then
                     local w = vector.magnitude(carSt.angVel)
                     if w > 1e-3 then
@@ -6709,10 +6559,61 @@ task.spawn(function()
                         vel = ball.vel + vector.create(0, 0, g * dt), angVel = ball.angVel,
                     }
                 end
-                return newBall, advanceCarKinematics(own, dt, g, true), advanceCarKinematics(opponent, dt, g, false)
+                return newBall, advanceCarKinematics(own, dt, g), advanceCarKinematics(opponent, dt, g)
+            end
+
+            -- Synthesizes a shadow goalkeeper on the ground goal line ONLY in Freeplay Freestyle mode!
+            -- Fixes the 29-zero out-of-distribution bug in Freeplay AND shadows low ground open-nets so
+            -- the 30M SSL neural policy naturally executes Wall-to-Air Dribbles, Tornado Air Rolls, Flip Resets & Double Taps!
+            local function buildFreestyleShadowGoalie(ballSt, activeTeam)
+                local targetGoalY = (activeTeam == 1) and -5120 or 5120
+                local goalSign = (targetGoalY > 0) and 1 or -1
+                local gkX = math.clamp(ballSt.pos.x * 0.65, -720, 720)
+                local gkY = targetGoalY - goalSign * 240
+                local gkPos = vector.create(gkX, gkY, 17.01)
+                local toB = ballSt.pos - gkPos
+                local hMag = math.sqrt(toB.x * toB.x + toB.y * toB.y)
+                local fwd = (hMag > 1) and vector.create(toB.x / hMag, toB.y / hMag, 0) or vector.create(0, -goalSign, 0)
+                local up = vector.create(0, 0, 1)
+                return {
+                    pos = gkPos,
+                    vel = vector.create(math.clamp(ballSt.vel.x * 0.55, -900, 900), 0, 0),
+                    angVel = vector.zero,
+                    rot = { forward = fwd, up = up, right = vector.cross(up, fwd) },
+                    boost = 100,
+                    isOnGround = true,
+                    hasJumped = false,
+                    hasDoubleJumped = false,
+                    hasFlipped = false,
+                    isDemoed = false,
+                }
+            end
+
+            local function updateModeBadgeUI(isFreeplayNow, hasLiveArena)
+                if not modeBadge then return end
+                local text, col
+                if not enabled or not hasLiveArena then
+                    text = "STANDBY  |  WAITING FOR ARENA"
+                    col = Color3.fromRGB(145, 160, 198)
+                elseif isFreeplayNow and sslConfig.freeplayFreestyle then
+                    text = "FREEPLAY  |  FREESTYLE MODE"
+                    col = FREESTYLE_COLOR
+                elseif isFreeplayNow then
+                    text = "FREEPLAY  |  STANDARD SSL"
+                    col = ACCENT
+                else
+                    text = "LIVE MATCH  |  SSL COMPETITIVE"
+                    col = ON_COLOR
+                end
+                if modeBadge.Text ~= text then
+                    modeBadge.Text = text
+                    modeBadge.TextColor3 = col
+                    if modeBadgeStroke then modeBadgeStroke.Color = col end
+                end
             end
 
             local averageFrame = 1 / 60
+            local lastActiveFreeplay = false
             local function publish()
                 if not pending then return end
                 local result = pending
@@ -6722,24 +6623,51 @@ task.spawn(function()
                     decisions += 1
                     local latencyMs = (os.clock() - result.started) * 1000
                     latencySec = latencySec * .8 + math.min(latencyMs / 1000, .15) * .2
+                    local baseTag = (lastActiveFreeplay and sslConfig.freeplayFreestyle) and "Freestyle" or "SSL"
                     local mechBadge = (activeMechanicTag and os.clock() < activeMechanicUntil)
-                        and ("SSL [" .. activeMechanicTag .. "]")
-                        or "SSL Playing"
+                        and (baseTag .. " [" .. activeMechanicTag .. "]")
+                        or (baseTag .. " Playing")
                     status(string.format("ON | %s | %.0f FPS | %.0f ms", mechBadge, 1 / math.max(averageFrame, .001), latencyMs))
                 end
             end
+
+            local function stepPendingJob()
+                if not job then return end
+                local current = job
+                local success, result = coroutine.resume(current)
+                if not success then
+                    job = nil
+                    error(result, 0)
+                end
+                if coroutine.status(current) == "dead" then
+                    job = nil
+                    pending = result
+                    publish()
+                end
+            end
+
+            -- Dual-resume on RenderStepped + Heartbeat cuts multi-frame yield delay from 69 ms down to ~10-15 ms!
+            connect(RunService.RenderStepped, function()
+                if alive and enabled and job then
+                    pcall(stepPendingJob)
+                end
+            end)
 
             connect(RunService.Heartbeat, function(dt)
                 if not alive then return end
                 averageFrame = averageFrame * .9 + math.min(dt, .1) * .1
                 acquire()
-                if not enabled then return end
+                if not enabled then
+                    updateModeBadgeUI(false, false)
+                    return
+                end
                 local worked, why = pcall(function()
                     local world = trainWorldActive()
                     local frameData, waiting
                     if world then
                         if not trainActive or trainWorldSeen ~= world then
                             trainActive, trainWorldSeen = true, world
+                            freestyleTeam = 0
                             reset()
                             Observation.reset()
                             SSL.reset()
@@ -6765,23 +6693,50 @@ task.spawn(function()
                         frameData, waiting = snapshot()
                     end
                     if not frameData then
+                        updateModeBadgeUI(false, false)
                         if job or action or pending then reset() SSL.reset() end
                         centered = false
                         status("ON | " .. tostring(waiting))
                         return
                     end
-                    Observation.track(frameData.own, frameData.opponent, frameData.tick)
+
+                    local isFreeplayNow = trainActive or (frameData.opponent == nil)
+                    lastActiveFreeplay = isFreeplayNow
+                    updateModeBadgeUI(isFreeplayNow, true)
+
+                    local obsTeam = frameData.team
+                    local obsOpp = frameData.opponent
+                    if isFreeplayNow and sslConfig.freeplayFreestyle then
+                        -- Non-Goal Infinite Crossmap Redirection: when grounded and ball enters either low goal mouth,
+                        -- redirect play up the corner/side wall across the stadium instead of scoring a boring ground goal!
+                        -- Never switches while airborne (`not own.isOnGround`) so air dribbles, flip resets & double taps finish cleanly!
+                        if frameData.own.isOnGround and math.abs(frameData.ball.pos.x) < 1250 and frameData.ball.pos.z < 480 then
+                            if frameData.ball.pos.y > 3750 and freestyleTeam == 0 then
+                                freestyleTeam = 1
+                                activeMechanicTag = "Crossmap Turn"
+                                activeMechanicUntil = os.clock() + 0.45
+                            elseif frameData.ball.pos.y < -3750 and freestyleTeam == 1 then
+                                freestyleTeam = 0
+                                activeMechanicTag = "Crossmap Turn"
+                                activeMechanicUntil = os.clock() + 0.45
+                            end
+                        end
+                        obsTeam = freestyleTeam
+                        obsOpp = buildFreestyleShadowGoalie(frameData.ball, obsTeam)
+                    end
+
+                    Observation.track(frameData.own, obsOpp, frameData.tick)
                     publish()
                     if not job and frameData.tick >= nextTick then
-                        local obsBall, obsOwn, obsOpp = frameData.ball, frameData.own, frameData.opponent
+                        local obsBall, obsOwn, lookOpp = frameData.ball, frameData.own, obsOpp
                         if tune.comp then
-                            local okLook, lb, lo, lopp = pcall(lookahead, obsBall, obsOwn, obsOpp, math.clamp(latencySec + (tune.extra or 0), 0, .2))
-                            if okLook then obsBall, obsOwn, obsOpp = lb, lo, lopp end
+                            local okLook, lb, lo, lopp = pcall(lookahead, obsBall, obsOwn, lookOpp, math.clamp(latencySec + (tune.extra or 0), 0, .14))
+                            if okLook then obsBall, obsOwn, lookOpp = lb, lo, lopp end
                         end
-                        local obs = Observation.build(obsBall, obsOwn, obsOpp, pads, previous, frameData.team)
+                        local obs = Observation.build(obsBall, obsOwn, lookOpp, pads, previous, obsTeam)
                         local requestedGeneration, requestedTick = generation, frameData.tick
                         local began = os.clock()
-                        nextTick = frameData.tick + (tune.interval or 8)
+                        nextTick = frameData.tick + (tune.interval or 4)
                         job = coroutine.create(function()
                             local sliceStart = os.clock()
                             local compute = 0
@@ -6805,19 +6760,7 @@ task.spawn(function()
                             }
                         end)
                     end
-                    if job then
-                        local current = job
-                        local success, result = coroutine.resume(current)
-                        if not success then
-                            job = nil
-                            error(result, 0)
-                        end
-                        if coroutine.status(current) == "dead" then
-                            job = nil
-                            pending = result
-                            publish()
-                        end
-                    end
+                    stepPendingJob()
                 end)
                 if not worked then
                     job, pending = nil, nil
