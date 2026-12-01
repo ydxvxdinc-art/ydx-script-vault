@@ -5222,6 +5222,7 @@ task.spawn(function()
                 end
 
                 local zapStage, zapSteps, zapCooldown, zapTick, zapGen, zapCar, wasGround, prevVelZ, zapOut = 0, 0, 0, nil, nil, nil, nil, 0, nil
+                local wallDashStage, wallDashCooldown = 0, 0
 
                 local function selectControls(controls)
                     local own = P and P:LocalCar()
@@ -5231,6 +5232,7 @@ task.spawn(function()
                         local st, tick = own.state, P.tick
                         if zapGen ~= generation or zapCar ~= own or (zapTick and (tick < zapTick or tick - zapTick > 4)) then
                             zapStage, zapSteps, zapCooldown, zapTick, wasGround, prevVelZ, zapOut = 0, 0, 0, nil, nil, 0, nil
+                            wallDashStage, wallDashCooldown = 0, 0
                             zapGen, zapCar = generation, own
                         end
                         if action[2] ~= 0 or action[8] ~= 0 then
@@ -5238,6 +5240,7 @@ task.spawn(function()
                         end
                         if tick ~= zapTick then
                             if zapCooldown > 0 then zapCooldown -= 1 end
+                            if wallDashCooldown > 0 then wallDashCooldown -= 1 end
                             local vx, vy = st.vel.x, st.vel.y
                             local fx, fy = st.rot.forward.x, st.rot.forward.y
                             local h2, f2 = vx * vx + vy * vy, fx * fx + fy * fy
@@ -5280,9 +5283,110 @@ task.spawn(function()
                             for i = 1, 8 do previous[i] = action[i] end
                             zapOut = nil
                         end
+
+                        -- Mechanic & Boost-Pad Assist Layer (non-intrusive refinement over policy output)
+                        local outThrottle, outSteer, outPitch, outYaw, outRoll = chosen[1], chosen[2], chosen[3], chosen[4], chosen[5]
+                        local outJump, outBoost, outHandbrake = chosen[6] > 0, chosen[7] > 0, chosen[8] > 0
+
+                        local ballSt = P.arena and P.arena.ball and P.arena.ball.state
+                        local ballDist = ballSt and vector.magnitude(ballSt.pos - st.pos) or 9999
+
+                        -- 1. Boost-Pad Steering Assist: align dead-center onto active pads when low on boost
+                        if st.isOnGround and st.rot.up.z > 0.85 and st.boost < 45 and not st.isFlipping and ballDist > 650 and pads then
+                            local bestPad, bestScore = nil, math.huge
+                            local maxRange = (st.boost < 25) and 1150 or 750
+                            local fx, fy = st.rot.forward.x, st.rot.forward.y
+                            local fLen = math.sqrt(fx * fx + fy * fy)
+                            if fLen > 0.01 then
+                                fx, fy = fx / fLen, fy / fLen
+                                for _, pad in ipairs(pads) do
+                                    if pad.isActive and pad.pos then
+                                        local dx, dy = pad.pos.x - st.pos.x, pad.pos.y - st.pos.y
+                                        local d = math.sqrt(dx * dx + dy * dy)
+                                        if d > 40 and d < maxRange then
+                                            local dot = (dx * fx + dy * fy) / d
+                                            if dot > 0.68 then
+                                                local score = d * (1.2 - dot * 0.4)
+                                                if score < bestScore then
+                                                    bestScore = score
+                                                    bestPad = pad
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                                if bestPad then
+                                    local dx, dy = bestPad.pos.x - st.pos.x, bestPad.pos.y - st.pos.y
+                                    local rx, ry = st.rot.right.x, st.rot.right.y
+                                    local rLen = math.sqrt(rx * rx + ry * ry)
+                                    if rLen > 0.01 then
+                                        local lat = (dx * rx + dy * ry) / (rLen * math.sqrt(dx * dx + dy * dy))
+                                        outSteer = math.clamp(outSteer * 0.35 + lat * 2.4, -1, 1)
+                                    end
+                                end
+                            end
+                        end
+
+                        -- 2. Wall Dash Assist: quick 2-tick dash when driving fast along side/back walls
+                        if wallDashStage > 0 then
+                            wallDashStage += 1
+                            if wallDashStage == 2 then
+                                outJump = false
+                            elseif wallDashStage == 3 then
+                                outJump = true
+                                outPitch = -1
+                                outYaw = 0
+                                wallDashStage = 0
+                                wallDashCooldown = 36
+                            end
+                        elseif wallDashCooldown == 0 and st.isOnGround and math.abs(st.rot.up.z) < 0.35
+                            and st.pos.z > 180 and st.pos.z < 1750 and not st.isFlipping
+                            and vector.magnitude(st.vel) > 900 and ballDist > 900 and not outJump then
+                            wallDashStage = 1
+                            outJump = true
+                            outPitch = -1
+                        end
+
+                        -- 3. Aerial, Air Dribble & Wall Drag Alignment Assist
+                        if not st.isOnGround and ballSt and st.pos.z > 120 and ballSt.pos.z > 180 and not st.isFlipping then
+                            local targetPos = ballSt.pos + ballSt.vel * 0.16
+                            if ballDist < 260 then
+                                -- Air dribble / wall drag: aim just under ball center and feather boost
+                                targetPos = ballSt.pos - vector.create(0, 0, 32)
+                                if ballDist < 165 and st.boost > 0 then
+                                    outBoost = true
+                                end
+                            end
+                            local toBall = targetPos - st.pos
+                            local dist = vector.magnitude(toBall)
+                            if dist > 10 and (outBoost or ballDist < 320) then
+                                local dir = toBall / dist
+                                local fwd = st.rot.forward
+                                local up = st.rot.up
+                                local right = st.rot.right
+                                local pitchErr = vector.dot(dir, up)
+                                local yawErr = vector.dot(dir, right)
+                                outPitch = math.clamp(outPitch * 0.55 - pitchErr * 1.4, -1, 1)
+                                outYaw = math.clamp(outYaw * 0.55 + yawErr * 1.4, -1, 1)
+                            end
+                        end
+
+                        -- 4. Flick Aim Assist: when ball is on roof and bot flips, aim toward opponent goal
+                        if ballSt and ballDist < 210 and ballSt.pos.z > st.pos.z + 45 and ballSt.pos.z < st.pos.z + 180 and outJump and st.hasJumped and not st.hasFlipped then
+                            local oppGoalY = (own.team == 1) and -5120 or 5120
+                            local toGoal = vector.create(0 - st.pos.x, oppGoalY - st.pos.y, 0)
+                            local gDist = math.sqrt(toGoal.x * toGoal.x + toGoal.y * toGoal.y)
+                            if gDist > 50 then
+                                local gx, gy = toGoal.x / gDist, toGoal.y / gDist
+                                local yawErr = gx * st.rot.right.x + gy * st.rot.right.y
+                                outYaw = math.clamp(yawErr * 1.5, -1, 1)
+                                outPitch = -1
+                            end
+                        end
+
                         local result = table.clone(controls)
-                        result.throttle, result.steer, result.pitch, result.yaw, result.roll = chosen[1], chosen[2], chosen[3], chosen[4], chosen[5]
-                        result.jump, result.boost, result.handbrake = chosen[6] > 0, chosen[7] > 0, chosen[8] > 0
+                        result.throttle, result.steer, result.pitch, result.yaw, result.roll = outThrottle, outSteer, outPitch, outYaw, outRoll
+                        result.jump, result.boost, result.handbrake = outJump, outBoost, outHandbrake
                         return result
                     end
                     zapStage, zapSteps, zapOut, wasGround = 0, 0, nil, nil
