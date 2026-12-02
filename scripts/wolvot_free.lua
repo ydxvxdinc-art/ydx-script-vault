@@ -455,6 +455,8 @@ local alive, enabled, ready = true, true, true
 local connections = {}
 local sslConfig = {
     autoMatch = true,
+    teamplay2s = true,
+    kickoff2s = true,
     freeplayFreestyle = true,
     airMechanics = true,
     bumpsEnabled = true,
@@ -469,6 +471,7 @@ local ACCENT = Color3.fromRGB(88, 130, 255)
 local ON_COLOR = Color3.fromRGB(46, 204, 132)
 local OFF_COLOR = Color3.fromRGB(46, 50, 68)
 local FREESTYLE_COLOR = Color3.fromRGB(182, 108, 255)
+local TEAM2S_COLOR = Color3.fromRGB(56, 198, 255)
 
 local function corner(parent, radius)
     local c = Instance.new("UICorner")
@@ -495,7 +498,7 @@ gui.DisplayOrder = 80
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LP:WaitForChild("PlayerGui")
 
-local PANEL_W, PANEL_H = 304, 310
+local PANEL_W, PANEL_H = 304, 344
 
 local shadow = Instance.new("Frame")
 shadow.Name = "Shadow"
@@ -746,11 +749,17 @@ end)
 makeFeatureChip("ChipBoost", "Boost Pathing", 156, 158, sslConfig.boostPathing, ON_COLOR, function(v)
     sslConfig.boostPathing = v
 end)
+makeFeatureChip("ChipTeam2s", "2s Pass & Rotate", 12, 192, sslConfig.teamplay2s, TEAM2S_COLOR, function(v)
+    sslConfig.teamplay2s = v
+end)
+makeFeatureChip("ChipKick2s", "2s Smart Kickoff", 156, 192, sslConfig.kickoff2s, TEAM2S_COLOR, function(v)
+    sslConfig.kickoff2s = v
+end)
 
 local modeBadge = Instance.new("TextLabel")
 modeBadge.Name = "ModeBadge"
 modeBadge.Size = UDim2.new(1, -24, 0, 24)
-modeBadge.Position = UDim2.fromOffset(12, 194)
+modeBadge.Position = UDim2.fromOffset(12, 228)
 modeBadge.BackgroundColor3 = Color3.fromRGB(22, 26, 40)
 modeBadge.Text = "MODE: STANDBY"
 modeBadge.Font = Enum.Font.GothamBlack
@@ -765,7 +774,7 @@ local modeBadgeStroke = strokeOf(modeBadge, ACCENT, 1, .72)
 local statusPill = Instance.new("Frame")
 statusPill.Name = "StatusBar"
 statusPill.Size = UDim2.new(1, -24, 0, 34)
-statusPill.Position = UDim2.fromOffset(12, 226)
+statusPill.Position = UDim2.fromOffset(12, 260)
 statusPill.BackgroundColor3 = Color3.fromRGB(24, 28, 44)
 statusPill.BackgroundTransparency = 0
 statusPill.ZIndex = 3
@@ -5421,6 +5430,9 @@ task.spawn(function()
                     wallDashStage = 0,
                     wallDashSign = 0,
                     wallDashCooldown = 0,
+                    kickoffStillAt = nil,
+                    passShiftX = 0,
+                    lastRole = "SOLO",
                 }
 
                 local function resetState(gen, carRef)
@@ -5432,6 +5444,9 @@ task.spawn(function()
                     state.hadFlipPrev = true
                     state.zapStage, state.zapSteps, state.zapCooldown, state.zapOut = 0, 0, 0, nil
                     state.wallDashStage, state.wallDashSign, state.wallDashCooldown = 0, 0, 0
+                    state.kickoffStillAt = nil
+                    state.passShiftX = 0
+                    state.lastRole = "SOLO"
                 end
 
                 function SSL.reset()
@@ -5451,7 +5466,118 @@ task.spawn(function()
                     return fx or 0, fy or 1, 0
                 end
 
-                function SSL.step(controls, policyAction, st, ball, opp, padsList, team, tick, gen, carRef, _unusedQuantize, isFreeplay)
+                -- Evaluates 1s vs 2s/3s context, teammate intent, 2nd-man rotation & infield pass target
+                function SSL.evaluateTeamplay(st, ball, opp, ally, totalAllies, minEnemyDistToAlly, team)
+                    if not st or not ball or (totalAllies or 0) < 1 or not sslConfig.teamplay2s then
+                        state.kickoffStillAt = nil
+                        state.passShiftX = 0
+                        state.lastRole = "SOLO"
+                        return "SOLO", 0
+                    end
+                    if not ally or ally.isDemoed then
+                        state.kickoffStillAt = nil
+                        state.passShiftX = state.passShiftX * 0.4
+                        if math.abs(state.passShiftX) < 15 then state.passShiftX = 0 end
+                        state.lastRole = "1ST_SOLO"
+                        return "1ST_SOLO", state.passShiftX
+                    end
+
+                    local now = os.clock()
+                    local attackSign = (team == 1) and -1 or 1
+                    local oppGoalY = 5120 * attackSign
+                    local ownGoalY = -5120 * attackSign
+
+                    local ownToB = ball.pos - st.pos
+                    local ownDist = vmag(ownToB)
+                    local tmToB = ball.pos - ally.pos
+                    local tmDist = vmag(tmToB)
+
+                    local ownU = ownDist > 1e-3 and (ownToB / ownDist) or vector.zero
+                    local tmU = tmDist > 1e-3 and (tmToB / tmDist) or vector.zero
+                    local ownClosing = vdot(st.vel, ownU)
+                    local tmClosing = vdot(ally.vel, tmU)
+                    local tmFacing = ally.rot and vdot(ally.rot.forward, tmU) or 0
+
+                    local ownETA = ownDist / math.max(450, ownClosing + ((st.boost or 0) > 15 and 650 or 320))
+                    local tmETA = tmDist / math.max(450, tmClosing + ((ally.boost or 0) > 15 and 650 or 320))
+
+                    -- 1. 2v2 / 3v3 Kickoff Role Coordination (Closer spawn + SSL "Left Goes" + AFK protection)
+                    local isKickoffBall = math.abs(ball.pos.x) < 18 and math.abs(ball.pos.y) < 18
+                        and vmag(ball.vel) < 20 and ball.pos.z < 115
+                    if isKickoffBall then
+                        if not state.kickoffStillAt then state.kickoffStillAt = now end
+                        if sslConfig.kickoff2s then
+                            local tmCloser = tmDist < (ownDist - 110)
+                            local sameDistAndTmLeft = (math.abs(tmDist - ownDist) <= 110)
+                                and (st.rot ~= nil and vdot(ally.pos - st.pos, st.rot.right) < -60)
+                            local tmAfk = ((now - state.kickoffStillAt) > 0.48) and (vmag(ally.vel) < 320)
+                            if (tmCloser or sameDistAndTmLeft) and not tmAfk then
+                                state.passShiftX = 0
+                                state.lastRole = "KICKOFF_2ND"
+                                return "KICKOFF_2ND", 0
+                            end
+                        end
+                    else
+                        state.kickoffStillAt = nil
+                    end
+
+                    -- 2. Emergency Save Check (never hold back if ball is shooting fast toward our own net!)
+                    local isEmergencyThreat = ((ball.vel.y * (-attackSign)) > 620)
+                        and (math.abs(ball.pos.y - ownGoalY) < 2600)
+                        and (math.abs(ball.pos.x) < 1450)
+
+                    -- 3. 2nd-Man Support & Anti-Double-Commit when Teammate owns the play
+                    if not isEmergencyThreat and st.isOnGround and ownDist > 720 then
+                        local tmOnSide = ((ally.pos.y - ball.pos.y) * attackSign) < 280
+                        local tmAirCarry = (not ally.isOnGround) and ally.pos.z > 110 and tmDist < 520 and (ownDist > tmDist + 200)
+                        local tmDribble = tmDist < 450 and tmFacing > 0.12 and (ownDist > tmDist + 240) and tmOnSide
+                        local tmClearlyFirst = tmDist < 1700 and tmFacing > 0.45
+                            and (tmDist + 320 < ownDist) and (tmETA + 0.24 < ownETA) and tmOnSide
+                        if tmAirCarry or tmDribble or tmClearlyFirst then
+                            state.passShiftX = 0
+                            state.lastRole = "2ND_MAN"
+                            return "2ND_MAN", 0
+                        end
+                    end
+
+                    -- 4. 1st-Man Infield Pass / Center to Open Teammate
+                    local onWing = st.isOnGround and ball.pos.z < 250
+                        and math.abs(ball.pos.x) > 1200 and math.abs(ball.pos.x) < 3450
+                    local inAttackZone = (ball.pos.y * attackSign) > -500 and (ball.pos.y * attackSign) < 4400
+                    local weOwnBall = ownDist < 1650 and ownDist <= (tmDist + 100)
+                    local goalieCovering = opp ~= nil and (not opp.isDemoed) and math.abs(opp.pos.y - oppGoalY) < 2600
+                    local tmUnmarked = (minEnemyDistToAlly or 9999) > 620 and math.abs(ally.pos.x - ball.pos.x) > 900
+                    local tmInPassLane = ((ally.pos.y * attackSign) > (ball.pos.y * attackSign - 1500))
+                        and ((ally.pos.y * attackSign) < 4350)
+                        and ((ally.vel.y * attackSign) > -350)
+
+                    if onWing and inAttackZone and weOwnBall and goalieCovering and tmUnmarked and tmInPassLane then
+                        local leadX = math.clamp(ally.pos.x + ally.vel.x * 0.55, -2000, 2000)
+                        local leadY = math.clamp(ally.pos.y + ally.vel.y * 0.55 + attackSign * 420, -3000, 4500)
+                        local dyGoal = (oppGoalY - ball.pos.y) * attackSign
+                        local dyLead = (leadY - ball.pos.y) * attackSign
+                        if dyGoal > 500 and dyLead > 150 then
+                            local ratio = math.clamp(dyGoal / dyLead, 1.0, 2.5)
+                            local aimLineX = ball.pos.x + (leadX - ball.pos.x) * ratio
+                            local rawShiftX = math.clamp(-aimLineX, -1850, 1850)
+                            local minAllowed = math.max(-3480 - ball.pos.x, -3480 - st.pos.x, -1850)
+                            local maxAllowed = math.min(3480 - ball.pos.x, 3480 - st.pos.x, 1850)
+                            if minAllowed <= maxAllowed then
+                                local clampedShift = math.clamp(rawShiftX, minAllowed, maxAllowed)
+                                state.passShiftX = state.passShiftX * 0.55 + clampedShift * 0.45
+                                state.lastRole = "PASSING"
+                                return "PASSING", state.passShiftX
+                            end
+                        end
+                    end
+
+                    state.passShiftX = state.passShiftX * 0.45
+                    if math.abs(state.passShiftX) < 15 then state.passShiftX = 0 end
+                    state.lastRole = "1ST_MAN"
+                    return "1ST_MAN", state.passShiftX
+                end
+
+                function SSL.step(controls, policyAction, st, ball, opp, padsList, team, tick, gen, carRef, _unusedQuantize, isFreeplay, ally, totalAllies, minEnemyDistToAlly)
                     if not policyAction or not st or not ball then
                         return controls
                     end
@@ -5464,6 +5590,16 @@ task.spawn(function()
                     local ballDist = vmag(toBall)
                     local hasFlip = (not st.isOnGround) and (not st.hasFlipped) and (not st.hasDoubleJumped)
                         and ((not st.hasJumped) or (st.airTimeSinceJump or 0) < 1.25)
+
+                    local role2s = "SOLO"
+                    if not isFreeplay and (totalAllies or 0) >= 1 and sslConfig.teamplay2s then
+                        role2s = SSL.evaluateTeamplay(st, ball, opp, ally, totalAllies, minEnemyDistToAlly, team)
+                        if role2s == "PASSING" and ballDist < 420 then
+                            setTag("2s Pass -> Team!")
+                        end
+                    end
+                    local hold2ndMan = (role2s == "KICKOFF_2ND" or role2s == "2ND_MAN")
+                        and st.isOnGround and st.pos.z < 24 and st.rot.up.z > 0.94 and not st.isFlipping and ballDist > 720
 
                     -- Telemetry tag detection (purely visual HUD indicator, zero control interference!)
                     if not st.isOnGround then
@@ -5478,10 +5614,134 @@ task.spawn(function()
                         end
                     end
 
-                    -- Cancel any active dash immediately if policy turns, drifts, or gets within 850 UU of ball!
-                    if policyAction[2] ~= 0 or policyAction[8] ~= 0 or ballDist < 850 or not sslConfig.airMechanics then
+                    -- Cancel any active dash immediately if holding 2nd man, turning, drifting, or within 850 UU of ball!
+                    if hold2ndMan or policyAction[2] ~= 0 or policyAction[8] ~= 0 or ballDist < 850 or not sslConfig.airMechanics then
                         state.zapStage, state.zapSteps, state.zapOut = 0, 0, nil
                         state.wallDashStage = 0
+                    end
+
+                    -- 2v2 / 3v3 Grounded 2nd-Man Rotation, Kickoff Cheat & Team Goalie Bump
+                    if hold2ndMan then
+                        local attackSign = (team == 1) and -1 or 1
+                        local oppGoalY = 5120 * attackSign
+                        local fux, fuy = safeUnit2D(st.rot.forward.x, st.rot.forward.y, 0, attackSign)
+                        local rux, ruy = -fuy, fux
+                        local res2 = table.clone(controls)
+                        res2.pitch, res2.yaw, res2.roll = 0, 0, 0
+                        res2.jump = false
+                        res2.boost = false
+                        res2.handbrake = false
+
+                        local teamBumpActive = false
+                        if role2s == "2ND_MAN" and sslConfig.bumpsEnabled and ally and opp and (not opp.isDemoed) and opp.pos.z < 60 then
+                            local tmDist = vmag(ball.pos - ally.pos)
+                            local odx, ody, od = safeUnit2D(opp.pos.x - st.pos.x, opp.pos.y - st.pos.y, 0, 1)
+                            local fwdDotOpp = odx * fux + ody * fuy
+                            if (ball.pos.y * attackSign) > 850 and tmDist < 520 and math.abs(opp.pos.y - oppGoalY) < 1250
+                                and od > 35 and od < 760 and fwdDotOpp > 0.72 then
+                                local angErr = math.atan2(odx * rux + ody * ruy, fwdDotOpp)
+                                res2.steer = math.clamp(angErr * 3.5, -1, 1)
+                                res2.yaw = res2.steer
+                                res2.throttle = 1
+                                res2.boost = (st.boost or 0) > 0
+                                teamBumpActive = true
+                                setTag("2s Bump p/ Time!")
+                            end
+                        end
+
+                        if not teamBumpActive then
+                            local navX, navY
+                            if role2s == "KICKOFF_2ND" then
+                                navX, navY = 0, -attackSign * 1950
+                                if sslConfig.boostPathing and padsList and (st.boost or 0) < 55 then
+                                    local bestPad, bestD = nil, 880
+                                    for idx in pairs(BIG_PADS) do
+                                        local pad = padsList[idx]
+                                        if pad and pad.isActive and pad.pos then
+                                            local dx, dy = pad.pos.x - st.pos.x, pad.pos.y - st.pos.y
+                                            local d = math.sqrt(dx * dx + dy * dy)
+                                            if d < bestD then bestD, bestPad = d, pad end
+                                        end
+                                    end
+                                    if bestPad then navX, navY = bestPad.pos.x, bestPad.pos.y end
+                                end
+                                setTag("2s Kickoff Cheat")
+                            else
+                                if (ball.pos.y * attackSign) > 550 then
+                                    navX = (math.abs(ball.pos.x) > 1050)
+                                        and math.clamp(-ball.pos.x * 0.25, -820, 820)
+                                        or math.clamp(ball.pos.x * 0.30, -700, 700)
+                                    navY = math.clamp(ball.pos.y - attackSign * 1850, -3200, 3300)
+                                    setTag("2s Ready Pass")
+                                else
+                                    navX = (ball.pos.x >= 0) and -640 or 640
+                                    navY = math.clamp(ball.pos.y - attackSign * 2100, -4550, 4550)
+                                    setTag("2s Shadow 2nd")
+                                end
+                                if sslConfig.boostPathing and padsList and (st.boost or 0) < 48 then
+                                    local toSupX, toSupY, supDist = safeUnit2D(navX - st.pos.x, navY - st.pos.y, fux, fuy)
+                                    if supDist > 420 then
+                                        local bestPad, bestD = nil, 540
+                                        for idx = 1, #padsList do
+                                            local pad = padsList[idx]
+                                            if pad and pad.isActive and pad.pos then
+                                                local dx, dy = pad.pos.x - st.pos.x, pad.pos.y - st.pos.y
+                                                local d = math.sqrt(dx * dx + dy * dy)
+                                                if d > 30 and d < bestD then
+                                                    local dotSup = (dx / d) * toSupX + (dy / d) * toSupY
+                                                    if dotSup > 0.65 then bestD, bestPad = d, pad end
+                                                end
+                                            end
+                                        end
+                                        if bestPad then navX, navY = bestPad.pos.x, bestPad.pos.y end
+                                    end
+                                end
+                            end
+
+                            local dxS, dyS = navX - st.pos.x, navY - st.pos.y
+                            local distSup = math.sqrt(dxS * dxS + dyS * dyS)
+                            local speedFwd = st.vel.x * fux + st.vel.y * fuy
+                            if distSup > 360 then
+                                local ux, uy = dxS / distSup, dyS / distSup
+                                local angErr = math.atan2(ux * rux + uy * ruy, ux * fux + uy * fuy)
+                                res2.steer = math.clamp(angErr * 2.8, -1, 1)
+                                res2.yaw = res2.steer
+                                res2.throttle = 1
+                                res2.handbrake = (math.abs(angErr) > 1.35 and speedFwd > 500)
+                                res2.boost = (role2s == "2ND_MAN" and distSup > 1450 and (st.boost or 0) > 52 and math.abs(angErr) < 0.32)
+                            else
+                                local bx, by = safeUnit2D(ball.pos.x - st.pos.x, ball.pos.y - st.pos.y, fux, fuy)
+                                local angBall = math.atan2(bx * rux + by * ruy, bx * fux + by * fuy)
+                                res2.steer = math.clamp(angBall * 2.8, -1, 1)
+                                res2.yaw = res2.steer
+                                res2.handbrake = (math.abs(angBall) > 1.25 and speedFwd > 340)
+                                if math.abs(angBall) > 0.26 then
+                                    res2.throttle = 0.45
+                                elseif speedFwd > 300 then
+                                    res2.throttle = -0.35
+                                else
+                                    res2.throttle = 0.15
+                                end
+                            end
+                        end
+
+                        if tick ~= state.lastTick then
+                            local qThrot = res2.throttle > 0.2 and 1 or (res2.throttle < -0.2 and -1 or 0)
+                            local qSteer = res2.steer > 0.25 and 1 or (res2.steer < -0.25 and -1 or 0)
+                            previous[1] = qThrot
+                            previous[2] = qSteer
+                            previous[3] = 0
+                            previous[4] = qSteer
+                            previous[5] = 0
+                            previous[6] = 0
+                            previous[7] = res2.boost and 1 or 0
+                            previous[8] = res2.handbrake and 1 or 0
+                            state.lastTick = tick
+                            state.wasGround = st.isOnGround
+                            state.prevVelZ = st.vel.z
+                            state.hadFlipPrev = hasFlip
+                        end
+                        return res2
                     end
 
                     if tick ~= state.lastTick then
@@ -5595,8 +5855,20 @@ task.spawn(function()
                         local rux, ruy = -fuy, fux
                         local bumpHandled = false
 
+                        -- A0) Anti-Teammate Collision Guard in 2s/3s (never rear-end or bump our own duo!)
+                        if (not isFreestyleMode) and ally and not ally.isDemoed and sslConfig.teamplay2s then
+                            local adx, ady, ad = safeUnit2D(ally.pos.x - st.pos.x, ally.pos.y - st.pos.y, 0, 1)
+                            local fwdDotAlly = adx * fux + ady * fuy
+                            if ad > 25 and ad < 340 and fwdDotAlly > 0.84 then
+                                local sideSign = (adx * rux + ady * ruy) >= 0 and -1 or 1
+                                result.steer = sideSign
+                                result.boost = false
+                                bumpHandled = true
+                            end
+                        end
+
                         -- A) Goalie Bump / Demo when ball is rolling/flying into open enemy net
-                        if (not isFreestyleMode) and sslConfig.bumpsEnabled and opp and not opp.isDemoed and opp.pos.z < 55 then
+                        if (not bumpHandled) and (not isFreestyleMode) and sslConfig.bumpsEnabled and opp and not opp.isDemoed and opp.pos.z < 55 then
                             local oppGoalY = (team == 1) and -5120 or 5120
                             local oppSign = (oppGoalY > 0) and 1 or -1
                             local ballHeadingIn = ((ball.vel.y * oppSign) > 650) and (math.abs(ball.pos.x) < 820) and (math.abs(ball.pos.y - oppGoalY) < 2200)
@@ -5768,24 +6040,59 @@ task.spawn(function()
                 return nil
             end
 
-            local function pickClosestOpponent(carsTable, ownCar, ballPos)
-                local best, bestDist2 = nil, math.huge
+            -- Scans arena cars to detect 1s vs 2s vs 3s, best threatening opponent, and live teammate state
+            local function scanArenaContext(carsTable, ownCar, ballPos)
+                local bestOpp, bestOppScore = nil, math.huge
+                local fallbackOpp = nil
+                local bestAllySt, bestAllyScore = nil, math.huge
+                local totalAllies, totalEnemies = 0, 0
+                local liveEnemyPositions = {}
+
                 for _, other in carsTable do
-                    if other ~= ownCar and other.team ~= ownCar.team then
+                    if other ~= ownCar then
                         local ost = other.state or (type(other.GetState) == "function" and other:GetState())
-                        if ost and not ost.isDemoed then
-                            local d = ost.pos - ballPos
-                            local d2 = d.x * d.x + d.y * d.y + d.z * d.z
-                            if d2 < bestDist2 then
-                                bestDist2 = d2
-                                best = other
+                        if other.team == ownCar.team then
+                            totalAllies += 1
+                            if ost and not ost.isDemoed then
+                                local toB = ballPos - ost.pos
+                                local dist = vector.magnitude(toB)
+                                local u = dist > 1e-3 and (toB / dist) or vector.zero
+                                local closing = vector.dot(ost.vel, u)
+                                local score = dist - math.clamp(closing, -300, 1400) * 0.18
+                                if score < bestAllyScore then
+                                    bestAllyScore = score
+                                    bestAllySt = ost
+                                end
                             end
-                        elseif not best then
-                            best = other
+                        else
+                            totalEnemies += 1
+                            if ost and not ost.isDemoed then
+                                liveEnemyPositions[#liveEnemyPositions + 1] = ost.pos
+                                local toB = ballPos - ost.pos
+                                local dist = vector.magnitude(toB)
+                                local u = dist > 1e-3 and (toB / dist) or vector.zero
+                                local closing = vector.dot(ost.vel, u)
+                                local facing = ost.rot and vector.dot(ost.rot.forward, u) or 0
+                                local score = dist - math.clamp(closing, -400, 1500) * 0.20 - (facing > 0.45 and 150 or 0)
+                                if score < bestOppScore then
+                                    bestOppScore = score
+                                    bestOpp = other
+                                end
+                            elseif not fallbackOpp then
+                                fallbackOpp = other
+                            end
                         end
                     end
                 end
-                return best
+
+                local minEnemyDistToAlly = math.huge
+                if bestAllySt then
+                    for i = 1, #liveEnemyPositions do
+                        local d = vector.magnitude(liveEnemyPositions[i] - bestAllySt.pos)
+                        if d < minEnemyDistToAlly then minEnemyDistToAlly = d end
+                    end
+                end
+                return (bestOpp or fallbackOpp), bestAllySt, totalAllies, totalEnemies, minEnemyDistToAlly
             end
 
             ------------------------------------------------------------------
@@ -5907,11 +6214,11 @@ task.spawn(function()
                                 padArena, padSource = arena, arena.boostPads
                             end
                         end
-                        local oppCar = pickClosestOpponent(arena.cars, own, ballSt.pos)
+                        local oppCar, allySt, totalAllies, totalEnemies, minEnemyDistToAlly = scanArenaContext(arena.cars, own, ballSt.pos)
                         local oppSt = oppCar and oppCar.state or nil
-                        local isFp = (oppSt == nil)
+                        local isFp = (totalAllies == 0 and totalEnemies == 0)
                         local activeTeam = (isFp and sslConfig.freeplayFreestyle and freestyleTeam) or (own.team or 0)
-                        return SSL.step(controls, action, own.state, ballSt, oppSt, pads, activeTeam, P.tick, generation, own, protocolQuantize, isFp)
+                        return SSL.step(controls, action, own.state, ballSt, oppSt, pads, activeTeam, P.tick, generation, own, protocolQuantize, isFp, allySt, totalAllies, minEnemyDistToAlly)
                     end
                     SSL.reset()
                     return controls
@@ -6098,11 +6405,11 @@ task.spawn(function()
                                 padArena, padSource = arena, arena.boostPads
                             end
                         end
-                        local oppCar = pickClosestOpponent(arena.cars, own, ball.pos)
+                        local oppCar, allySt, totalAllies, totalEnemies, minEnemyDistToAlly = scanArenaContext(arena.cars, own, ball.pos)
                         local oppSt = oppCar and oppCar:GetState() or nil
-                        local isFp = (oppSt == nil)
+                        local isFp = (totalAllies == 0 and totalEnemies == 0)
                         local activeTeam = (isFp and sslConfig.freeplayFreestyle and freestyleTeam) or (own.team or 0)
-                        return SSL.step(controls, action, st, ball, oppSt, pads, activeTeam, P.tick or 0, generation, own, nil, isFp)
+                        return SSL.step(controls, action, st, ball, oppSt, pads, activeTeam, P.tick or 0, generation, own, nil, isFp, allySt, totalAllies, minEnemyDistToAlly)
                     end
                 end)
                 if type(getgc) == "function" then
@@ -6222,7 +6529,7 @@ task.spawn(function()
                     padArena, padSource = arena, arena.boostPads
                 end
                 local ball = arena.ball:GetState()
-                local opponent = pickClosestOpponent(arena.cars, car, ball.pos)
+                local opponent, allySt, totalAllies, totalEnemies, minEnemyDistToAlly = scanArenaContext(arena.cars, car, ball.pos)
                 local isCenter = math.abs(ball.pos.x) < 1 and math.abs(ball.pos.y) < 1
                     and vector.magnitude(ball.vel) < 1 and st.isOnGround
                     and vector.magnitude(st.vel) < 10 and vector.magnitude(st.pos - ball.pos) > 1000
@@ -6240,6 +6547,10 @@ task.spawn(function()
                     ball = ball,
                     own = st,
                     opponent = opponent and opponent:GetState(),
+                    ally = allySt,
+                    totalAllies = totalAllies,
+                    totalEnemies = totalEnemies,
+                    minEnemyDistToAlly = minEnemyDistToAlly,
                     team = car.team,
                 }
             end
@@ -6341,8 +6652,15 @@ task.spawn(function()
                 end
                 return nil
             end
-            -- Pure v1.0.1 inference loop: ZERO lookahead distortion + exact 8-tick RLGym cadence!
-            local function updateModeBadgeUI(isFreeplayNow, hasLiveArena)
+            local function shiftPosX(stateObj, dx)
+                if not stateObj or dx == 0 then return stateObj end
+                local cloned = table.clone(stateObj)
+                cloned.pos = vector.create(stateObj.pos.x + dx, stateObj.pos.y, stateObj.pos.z)
+                return cloned
+            end
+
+            -- Pure v1.0.1 inference loop + Automatic 1s / 2s / 3s Mode & Role HUD!
+            local function updateModeBadgeUI(isFreeplayNow, hasLiveArena, totalAllies, role2s)
                 if not modeBadge then return end
                 local text, col
                 if not enabled or not hasLiveArena then
@@ -6354,8 +6672,26 @@ task.spawn(function()
                 elseif isFreeplayNow then
                     text = "FREEPLAY  |  PURE WOLVOT"
                     col = ACCENT
+                elseif (totalAllies or 0) >= 1 then
+                    local fmt = (totalAllies == 1) and "2s (2v2)" or "3s (3v3)"
+                    if not sslConfig.teamplay2s then
+                        text = fmt .. "  |  SOLO MODE"
+                        col = ON_COLOR
+                    elseif role2s == "PASSING" then
+                        text = fmt .. "  |  PASSING TO TEAM"
+                        col = TEAM2S_COLOR
+                    elseif role2s == "2ND_MAN" then
+                        text = fmt .. "  |  2ND MAN [SUPPORT]"
+                        col = TEAM2S_COLOR
+                    elseif role2s == "KICKOFF_2ND" then
+                        text = fmt .. "  |  KICKOFF CHEAT [2ND]"
+                        col = TEAM2S_COLOR
+                    else
+                        text = fmt .. "  |  1ST MAN [ATTACK]"
+                        col = ON_COLOR
+                    end
                 else
-                    text = "LIVE MATCH  |  SSL COMPETITIVE"
+                    text = "1s (1v1)  |  SSL SOLO"
                     col = ON_COLOR
                 end
                 if modeBadge.Text ~= text then
@@ -6367,13 +6703,14 @@ task.spawn(function()
 
             local averageFrame = 1 / 60
             local lastActiveFreeplay = false
+            local lastMatchFormatTag = "Playing"
             local function publish()
                 if not pending then return end
                 local result = pending
                 pending = nil
                 if result.generation == generation then
                     local logits = result.logits
-                    -- In Freeplay Freestyle while high in the air, give a tiny +0.25 tie-breaker nudge to air-roll actions
+                    -- In Freeplay Freestyle while high in the air, give a tiny +0.22 tie-breaker nudge to air-roll actions
                     -- when two top actions are nearly tied, keeping 100% valid Wolvot neural actions!
                     if result.freestyleAir then
                         local best, value = 1, -math.huge
@@ -6391,7 +6728,7 @@ task.spawn(function()
                     end
                     decisions += 1
                     local latencyMs = (os.clock() - result.started) * 1000
-                    local baseTag = (lastActiveFreeplay and sslConfig.freeplayFreestyle) and "Freestyle" or "Playing"
+                    local baseTag = (lastActiveFreeplay and sslConfig.freeplayFreestyle) and "Freestyle" or lastMatchFormatTag
                     local mechBadge = (activeMechanicTag and os.clock() < activeMechanicUntil)
                         and (baseTag .. " [" .. activeMechanicTag .. "]")
                         or baseTag
@@ -6404,7 +6741,7 @@ task.spawn(function()
                 averageFrame = averageFrame * .9 + math.min(dt, .1) * .1
                 acquire()
                 if not enabled then
-                    updateModeBadgeUI(false, false)
+                    updateModeBadgeUI(false, false, 0, nil)
                     return
                 end
                 local worked, why = pcall(function()
@@ -6428,7 +6765,17 @@ task.spawn(function()
                             Observation.reset()
                             SSL.reset()
                         end
-                        frameData = { tick = world.tick, ball = ballState, own = own, opponent = nil, team = 0 }
+                        frameData = {
+                            tick = world.tick,
+                            ball = ballState,
+                            own = own,
+                            opponent = nil,
+                            ally = nil,
+                            totalAllies = 0,
+                            totalEnemies = 0,
+                            minEnemyDistToAlly = math.huge,
+                            team = 0,
+                        }
                         waiting = nil
                     else
                         if trainActive then
@@ -6439,7 +6786,7 @@ task.spawn(function()
                         frameData, waiting = snapshot()
                     end
                     if not frameData then
-                        updateModeBadgeUI(false, false)
+                        updateModeBadgeUI(false, false, 0, nil)
                         if job or action or pending then
                             reset()
                             SSL.reset()
@@ -6449,9 +6796,27 @@ task.spawn(function()
                         return
                     end
 
-                    local isFreeplayNow = trainActive or (frameData.opponent == nil)
+                    local totalAllies = frameData.totalAllies or 0
+                    local totalEnemies = frameData.totalEnemies or 0
+                    local isFreeplayNow = trainActive or (totalAllies == 0 and totalEnemies == 0)
                     lastActiveFreeplay = isFreeplayNow
-                    updateModeBadgeUI(isFreeplayNow, true)
+
+                    local role2s, passShiftX = "SOLO", 0
+                    if not isFreeplayNow and totalAllies >= 1 then
+                        role2s, passShiftX = SSL.evaluateTeamplay(
+                            frameData.own,
+                            frameData.ball,
+                            frameData.opponent,
+                            frameData.ally,
+                            totalAllies,
+                            frameData.minEnemyDistToAlly,
+                            frameData.team
+                        )
+                        lastMatchFormatTag = (totalAllies == 1) and "2s SSL" or "3s SSL"
+                    else
+                        lastMatchFormatTag = "1s SSL"
+                    end
+                    updateModeBadgeUI(isFreeplayNow, true, totalAllies, role2s)
 
                     local obsTeam = frameData.team
                     if isFreeplayNow and sslConfig.freeplayFreestyle then
@@ -6475,8 +6840,13 @@ task.spawn(function()
                     Observation.track(frameData.own, frameData.opponent, frameData.tick)
                     publish()
                     if not job and frameData.tick >= nextTick then
-                        -- EXACT v1.0.1 Observation.build (ZERO lookahead distortion!) + EXACT +8 tick cadence!
-                        local obs = Observation.build(frameData.ball, frameData.own, frameData.opponent, pads, previous, obsTeam)
+                        -- In 2s/3s wing-pass mode ONLY: rigid X-translation of (ball, own, opp) keeps (ball - own) 100.000% exact
+                        -- while aiming Wolvot's neural strike directly onto our open teammate's lead vector!
+                        local usePassShift = (not isFreeplayNow) and math.abs(passShiftX) >= 15 and role2s == "PASSING"
+                        local bObs = usePassShift and shiftPosX(frameData.ball, passShiftX) or frameData.ball
+                        local oObs = usePassShift and shiftPosX(frameData.own, passShiftX) or frameData.own
+                        local eObs = (usePassShift and frameData.opponent) and shiftPosX(frameData.opponent, passShiftX) or frameData.opponent
+                        local obs = Observation.build(bObs, oObs, eObs, pads, previous, obsTeam)
                         local isFreestyleAir = isFreeplayNow and sslConfig.freeplayFreestyle
                             and (not frameData.own.isOnGround) and frameData.own.pos.z > 160 and frameData.ball.pos.z > 200
                         local requestedGeneration, requestedTick = generation, frameData.tick
