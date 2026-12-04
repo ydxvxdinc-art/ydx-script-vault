@@ -1813,44 +1813,60 @@ local cyclePresetByKey
         return true, table.unpack(results, 2, results.n)
     end
 
+    local SAVED_GARAGE_FILE = "wolvot_garage_loadout.json"
+    local carArtCache = {}
+
     local function isCarArtLoaded(itemObj)
         if type(itemObj) ~= "table" then return false end
         if itemObj.disabled == true or itemObj.retired == true or itemObj.held == true or itemObj.hold == true or itemObj.gone == true then
             return false
         end
         local id = itemObj.id
+        if type(id) == "string" and carArtCache[id] ~= nil then
+            return carArtCache[id]
+        end
         local artName = itemObj.art
-        if type(artName) ~= "string" or artName == "" then return false end
+        if type(artName) ~= "string" or artName == "" then
+            if type(id) == "string" then carArtCache[id] = false end
+            return false
+        end
         if ItemsMod then
             if type(ItemsMod.DISABLED_CARS) == "table" and (ItemsMod.DISABLED_CARS[id] or ItemsMod.DISABLED_CARS[artName]) then
+                if type(id) == "string" then carArtCache[id] = false end
                 return false
             end
             if type(ItemsMod.HELD_CARS) == "table" and (ItemsMod.HELD_CARS[id] or ItemsMod.HELD_CARS[artName]) then
+                if type(id) == "string" then carArtCache[id] = false end
                 return false
             end
             if type(ItemsMod.LOCAL_ONLY_CARS) == "table" and (ItemsMod.LOCAL_ONLY_CARS[id] or ItemsMod.LOCAL_ONLY_CARS[artName]) then
+                if type(id) == "string" then carArtCache[id] = false end
                 return false
             end
             if type(ItemsMod.isDisabledCar) == "function" then
                 local okD, isDis = pcall(ItemsMod.isDisabledCar, id or artName)
                 if okD and isDis == true then
+                    if type(id) == "string" then carArtCache[id] = false end
                     return false
                 end
             end
         end
+        local result = true
         if ArtMod and type(ArtMod.folder) == "function" then
             local ok, f = pcall(ArtMod.folder, "Cars", artName)
             if ok then
-                return typeof(f) == "Instance" and f:FindFirstChildWhichIsA("MeshPart", true) ~= nil
+                result = typeof(f) == "Instance" and f:FindFirstChildWhichIsA("MeshPart", true) ~= nil
+            end
+        else
+            local rsArt = RS:FindFirstChild("Art")
+            local carsFolder = rsArt and rsArt:FindFirstChild("Cars")
+            if carsFolder then
+                local f = carsFolder:FindFirstChild(artName)
+                result = typeof(f) == "Instance" and f:FindFirstChildWhichIsA("MeshPart", true) ~= nil
             end
         end
-        local rsArt = RS:FindFirstChild("Art")
-        local carsFolder = rsArt and rsArt:FindFirstChild("Cars")
-        if carsFolder then
-            local f = carsFolder:FindFirstChild(artName)
-            return typeof(f) == "Instance" and f:FindFirstChildWhichIsA("MeshPart", true) ~= nil
-        end
-        return true
+        if type(id) == "string" then carArtCache[id] = result end
+        return result
     end
 
     local function isWheelArtLoaded(itemObj)
@@ -2823,9 +2839,6 @@ local cyclePresetByKey
         refreshLiveMatchCars(false, forceFullRebuild == true)
         updateSkinRowLabels()
         applyingSkinNow = false
-        if type(saveCurrentPresetToFile) == "function" then
-            pcall(saveCurrentPresetToFile, true)
-        end
         notifySkinListeners()
         if type(broadcastMyState) == "function" then
             broadcastMyState(false)
@@ -3768,7 +3781,64 @@ local cyclePresetByKey
             end
         end
 
-        -- Hook Loadout.set ONLY when an explicit ready-made Preset is active during this session
+        populateAllOwnedSets(false)
+
+        pcall(function()
+            hookSkinFn(ItemsMod, "betaLocked", function(origBeta)
+                return function(...)
+                    if alive then return false end
+                    return origBeta(...)
+                end
+            end)
+            hookSkinFn(ItemsMod, "visible", function(origVis)
+                return function(item, ownsFn, ...)
+                    if alive then
+                        if type(item) == "table" then
+                            if item.disabled == true or item.retired == true or item.held == true or item.hold == true or item.gone == true then
+                                return false
+                            end
+                            if item.kind == "car" and not isCarArtLoaded(item) then
+                                return false
+                            end
+                        end
+                        return origVis(item, function() return true end, ...)
+                    end
+                    return origVis(item, ownsFn, ...)
+                end
+            end)
+        end)
+
+        -- Unlock every Progression level/finish check in ReplicatedStorage.Shared.Progression
+        pcall(function()
+            local progSharedMod = shared:FindFirstChild("Progression")
+            if progSharedMod then
+                local ProgressionShared = require(progSharedMod)
+                if type(ProgressionShared) == "table" then
+                    for k, fn in ProgressionShared do
+                        if type(fn) == "function" then
+                            local kl = tostring(k):lower()
+                            if kl:find("unlock") or kl:find("own") or kl:find("has") or kl:find("can") or kl:find("finish") or kl:find("allow") then
+                                hookSkinFn(ProgressionShared, k, function(origFn)
+                                    return function(...)
+                                        if alive then return true end
+                                        return origFn(...)
+                                    end
+                                end)
+                            elseif kl:find("lock") then
+                                hookSkinFn(ProgressionShared, k, function(origFn)
+                                    return function(...)
+                                        if alive then return false end
+                                        return origFn(...)
+                                    end
+                                end)
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- Hook Loadout.set so server state resyncs NEVER overwrite our custom Garage / Preset items
         pcall(function()
             hookSkinFn(LoadoutMod, "set", function(origLoadoutSet)
                 return function(pBlue, pOrange, pSplit, ...)
@@ -3784,6 +3854,191 @@ local cyclePresetByKey
                 end
             end)
         end)
+
+        if ProgressMod then
+            pcall(function()
+                hookSkinFn(ProgressMod, "owns", function(origOwns)
+                    return function(itemId, ...)
+                        if alive and itemId ~= nil then
+                            if type(itemId) == "string" and ItemsMod and type(ItemsMod.isDisabledCar) == "function" then
+                                local okD, isDis = pcall(ItemsMod.isDisabledCar, itemId)
+                                if okD and isDis == true then
+                                    return false
+                                end
+                            end
+                            return true
+                        end
+                        return origOwns(itemId, ...)
+                    end
+                end)
+                hookSkinFn(ProgressMod, "copiesOf", function(origCopies)
+                    return function(itemId, ...)
+                        if alive and itemId ~= nil then return 1 end
+                        return origCopies(itemId, ...)
+                    end
+                end)
+                hookSkinFn(ProgressMod, "isFresh", function(origFresh)
+                    return function(itemId, ...)
+                        if alive then return false end
+                        return origFresh(itemId, ...)
+                    end
+                end)
+                hookSkinFn(ProgressMod, "isFavorite", function(origIsFav)
+                    return function(itemId, ...)
+                        if alive and type(itemId) == "string" then
+                            if savedFavoritesSet[itemId] == true then return true end
+                        end
+                        return origIsFav(itemId, ...)
+                    end
+                end)
+                hookSkinFn(ProgressMod, "setFavorite", function(origSetFav)
+                    return function(itemId, onFlag, ...)
+                        if alive and type(itemId) == "string" then
+                            local isOn = onFlag == true
+                            savedFavoritesSet[itemId] = isOn and true or nil
+                            ProgressMod.favoriteSet = ProgressMod.favoriteSet or {}
+                            ProgressMod.favoriteSet[itemId] = isOn and true or nil
+                            if type(ProgressMod.state) == "table" then
+                                local favList = {}
+                                for k, v in ProgressMod.favoriteSet do
+                                    if v then table.insert(favList, k) end
+                                end
+                                ProgressMod.state.favorites = favList
+                            end
+                            return
+                        end
+                        return origSetFav(itemId, onFlag, ...)
+                    end
+                end)
+                if ProgressMod.Changed then
+                    connect(ProgressMod.Changed, function()
+                        if alive then
+                            populateAllOwnedSets(false)
+                            if customOverrideActive and desiredBlue then
+                                syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
+                            end
+                        end
+                    end)
+                end
+
+                local function persistCustomGarageToFile(blueTbl, orangeTbl, splitFlag)
+                    if type(writefile) ~= "function" then return end
+                    pcall(function()
+                        writefile(SAVED_GARAGE_FILE, HttpService:JSONEncode({
+                            version = 1,
+                            split = splitFlag == true,
+                            blueIds = blueTbl,
+                            orangeIds = orangeTbl,
+                        }))
+                    end)
+                end
+
+                -- Intercept Progress.call("equip" | "teamSplit") so ANY unlocked item in GARAGEM equips in 0ms AND auto-saves!
+                hookSkinFn(ProgressMod, "call", function(origCall)
+                    return function(actionName, payload, ...)
+                        if alive and actionName == "equip" and type(payload) == "table" then
+                            customOverrideActive = true
+                            listIndices.preset = 1
+                            local slot = payload.slot
+                            local itemId = payload.id
+                            local team = payload.team
+                            local pairSlot = payload.pair or payload.pairSlot
+                            local b = table.clone(desiredBlue or LoadoutMod.blueIds or LoadoutMod.ids or {})
+                            local o = table.clone(desiredOrange or LoadoutMod.orangeIds or LoadoutMod.ids or {})
+                            applySlotMutation(b, o, slot, itemId, team, pairSlot)
+                            desiredBlue = b
+                            desiredOrange = o
+                            if desiredSplit == nil then desiredSplit = LoadoutMod.split end
+                            listPresets[1].savedData = { blueIds = table.clone(b), orangeIds = table.clone(o), split = desiredSplit == true }
+                            persistCustomGarageToFile(b, o, desiredSplit)
+                            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
+                            applyingSkinNow = true
+                            runAsGameScript(function()
+                                LoadoutMod.preview = nil
+                                LoadoutMod.previewMods = nil
+                                LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
+                            end)
+                            refreshLiveMatchCars(false, true)
+                            applyingSkinNow = false
+                            notifySkinListeners()
+                            if type(broadcastMyState) == "function" then
+                                broadcastMyState(false)
+                            end
+                            return { ok = true, state = ProgressMod.state }
+                        elseif alive and actionName == "favorite" and type(payload) == "table" and type(payload.id) == "string" then
+                            local isOn = payload.on == true
+                            savedFavoritesSet[payload.id] = isOn and true or nil
+                            ProgressMod.favoriteSet = ProgressMod.favoriteSet or {}
+                            ProgressMod.favoriteSet[payload.id] = isOn and true or nil
+                            return { ok = true, state = ProgressMod.state }
+                        elseif alive and actionName == "teamSplit" and type(payload) == "table" then
+                            customOverrideActive = true
+                            listIndices.preset = 1
+                            desiredSplit = payload.on == true
+                            if not desiredBlue then desiredBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or {}) end
+                            if not desiredOrange then desiredOrange = table.clone(LoadoutMod.orangeIds or LoadoutMod.ids or {}) end
+                            listPresets[1].savedData = { blueIds = table.clone(desiredBlue), orangeIds = table.clone(desiredOrange), split = desiredSplit == true }
+                            persistCustomGarageToFile(desiredBlue, desiredOrange, desiredSplit)
+                            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
+                            applyingSkinNow = true
+                            runAsGameScript(function()
+                                LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
+                            end)
+                            refreshLiveMatchCars(false, false)
+                            applyingSkinNow = false
+                            notifySkinListeners()
+                            if type(broadcastMyState) == "function" then
+                                broadcastMyState(false)
+                            end
+                            return { ok = true, state = ProgressMod.state }
+                        end
+                        local res = origCall(actionName, payload, ...)
+                        if alive then
+                            populateAllOwnedSets(false)
+                            if customOverrideActive and desiredBlue then
+                                syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
+                                applyingSkinNow = true
+                                runAsGameScript(function()
+                                    LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
+                                end)
+                                applyingSkinNow = false
+                            end
+                        end
+                        return res
+                    end
+                end)
+
+                hookSkinFn(ProgressMod, "equip", function(origEquip)
+                    return function(slot, itemId, team, pairSlot, ...)
+                        if not alive then return origEquip(slot, itemId, team, pairSlot, ...) end
+                        customOverrideActive = true
+                        listIndices.preset = 1
+                        local b = table.clone(desiredBlue or LoadoutMod.blueIds or LoadoutMod.ids or {})
+                        local o = table.clone(desiredOrange or LoadoutMod.orangeIds or LoadoutMod.ids or {})
+                        applySlotMutation(b, o, slot, itemId, team, pairSlot)
+                        desiredBlue = b
+                        desiredOrange = o
+                        if desiredSplit == nil then desiredSplit = LoadoutMod.split end
+                        listPresets[1].savedData = { blueIds = table.clone(b), orangeIds = table.clone(o), split = desiredSplit == true }
+                        persistCustomGarageToFile(b, o, desiredSplit)
+                        syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
+                        applyingSkinNow = true
+                        runAsGameScript(function()
+                            LoadoutMod.preview = nil
+                            LoadoutMod.previewMods = nil
+                            LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
+                        end)
+                        refreshLiveMatchCars(false, true)
+                        applyingSkinNow = false
+                        notifySkinListeners()
+                        if type(broadcastMyState) == "function" then
+                            broadcastMyState(false)
+                        end
+                        return { ok = true, state = ProgressMod.state }
+                    end
+                end)
+            end)
+        end
 
         local lastGoalStyleResolved = nil
         local lastGoalStyleResolvedAt = -999
@@ -4216,19 +4471,11 @@ local cyclePresetByKey
             end
         end)
 
-        -- Listen to Loadout.Changed: if user modifies their car in the normal Garage, switch back cleanly so it stays their car!
+        -- Listen to Loadout.Changed just to refresh labels/subscribers (protected by ProgressMod.call hooks)
         if LoadoutMod.Changed then
             pcall(function()
                 connect(LoadoutMod.Changed, function()
                     if applyingSkinNow then return end
-                    if LoadoutMod.preview == nil and GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
-                        customOverrideActive = false
-                        listIndices.preset = 1
-                        desiredBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or {})
-                        desiredOrange = table.clone((type(LoadoutMod.idsFor) == "function" and LoadoutMod.idsFor("orange")) or LoadoutMod.orangeIds or desiredBlue)
-                        desiredSplit = LoadoutMod.split == true
-                        refreshLiveMatchCars(false, true)
-                    end
                     updateSkinRowLabels()
                     notifySkinListeners()
                 end)
@@ -4295,10 +4542,54 @@ local cyclePresetByKey
             return r
         end
 
-        -- Start cleanly on user's real garage (never forces a saved preset from disk!)
+        -- Restore user's custom modified Garage car from disk (NEVER auto-loads ready presets!)
+        local hasSavedGarage = false
+        pcall(function()
+            if type(isfile) == "function" and type(readfile) == "function" and isfile(SAVED_GARAGE_FILE) then
+                local raw = readfile(SAVED_GARAGE_FILE)
+                if type(raw) == "string" and #raw > 2 then
+                    local dec = HttpService:JSONDecode(raw)
+                    if type(dec) == "table" and type(dec.blueIds) == "table" and next(dec.blueIds) ~= nil then
+                        local b = dec.blueIds
+                        local o = type(dec.orangeIds) == "table" and dec.orangeIds or table.clone(b)
+                        local sp = dec.split == true
+                        listPresets[1].savedData = { blueIds = table.clone(b), orangeIds = table.clone(o), split = sp }
+                        desiredBlue = table.clone(b)
+                        desiredOrange = table.clone(o)
+                        desiredSplit = sp
+                        hasSavedGarage = true
+                    end
+                end
+            end
+        end)
+
         skinReady = true
         listIndices.preset = 1
-        customOverrideActive = false
+        customOverrideActive = true
+        syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
+        if hasSavedGarage then
+            applyingSkinNow = true
+            runAsGameScript(function()
+                LoadoutMod.preview = nil
+                LoadoutMod.previewMods = nil
+                LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
+            end)
+            refreshLiveMatchCars(false, true)
+            applyingSkinNow = false
+        else
+            listPresets[1].savedData = {
+                blueIds = table.clone(desiredBlue or {}),
+                orangeIds = table.clone(desiredOrange or desiredBlue or {}),
+                split = desiredSplit == true,
+            }
+        end
+        if GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
+            runAsGameScript(function()
+                local g = GarageMod.live
+                if type(g._sync) == "function" then g:_sync() end
+                if type(g._showInfo) == "function" then g:_showInfo() end
+            end)
+        end
         syncIndicesFromCurrentLoadout()
         return true
     end
@@ -4318,14 +4609,19 @@ local cyclePresetByKey
         listIndices.preset = math.clamp(tonumber(idx) or 1, 1, #listPresets)
         local preset = listPresets[listIndices.preset]
         if not preset or preset.isGarage or not preset.spec then
-            customOverrideActive = false
+            customOverrideActive = true
             applyingSkinNow = true
-            local liveBlue = table.clone((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.loadout) or LoadoutMod.blueIds or LoadoutMod.ids or {})
-            local liveOrange = table.clone((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.loadoutOrange) or LoadoutMod.orangeIds or liveBlue)
-            local liveSplit = (ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.teamSplit ~= nil) and (ProgressMod.state.teamSplit == true) or (LoadoutMod.split == true)
+            local sd = preset and preset.savedData
+            local liveBlue = (type(sd) == "table" and type(sd.blueIds) == "table") and table.clone(sd.blueIds)
+                or table.clone((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.loadout) or LoadoutMod.blueIds or LoadoutMod.ids or {})
+            local liveOrange = (type(sd) == "table" and type(sd.orangeIds) == "table") and table.clone(sd.orangeIds)
+                or table.clone((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.loadoutOrange) or LoadoutMod.orangeIds or liveBlue)
+            local liveSplit = (type(sd) == "table" and sd.split ~= nil) and (sd.split == true)
+                or ((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.teamSplit ~= nil) and (ProgressMod.state.teamSplit == true) or (LoadoutMod.split == true))
             desiredBlue = table.clone(liveBlue)
             desiredOrange = table.clone(liveOrange)
             desiredSplit = liveSplit
+            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
             runAsGameScript(function()
                 LoadoutMod.preview = nil
                 LoadoutMod.previewMods = nil
