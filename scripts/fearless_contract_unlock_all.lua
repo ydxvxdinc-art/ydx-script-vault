@@ -44,7 +44,14 @@ local PersistentState = {
     EquippedCardId = nil,
     EquippedTitleId = "champion_2021",
     AgentPrefs = {},
-    SelectedAgent = nil
+    SelectedAgent = nil,
+    Combat = {
+        SilentAimEnabled = true,
+        FovRadius = 140,
+        ShowFov = true,
+        WallCheck = true,
+        AimBone = "Head"
+    }
 }
 
 local function LoadPersistentState()
@@ -97,6 +104,23 @@ local function LoadPersistentState()
                     end
                     if type(decoded.SelectedAgent) == "string" and decoded.SelectedAgent ~= "" then
                         PersistentState.SelectedAgent = decoded.SelectedAgent
+                    end
+                    if type(decoded.Combat) == "table" then
+                        if type(decoded.Combat.SilentAimEnabled) == "boolean" then
+                            PersistentState.Combat.SilentAimEnabled = decoded.Combat.SilentAimEnabled
+                        end
+                        if tonumber(decoded.Combat.FovRadius) then
+                            PersistentState.Combat.FovRadius = math.clamp(math.floor(tonumber(decoded.Combat.FovRadius)), 40, 450)
+                        end
+                        if type(decoded.Combat.ShowFov) == "boolean" then
+                            PersistentState.Combat.ShowFov = decoded.Combat.ShowFov
+                        end
+                        if type(decoded.Combat.WallCheck) == "boolean" then
+                            PersistentState.Combat.WallCheck = decoded.Combat.WallCheck
+                        end
+                        if decoded.Combat.AimBone == "Head" or decoded.Combat.AimBone == "Body" then
+                            PersistentState.Combat.AimBone = decoded.Combat.AimBone
+                        end
                     end
                 end
             end
@@ -231,6 +255,8 @@ local SkinRules = SafeRequire(Logic and Logic:FindFirstChild("SkinRules"))
 local BuddyRules = SafeRequire(Logic and Logic:FindFirstChild("BuddyRules"))
 local SprayRules = SafeRequire(Logic and Logic:FindFirstChild("SprayRules"))
 local ClientWeaponState = SafeRequire(Logic and Logic:FindFirstChild("ClientWeaponState"))
+local Hitbox = SafeRequire(Logic and Logic:FindFirstChild("Hitbox"))
+local HitboxConfig = SafeRequire(Logic and Logic:FindFirstChild("HitboxConfig"))
 
 local PlayerScripts = LocalPlayer:WaitForChild("PlayerScripts", 10)
 local ClientFolder = PlayerScripts and PlayerScripts:FindFirstChild("Client")
@@ -445,15 +471,10 @@ local function ApplyCustomSkinToSlot(slotEntry)
         slotEntry.skinId = customSkin
         local customVar = PersistentState.EquippedVariantsBySkin[customSkin] or PersistentState.EquippedVariantsByWeapon[slotEntry.id]
         if customVar ~= nil then
-            local wroteExisting = false
             for _, vKey in ipairs({ "variantId", "variant", "chromaId", "chroma", "colorId", "color", "skinVariant" }) do
                 if slotEntry[vKey] ~= nil then
                     slotEntry[vKey] = customVar
-                    wroteExisting = true
                 end
-            end
-            if not wroteExisting then
-                slotEntry.variantId = customVar
             end
         end
     end)
@@ -715,7 +736,7 @@ local function PatchCatalogsAndRules()
                 local slotData = origEquipped(stateTbl, ...)
                 if type(slotData) == "table" and type(slotData.id) == "string" then
                     local customSkin = PersistentState.EquippedSkins[slotData.id]
-                    if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] and (slotData.skinId ~= customSkin or PersistentState.EquippedVariantsBySkin[customSkin] ~= nil or PersistentState.EquippedVariantsByWeapon[slotData.id] ~= nil) then
+                    if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] and slotData.skinId ~= customSkin then
                         ApplyCustomSkinToSlot(slotData)
                     end
                 end
@@ -1054,8 +1075,11 @@ local function SyncPlayerAndCharacterAttributes()
                 char:SetAttribute("EquippedSkinId", skinId)
                 local varId = PersistentState.EquippedVariantsBySkin[skinId] or PersistentState.EquippedVariantsByWeapon[wepId]
                 if varId ~= nil and skinId ~= StandardSkinByWeapon[wepId] then
-                    char:SetAttribute("EquippedVariantId", tostring(varId))
-                    char:SetAttribute("EquippedSkinVariant", tostring(varId))
+                    for _, attrName in ipairs({ "EquippedVariantId", "EquippedSkinVariant", "EquippedChromaId" }) do
+                        if char:GetAttribute(attrName) ~= nil then
+                            char:SetAttribute(attrName, tostring(varId))
+                        end
+                    end
                 end
             end
             char:SetAttribute("EquippedBuddyId", type(buddyId) == "string" and buddyId or "")
@@ -1333,17 +1357,17 @@ if Bridge and type(Bridge.onRemote) == "function" then
     end
 end
 
--- Helper to bind RemoteEvent handlers ONLY on cosmetic UI remotes via hookfunction(RemoteEvent.FireServer)
--- Movement, shooting, weapon switching, abilities & replication remotes bypass with 1 O(1) lookup (zero allocation, zero IsA, zero rollback!)
-_G.YDX_FC_REMOTE_HANDLERS = _G.YDX_FC_REMOTE_HANDLERS or {}
-table.clear(_G.YDX_FC_REMOTE_HANDLERS)
-local RemoteHandlers = _G.YDX_FC_REMOTE_HANDLERS
+-- Helper to bind RemoteEvent handlers via lightweight Lua accessor proxies (Net.event / TacticalUI.bridge.remote)
+-- ZERO __namecall metamethod hook on game, ZERO RemoteEvent.FireServer C-hook, ZERO PlayerStateChanged interference!
+if _G.YDX_FC_REMOTE_HANDLERS then
+    table.clear(_G.YDX_FC_REMOTE_HANDLERS)
+end
+_G.YDX_FC_REMOTE_HANDLERS_BY_NAME = _G.YDX_FC_REMOTE_HANDLERS_BY_NAME or {}
+table.clear(_G.YDX_FC_REMOTE_HANDLERS_BY_NAME)
+local RemoteHandlersByName = _G.YDX_FC_REMOTE_HANDLERS_BY_NAME
 
 local function RegisterCosmeticHandler(remoteName, fn)
-    local rem = Remotes:FindFirstChild(remoteName)
-    if rem and rem:IsA("RemoteEvent") then
-        RemoteHandlers[rem] = fn
-    end
+    RemoteHandlersByName[remoteName] = fn
 end
 
 local function IsKnownWeaponId(id)
@@ -1451,7 +1475,7 @@ for _, rem in ipairs(Remotes:GetChildren()) do
     if rem:IsA("RemoteEvent") then
         local rn = string.lower(rem.Name)
         if (string.find(rn, "variant") or string.find(rn, "chroma")) and string.find(rn, "action") then
-            RemoteHandlers[rem] = HandleSkinAction
+            RemoteHandlersByName[rem.Name] = HandleSkinAction
         end
     end
 end
@@ -1611,48 +1635,8 @@ RegisterCosmeticHandler("ShopAction", function(action, targetId)
     return false
 end)
 
-if not _G.YDX_FC_NAMECALL_HOOKED and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-    local origNamecall = nil
-    local ncWrap = function(self, ...)
-        local handlers = _G.YDX_FC_REMOTE_HANDLERS
-        local fn = handlers and handlers[self]
-        if fn and getnamecallmethod() == "FireServer" then
-            local okConsume, consumed = pcall(fn, ...)
-            if okConsume and consumed == true then
-                return nil
-            end
-        end
-        return origNamecall(self, ...)
-    end
-    if type(newcclosure) == "function" then
-        ncWrap = newcclosure(ncWrap)
-    end
-    origNamecall = hookmetamethod(game, "__namecall", ncWrap)
-    _G.YDX_FC_NAMECALL_HOOKED = true
-elseif not _G.YDX_FC_FIRESERVER_HOOKED and type(hookfunction) == "function" then
-    local dummyRemote = Instance.new("RemoteEvent")
-    local origFireServer = nil
-    local wrapFn = function(self, ...)
-        local handlers = _G.YDX_FC_REMOTE_HANDLERS
-        local fn = handlers and handlers[self]
-        if fn then
-            local okConsume, consumed = pcall(fn, ...)
-            if okConsume and consumed == true then
-                return nil
-            end
-        end
-        return origFireServer(self, ...)
-    end
-    if type(newcclosure) == "function" then
-        wrapFn = newcclosure(wrapFn)
-    end
-    origFireServer = hookfunction(dummyRemote.FireServer, wrapFn)
-    dummyRemote:Destroy()
-    _G.YDX_FC_FIRESERVER_HOOKED = true
-end
-
 -- ============================================================
--- 10. EVENT-DRIVEN SYNC & THIRD PERSON [V] TOGGLE (ZERO ROLLBACK / DESYNC)
+-- 10. COMBAT: SILENT AIM (FOV + WALL CHECK), THIRD PERSON [V] & HUD
 -- ============================================================
 local Connections = {}
 
@@ -1663,8 +1647,267 @@ table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
     ForceRefreshInMatchWeapons()
 end))
 
--- Third Person Camera Controller (Toggle with [V])
 local ThirdPersonEnabled = false
+local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
+local CombatConfig = PersistentState.Combat
+local SetThirdPerson
+local rpCombat = RaycastParams.new()
+rpCombat.FilterType = Enum.RaycastFilterType.Exclude
+rpCombat.RespectCanCollide = true
+
+local function GetEnemyTeamName()
+    return LocalPlayer.Team and LocalPlayer.Team.Name or nil
+end
+
+local function ExtractHitboxBonePos(model, hrp, wantBone)
+    if Hitbox and type(Hitbox.boxes) == "function" and HitboxConfig then
+        local ok, boxes = pcall(function()
+            local rig = (workspace:GetAttribute("HitboxRig") == "Vane") and HitboxConfig or (HitboxConfig.Slim or HitboxConfig)
+            return Hitbox.boxes(hrp.CFrame, model:GetAttribute("Crouching") == true, rig)
+        end)
+        if ok and type(boxes) == "table" then
+            local pref = (wantBone == "Head") and { "Head", "head", "UpperTorso", "Torso" } or { "Torso", "UpperTorso", "Body", "Head" }
+            for _, key in ipairs(pref) do
+                local b = boxes[key]
+                if type(b) == "table" then
+                    if typeof(b.cframe) == "CFrame" then return b.cframe.Position end
+                    if typeof(b.CFrame) == "CFrame" then return b.CFrame.Position end
+                    if typeof(b.position) == "Vector3" then return b.position end
+                    if typeof(b.Position) == "Vector3" then return b.Position end
+                end
+            end
+        end
+    end
+    if wantBone == "Head" then
+        local h = model:FindFirstChild("Head")
+        if h and h:IsA("BasePart") then return h.Position end
+    end
+    return hrp.Position + (wantBone == "Head" and Vector3.new(0, 1.5, 0) or Vector3.new(0, 0.3, 0))
+end
+
+local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
+    if not CombatConfig.WallCheck then return true end
+    local delta = targetPos - originPos
+    if delta.Magnitude < 0.1 then return true end
+    rpCombat.FilterDescendantsInstances = ignoreList
+    local hit = workspace:Raycast(originPos, delta, rpCombat)
+    if not hit then return true end
+    return hit.Instance and hit.Instance:IsDescendantOf(targetModel)
+end
+
+local function GetBestSilentAimTarget(originPos)
+    local cam = workspace.CurrentCamera
+    if not cam then return nil, nil end
+    local vp = cam.ViewportSize
+    local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local myChar = LocalPlayer.Character
+    local myTeam = LocalPlayer.Team
+    local myTeamName = GetEnemyTeamName()
+    local ignoreList = { cam }
+    if myChar then table.insert(ignoreList, myChar) end
+
+    local candidates = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and (myTeam == nil or plr.Team ~= myTeam) then
+            table.insert(candidates, plr.Character)
+        end
+    end
+    local dummies = workspace:FindFirstChild("Dummies")
+    if dummies then
+        for _, d in ipairs(dummies:GetChildren()) do
+            if d:IsA("Model") and d:GetAttribute("Side") ~= myTeamName then
+                table.insert(candidates, d)
+            end
+        end
+    end
+
+    local bestDist = CombatConfig.FovRadius
+    local bestPos = nil
+    local bestModel = nil
+    for _, model in ipairs(candidates) do
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local hrp = model:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and hrp then
+            local aimPos = ExtractHitboxBonePos(model, hrp, CombatConfig.AimBone)
+            local sp = cam:WorldToViewportPoint(aimPos)
+            if sp.Z > 0.1 then
+                local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                if screenDist <= bestDist then
+                    local visOrigin = originPos or cam.CFrame.Position
+                    if IsTargetVisible(visOrigin, aimPos, model, ignoreList) then
+                        bestDist = screenDist
+                        bestPos = aimPos
+                        bestModel = model
+                    end
+                end
+            end
+        end
+    end
+    return bestPos, bestModel
+end
+
+local function GetCrosshairTargetPoint(cam, char, headPos)
+    local camPos = cam.CFrame.Position
+    local camLook = cam.CFrame.LookVector
+    local forwardStart = math.max(0, (headPos - camPos):Dot(camLook) + 0.5)
+    local rayStart = camPos + camLook * forwardStart
+    rpCombat.FilterDescendantsInstances = { char, cam }
+    local hit = workspace:Raycast(rayStart, camLook * 1000, rpCombat)
+    if hit then
+        return hit.Position
+    end
+    return camPos + camLook * 500
+end
+
+RemoteHandlersByName["Fire"] = function(payload, ...)
+    if type(payload) ~= "table" then return false end
+    if not CombatConfig.SilentAimEnabled and not ThirdPersonEnabled then
+        return false
+    end
+
+    local cam = workspace.CurrentCamera
+    local char = LocalPlayer.Character
+    if not cam or not char then return false end
+
+    local head = char:FindFirstChild("Head")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local headPos = (head and head.Position) or (hrp and (hrp.Position + Vector3.new(0, 1.5, 0)))
+
+    local shotOrigin = ThirdPersonEnabled and headPos or (typeof(payload.origin) == "Vector3" and payload.origin or headPos)
+    if not shotOrigin then return false end
+    if ThirdPersonEnabled and headPos then
+        payload.origin = headPos
+    end
+
+    if CombatConfig.SilentAimEnabled then
+        local aimPos = GetBestSilentAimTarget(shotOrigin)
+        if aimPos and (aimPos - shotOrigin).Magnitude > 0.05 then
+            payload.aimDir = (aimPos - shotOrigin).Unit
+            return false
+        end
+    end
+
+    if ThirdPersonEnabled and headPos then
+        local targetPt = GetCrosshairTargetPoint(cam, char, headPos)
+        if (targetPt - headPos).Magnitude > 0.05 then
+            payload.aimDir = (targetPt - headPos).Unit
+        end
+    end
+    return false
+end
+
+RemoteHandlersByName["Melee"] = function(payload, ...)
+    if type(payload) ~= "table" then return false end
+    if not CombatConfig.SilentAimEnabled and not ThirdPersonEnabled then
+        return false
+    end
+
+    local cam = workspace.CurrentCamera
+    local char = LocalPlayer.Character
+    if not cam or not char then return false end
+    local head = char:FindFirstChild("Head")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local headPos = (head and head.Position) or (hrp and (hrp.Position + Vector3.new(0, 1.5, 0)))
+    if not headPos then return false end
+
+    if CombatConfig.SilentAimEnabled then
+        local aimPos = GetBestSilentAimTarget(headPos)
+        if aimPos and (aimPos - headPos).Magnitude <= 16 and (aimPos - headPos).Magnitude > 0.05 then
+            payload.aimDir = (aimPos - headPos).Unit
+            return false
+        end
+    end
+
+    if ThirdPersonEnabled then
+        local targetPt = GetCrosshairTargetPoint(cam, char, headPos)
+        if (targetPt - headPos).Magnitude > 0.05 then
+            payload.aimDir = (targetPt - headPos).Unit
+        end
+    end
+    return false
+end
+
+-- Install lightweight Lua proxy wrappers on Net.event / Bridge.remote / Bridge.optionalRemote (ZERO __namecall!)
+_G.YDX_FC_PROXY_CACHE = _G.YDX_FC_PROXY_CACHE or setmetatable({}, { __mode = "k" })
+local RemoteProxyCache = _G.YDX_FC_PROXY_CACHE
+
+local function WrapRemoteReturn(remName, realRem)
+    if typeof(realRem) ~= "Instance" or not realRem:IsA("RemoteEvent") then
+        return realRem
+    end
+    local handlers = _G.YDX_FC_REMOTE_HANDLERS_BY_NAME
+    if not handlers or not handlers[remName] then
+        return realRem
+    end
+    local cached = RemoteProxyCache[realRem]
+    if cached then
+        return cached
+    end
+    local proxy = {}
+    function proxy:FireServer(...)
+        local h = _G.YDX_FC_REMOTE_HANDLERS_BY_NAME
+        local fn = h and h[remName]
+        if fn then
+            local okConsume, consumed = pcall(fn, ...)
+            if okConsume and consumed == true then
+                return nil
+            end
+        end
+        return realRem:FireServer(...)
+    end
+    setmetatable(proxy, {
+        __index = function(_, k)
+            local v = realRem[k]
+            if type(v) == "function" then
+                return function(_, ...)
+                    return v(realRem, ...)
+                end
+            end
+            return v
+        end,
+        __newindex = function(_, k, v)
+            realRem[k] = v
+        end
+    })
+    RemoteProxyCache[realRem] = proxy
+    return proxy
+end
+
+_G.YDX_FC_WRAP_REMOTE_RETURN = WrapRemoteReturn
+_G.YDX_FC_LUA_ACC_ORIG = _G.YDX_FC_LUA_ACC_ORIG or {}
+local function HookRemoteAccessor(tbl, key, accId)
+    if type(tbl) ~= "table" or type(tbl[key]) ~= "function" then return end
+    Unfreeze(tbl)
+    if not _G.YDX_FC_LUA_ACC_ORIG[accId] then
+        local orig = tbl[key]
+        if type(hookfunction) == "function" and type(newcclosure) == "function" then
+            local trueOrig = nil
+            trueOrig = hookfunction(orig, newcclosure(function(remName, ...)
+                local real = trueOrig(remName, ...)
+                local wrapFn = _G.YDX_FC_WRAP_REMOTE_RETURN
+                if wrapFn and type(remName) == "string" then
+                    return wrapFn(remName, real)
+                end
+                return real
+            end))
+            _G.YDX_FC_LUA_ACC_ORIG[accId] = trueOrig
+        else
+            _G.YDX_FC_LUA_ACC_ORIG[accId] = orig
+            tbl[key] = function(remName, ...)
+                local real = orig(remName, ...)
+                local wrapFn = _G.YDX_FC_WRAP_REMOTE_RETURN
+                if wrapFn and type(remName) == "string" then
+                    return wrapFn(remName, real)
+                end
+                return real
+            end
+        end
+    end
+end
+
+HookRemoteAccessor(Net, "event", "Net.event")
+HookRemoteAccessor(Bridge, "remote", "Bridge.remote")
+HookRemoteAccessor(Bridge, "optionalRemote", "Bridge.optionalRemote")
 local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
 local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
 local SavedCharParts = setmetatable({}, { __mode = "k" })
@@ -1809,7 +2052,7 @@ local function ApplyThirdPersonStep()
     local up = rot.UpVector
 
     -- Over-the-shoulder tactical FPS Third Person offset (preserves exact camera aim rotation!)
-    local desiredOffset = (-look * 7.2) + (right * 1.45) + (up * 1.15)
+    local desiredOffset = (-look * 6.0) + (right * 1.25) + (up * 0.95)
     rpTP.FilterDescendantsInstances = { char, cam }
     local hit = workspace:Raycast(pivotPos, desiredOffset, rpTP)
     local finalPos
@@ -1822,7 +2065,229 @@ local function ApplyThirdPersonStep()
     cam.CFrame = CFrame.new(finalPos) * rot
 end
 
-local function SetThirdPerson(on)
+-- FOV Circle + Compact Combat/TP HUD ([K] Silent Aim | [V] Third Person | [INS] Config)
+local FovDrawing = nil
+local FovGuiCircle = nil
+local FovGuiStroke = nil
+local CombatHudGui = nil
+local CombatHudPillLabel = nil
+local CombatHudRefreshFn = nil
+local MenuExpanded = false
+
+local function InitCombatVisuals()
+    if type(Drawing) == "table" or type(Drawing) == "function" then
+        pcall(function()
+            local c = Drawing.new("Circle")
+            c.Thickness = 1.5
+            c.NumSides = 64
+            c.Filled = false
+            c.Transparency = 0.85
+            c.Color = Color3.fromRGB(255, 85, 110)
+            c.Visible = false
+            FovDrawing = c
+        end)
+    end
+
+    pcall(function()
+        local pg = LocalPlayer:WaitForChild("PlayerGui", 10)
+        if not pg then return end
+        local old = pg:FindFirstChild("YDX_FC_CombatHud")
+        if old then old:Destroy() end
+
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "YDX_FC_CombatHud"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.DisplayOrder = 998
+        sg.Parent = pg
+        CombatHudGui = sg
+
+        if not FovDrawing then
+            local circle = Instance.new("Frame")
+            circle.Name = "FovFallback"
+            circle.AnchorPoint = Vector2.new(0.5, 0.5)
+            circle.Position = UDim2.fromScale(0.5, 0.5)
+            circle.BackgroundTransparency = 1
+            circle.Visible = false
+            circle.Parent = sg
+            Instance.new("UICorner", circle).CornerRadius = UDim.new(1, 0)
+            local stroke = Instance.new("UIStroke", circle)
+            stroke.Thickness = 1.4
+            stroke.Color = Color3.fromRGB(255, 85, 110)
+            FovGuiCircle = circle
+            FovGuiStroke = stroke
+        end
+
+        local pill = Instance.new("TextButton")
+        pill.Name = "StatusPill"
+        pill.AnchorPoint = Vector2.new(0.5, 0)
+        pill.Position = UDim2.new(0.5, 0, 0, 52)
+        pill.Size = UDim2.fromOffset(330, 26)
+        pill.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
+        pill.BackgroundTransparency = 0.18
+        pill.BorderSizePixel = 0
+        pill.AutoButtonColor = true
+        pill.Font = Enum.Font.GothamBold
+        pill.TextSize = 11
+        pill.TextColor3 = Color3.fromRGB(235, 240, 250)
+        pill.Parent = sg
+        Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 7)
+        local pillStroke = Instance.new("UIStroke", pill)
+        pillStroke.Thickness = 1.1
+        pillStroke.Color = Color3.fromRGB(80, 195, 255)
+        CombatHudPillLabel = pill
+
+        local card = Instance.new("Frame")
+        card.Name = "ConfigCard"
+        card.AnchorPoint = Vector2.new(0.5, 0)
+        card.Position = UDim2.new(0.5, 0, 0, 84)
+        card.Size = UDim2.fromOffset(250, 206)
+        card.BackgroundColor3 = Color3.fromRGB(18, 21, 30)
+        card.BackgroundTransparency = 0.08
+        card.BorderSizePixel = 0
+        card.Visible = false
+        card.Parent = sg
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+        local cardStroke = Instance.new("UIStroke", card)
+        cardStroke.Thickness = 1.3
+        cardStroke.Color = Color3.fromRGB(80, 195, 255)
+
+        local function MakeBtn(yPos, txt, onClick)
+            local b = Instance.new("TextButton")
+            b.Position = UDim2.fromOffset(12, yPos)
+            b.Size = UDim2.fromOffset(226, 28)
+            b.BackgroundColor3 = Color3.fromRGB(28, 33, 46)
+            b.BorderSizePixel = 0
+            b.Font = Enum.Font.GothamBold
+            b.TextSize = 12
+            b.TextColor3 = Color3.fromRGB(235, 240, 250)
+            b.Text = txt
+            b.Parent = card
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+            b.MouseButton1Click:Connect(onClick)
+            return b
+        end
+
+        local btnSilent = MakeBtn(10, "", function()
+            CombatConfig.SilentAimEnabled = not CombatConfig.SilentAimEnabled
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnBone = MakeBtn(42, "", function()
+            CombatConfig.AimBone = (CombatConfig.AimBone == "Head") and "Body" or "Head"
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnWall = MakeBtn(74, "", function()
+            CombatConfig.WallCheck = not CombatConfig.WallCheck
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnShowFov = MakeBtn(106, "", function()
+            CombatConfig.ShowFov = not CombatConfig.ShowFov
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+
+        local fovRow = Instance.new("Frame")
+        fovRow.Position = UDim2.fromOffset(12, 138)
+        fovRow.Size = UDim2.fromOffset(226, 28)
+        fovRow.BackgroundTransparency = 1
+        fovRow.Parent = card
+
+        local lblFov = Instance.new("TextLabel")
+        lblFov.Size = UDim2.fromOffset(140, 28)
+        lblFov.BackgroundTransparency = 1
+        lblFov.Font = Enum.Font.GothamBold
+        lblFov.TextSize = 12
+        lblFov.TextXAlignment = Enum.TextXAlignment.Left
+        lblFov.TextColor3 = Color3.fromRGB(235, 240, 250)
+        lblFov.Parent = fovRow
+
+        local function MakeSmall(xOff, txt, delta)
+            local sb = Instance.new("TextButton")
+            sb.Position = UDim2.fromOffset(xOff, 0)
+            sb.Size = UDim2.fromOffset(38, 28)
+            sb.BackgroundColor3 = Color3.fromRGB(38, 44, 60)
+            sb.BorderSizePixel = 0
+            sb.Font = Enum.Font.GothamBold
+            sb.TextSize = 14
+            sb.TextColor3 = Color3.fromRGB(255, 255, 255)
+            sb.Text = txt
+            sb.Parent = fovRow
+            Instance.new("UICorner", sb).CornerRadius = UDim.new(0, 6)
+            sb.MouseButton1Click:Connect(function()
+                CombatConfig.FovRadius = math.clamp((CombatConfig.FovRadius or 140) + delta, 40, 450)
+                SavePersistentState()
+                if CombatHudRefreshFn then CombatHudRefreshFn() end
+            end)
+        end
+        MakeSmall(144, "-", -15)
+        MakeSmall(188, "+", 15)
+
+        local btnTP = MakeBtn(170, "", function()
+            SetThirdPerson(not ThirdPersonEnabled)
+        end)
+
+        CombatHudRefreshFn = function()
+            if CombatHudPillLabel then
+                CombatHudPillLabel.Text = string.format(
+                    "[K] SILENT: %s  |  FOV: %d  |  [V] TP: %s  |  [INS]",
+                    CombatConfig.SilentAimEnabled and "ON" or "OFF",
+                    CombatConfig.FovRadius,
+                    ThirdPersonEnabled and "ON" or "OFF"
+                )
+            end
+            btnSilent.Text = "Silent Aim [K]: " .. (CombatConfig.SilentAimEnabled and "ON" or "OFF")
+            btnSilent.TextColor3 = CombatConfig.SilentAimEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
+            btnBone.Text = "Target Bone: " .. tostring(CombatConfig.AimBone)
+            btnWall.Text = "Wall Check: " .. (CombatConfig.WallCheck and "ON" or "OFF")
+            btnShowFov.Text = "Show FOV Circle: " .. (CombatConfig.ShowFov and "ON" or "OFF")
+            lblFov.Text = "FOV Size: " .. tostring(CombatConfig.FovRadius) .. " px"
+            btnTP.Text = "Third Person [V]: " .. (ThirdPersonEnabled and "ON" or "OFF")
+            btnTP.TextColor3 = ThirdPersonEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
+        end
+
+        pill.MouseButton1Click:Connect(function()
+            MenuExpanded = not MenuExpanded
+            card.Visible = MenuExpanded
+        end)
+        CombatHudRefreshFn()
+    end)
+end
+
+InitCombatVisuals()
+
+local function StepCombatFovCircle()
+    local cam = workspace.CurrentCamera
+    local show = CombatConfig.SilentAimEnabled and CombatConfig.ShowFov and cam ~= nil
+    if show then
+        local aimPos = GetBestSilentAimTarget()
+        local hasTarget = aimPos ~= nil
+        local col = hasTarget and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 85, 110)
+        if FovDrawing then
+            local vp = cam.ViewportSize
+            FovDrawing.Position = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+            FovDrawing.Radius = CombatConfig.FovRadius
+            FovDrawing.Color = col
+            FovDrawing.Visible = true
+        elseif FovGuiCircle then
+            local vp = cam.ViewportSize
+            local d = CombatConfig.FovRadius * 2
+            FovGuiCircle.Position = UDim2.fromOffset(vp.X * 0.5, vp.Y * 0.5)
+            FovGuiCircle.Size = UDim2.fromOffset(d, d)
+            if FovGuiStroke then FovGuiStroke.Color = col end
+            FovGuiCircle.Visible = true
+        end
+    else
+        if FovDrawing then FovDrawing.Visible = false end
+        if FovGuiCircle then FovGuiCircle.Visible = false end
+    end
+end
+
+table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
+
+SetThirdPerson = function(on)
     ThirdPersonEnabled = on == true
     pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
     if ThirdPersonEnabled then
@@ -1831,12 +2296,27 @@ local function SetThirdPerson(on)
         RestoreViewmodelParts()
     end
     UpdateThirdPersonToast(ThirdPersonEnabled)
+    if CombatHudRefreshFn then CombatHudRefreshFn() end
 end
 
 table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed or UserInputService:GetFocusedTextBox() then return end
-    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.V then
-        SetThirdPerson(not ThirdPersonEnabled)
+    if UserInputService:GetFocusedTextBox() then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.Insert then
+            MenuExpanded = not MenuExpanded
+            if CombatHudGui then
+                local c = CombatHudGui:FindFirstChild("ConfigCard")
+                if c then c.Visible = MenuExpanded end
+            end
+        elseif not gameProcessed then
+            if input.KeyCode == Enum.KeyCode.V then
+                SetThirdPerson(not ThirdPersonEnabled)
+            elseif input.KeyCode == Enum.KeyCode.K then
+                CombatConfig.SilentAimEnabled = not CombatConfig.SilentAimEnabled
+                SavePersistentState()
+                if CombatHudRefreshFn then CombatHudRefreshFn() end
+            end
+        end
     end
 end))
 
@@ -1861,8 +2341,19 @@ _G.YDX_FC_UNLOCK_CLEANUP = function()
     SetThirdPerson(false)
     pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
     RestoreViewmodelParts()
+    if FovDrawing then
+        pcall(function() FovDrawing:Remove() end)
+        FovDrawing = nil
+    end
+    if CombatHudGui then
+        pcall(function() CombatHudGui:Destroy() end)
+        CombatHudGui = nil
+    end
     if _G.YDX_FC_REMOTE_HANDLERS then
         table.clear(_G.YDX_FC_REMOTE_HANDLERS)
+    end
+    if _G.YDX_FC_REMOTE_HANDLERS_BY_NAME then
+        table.clear(_G.YDX_FC_REMOTE_HANDLERS_BY_NAME)
     end
     for _, c in ipairs(Connections) do
         pcall(function() c:Disconnect() end)
@@ -1872,4 +2363,4 @@ end
 
 -- Initial broadcast
 BroadcastAllUnlockedStates()
-print("[FEARLESS CONTRACT UNLOCK ALL] Loaded (Zero-Desync Fix + Third Person [V])!")
+print("[FEARLESS CONTRACT] Unlock All + Silent Aim [K / INS] + Third Person [V] Loaded!")
