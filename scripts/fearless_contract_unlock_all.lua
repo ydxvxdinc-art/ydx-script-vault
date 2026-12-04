@@ -51,7 +51,13 @@ local PersistentState = {
         FovRadius = 140,
         ShowFov = true,
         WallCheck = true,
-        AimBone = "Head"
+        NoSpreadRecoil = true,
+        AimBone = "Smart",
+        EspEnabled = true,
+        EspBoxes = true,
+        EspHealth = true,
+        EspNames = true,
+        EspChams = false
     }
 }
 
@@ -119,8 +125,13 @@ local function LoadPersistentState()
                         if type(decoded.Combat.WallCheck) == "boolean" then
                             PersistentState.Combat.WallCheck = decoded.Combat.WallCheck
                         end
-                        if decoded.Combat.AimBone == "Head" or decoded.Combat.AimBone == "Body" then
+                        if decoded.Combat.AimBone == "Smart" or decoded.Combat.AimBone == "Head" or decoded.Combat.AimBone == "Body" then
                             PersistentState.Combat.AimBone = decoded.Combat.AimBone
+                        end
+                        for _, bk in ipairs({ "NoSpreadRecoil", "EspEnabled", "EspBoxes", "EspHealth", "EspNames", "EspChams" }) do
+                            if type(decoded.Combat[bk]) == "boolean" then
+                                PersistentState.Combat[bk] = decoded.Combat[bk]
+                            end
                         end
                     end
                 end
@@ -259,6 +270,11 @@ local SprayRules = SafeRequire(Logic and Logic:FindFirstChild("SprayRules"))
 local ClientWeaponState = SafeRequire(Logic and Logic:FindFirstChild("ClientWeaponState"))
 local Hitbox = SafeRequire(Logic and Logic:FindFirstChild("Hitbox"))
 local HitboxConfig = SafeRequire(Logic and Logic:FindFirstChild("HitboxConfig"))
+local Spread = SafeRequire(Logic and Logic:FindFirstChild("Spread"))
+local Recoil = SafeRequire(Logic and Logic:FindFirstChild("Recoil"))
+local ShotDirection = SafeRequire(Logic and Logic:FindFirstChild("ShotDirection"))
+local AbilityStatus = SafeRequire(Logic and Logic:FindFirstChild("AbilityStatus"))
+local WeaponModifiers = SafeRequire(Logic and Logic:FindFirstChild("WeaponModifiers"))
 
 local PlayerScripts = LocalPlayer:WaitForChild("PlayerScripts", 10)
 local ClientFolder = PlayerScripts and PlayerScripts:FindFirstChild("Client")
@@ -461,6 +477,7 @@ if SkinState then
 end
 local LatestRealSkinState = OrigSkinSnapshot
 local LatestRealShopState = nil
+local LastPredictInfo = nil
 
 local function ApplyCustomSkinToSlot(slotEntry)
     if type(slotEntry) ~= "table" or type(slotEntry.id) ~= "string" then return end
@@ -758,6 +775,23 @@ local function PatchCatalogsAndRules()
                     for _, slotEntry in pairs(stateTbl.slots) do
                         ApplyCustomSkinToSlot(slotEntry)
                     end
+                end
+                return res
+            end
+        end
+        local origPredictShot = GetOrigFn(ClientWeaponState, "predictShot")
+        if type(origPredictShot) == "function" then
+            ClientWeaponState.predictShot = function(stateTbl, serverTime, isAlt, weaponDef, isAiming, ...)
+                local res = origPredictShot(stateTbl, serverTime, isAlt, weaponDef, isAiming, ...)
+                if type(res) == "table" then
+                    LastPredictInfo = {
+                        seed = type(stateTbl) == "table" and stateTbl.seed or 0,
+                        res = res,
+                        isAlt = isAlt == true,
+                        weaponDef = weaponDef,
+                        isAiming = isAiming == true,
+                        at = os.clock()
+                    }
                 end
                 return res
             end
@@ -1711,40 +1745,103 @@ local function GetEnemyTeamName()
     return LocalPlayer.Team and LocalPlayer.Team.Name or nil
 end
 
-local function ExtractHitboxBonePos(model, hrp, wantBone)
+local function ExtractBoxCenter(box)
+    if type(box) == "table" then
+        if typeof(box.cframe) == "CFrame" then return box.cframe.Position end
+        if typeof(box.CFrame) == "CFrame" then return box.CFrame.Position end
+        if typeof(box.cf) == "CFrame" then return box.cf.Position end
+        if typeof(box.position) == "Vector3" then return box.position end
+        if typeof(box.Position) == "Vector3" then return box.Position end
+        if typeof(box.center) == "Vector3" then return box.center end
+    end
+    return nil
+end
+
+local function CollectTargetPoints(model, hrp, wantBone)
+    local headPos, chestPos, bodyPos = nil, nil, hrp.Position
     if Hitbox and type(Hitbox.boxes) == "function" and HitboxConfig then
         local ok, boxes = pcall(function()
             local rig = (workspace:GetAttribute("HitboxRig") == "Vane") and HitboxConfig or (HitboxConfig.Slim or HitboxConfig)
             return Hitbox.boxes(hrp.CFrame, model:GetAttribute("Crouching") == true, rig)
         end)
         if ok and type(boxes) == "table" then
-            local pref = (wantBone == "Head") and { "Head", "head", "UpperTorso", "Torso" } or { "Torso", "UpperTorso", "Body", "Head" }
-            for _, key in ipairs(pref) do
-                local b = boxes[key]
-                if type(b) == "table" then
-                    if typeof(b.cframe) == "CFrame" then return b.cframe.Position end
-                    if typeof(b.CFrame) == "CFrame" then return b.CFrame.Position end
-                    if typeof(b.position) == "Vector3" then return b.position end
-                    if typeof(b.Position) == "Vector3" then return b.Position end
+            for k, box in pairs(boxes) do
+                local zName = ""
+                if type(k) == "string" then
+                    zName = string.lower(k)
+                elseif type(box) == "table" then
+                    zName = string.lower(tostring(box.zone or box.name or box.part or ""))
+                end
+                local pos = ExtractBoxCenter(box)
+                if pos then
+                    if string.find(zName, "head") then
+                        headPos = headPos or pos
+                    elseif string.find(zName, "upper") or string.find(zName, "chest") or string.find(zName, "torso") or string.find(zName, "body") then
+                        chestPos = chestPos or pos
+                    end
                 end
             end
         end
     end
-    if wantBone == "Head" then
+
+    if not headPos then
         local h = model:FindFirstChild("Head")
-        if h and h:IsA("BasePart") then return h.Position end
+        headPos = (h and h:IsA("BasePart") and h.Position) or (hrp.Position + Vector3.new(0, 1.5, 0))
     end
-    return hrp.Position + (wantBone == "Head" and Vector3.new(0, 1.5, 0) or Vector3.new(0, 0.3, 0))
+    if not chestPos then
+        local ut = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+        chestPos = (ut and ut:IsA("BasePart") and ut.Position) or (hrp.Position + Vector3.new(0, 0.35, 0))
+    end
+
+    if wantBone == "Head" then
+        return { headPos }
+    elseif wantBone == "Body" then
+        return { chestPos, bodyPos }
+    end
+    return { headPos, chestPos, bodyPos }
 end
 
 local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
     if not CombatConfig.WallCheck then return true end
     local delta = targetPos - originPos
     if delta.Magnitude < 0.1 then return true end
-    rpCombat.FilterDescendantsInstances = ignoreList
-    local hit = workspace:Raycast(originPos, delta, rpCombat)
-    if not hit then return true end
-    return hit.Instance and hit.Instance:IsDescendantOf(targetModel)
+    local skip = table.clone(ignoreList)
+    for _ = 1, 4 do
+        rpCombat.FilterDescendantsInstances = skip
+        local hit = workspace:Raycast(originPos, delta, rpCombat)
+        if not hit then return true end
+        local inst = hit.Instance
+        if not inst then return true end
+        if inst:IsDescendantOf(targetModel) then return true end
+        -- Skip translucent barriers / glass / invisible trigger blockers
+        if inst.Transparency >= 0.85 or inst.CanCollide == false then
+            table.insert(skip, inst)
+        else
+            return false
+        end
+    end
+    return false
+end
+
+local function GetEnemyModels()
+    local myChar = LocalPlayer.Character
+    local myTeam = LocalPlayer.Team
+    local myTeamName = GetEnemyTeamName()
+    local candidates = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and plr.Character ~= myChar and (myTeam == nil or plr.Team ~= myTeam) then
+            table.insert(candidates, { model = plr.Character, name = plr.DisplayName or plr.Name })
+        end
+    end
+    local dummies = workspace:FindFirstChild("Dummies")
+    if dummies then
+        for _, d in ipairs(dummies:GetChildren()) do
+            if d:IsA("Model") and d:GetAttribute("Side") ~= myTeamName then
+                table.insert(candidates, { model = d, name = d.Name })
+            end
+        end
+    end
+    return candidates
 end
 
 local function GetBestSilentAimTarget(originPos)
@@ -1753,49 +1850,116 @@ local function GetBestSilentAimTarget(originPos)
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
     local myChar = LocalPlayer.Character
-    local myTeam = LocalPlayer.Team
-    local myTeamName = GetEnemyTeamName()
     local ignoreList = { cam }
     if myChar then table.insert(ignoreList, myChar) end
-
-    local candidates = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Character and (myTeam == nil or plr.Team ~= myTeam) then
-            table.insert(candidates, plr.Character)
-        end
-    end
-    local dummies = workspace:FindFirstChild("Dummies")
-    if dummies then
-        for _, d in ipairs(dummies:GetChildren()) do
-            if d:IsA("Model") and d:GetAttribute("Side") ~= myTeamName then
-                table.insert(candidates, d)
-            end
-        end
-    end
 
     local bestDist = CombatConfig.FovRadius
     local bestPos = nil
     local bestModel = nil
-    for _, model in ipairs(candidates) do
+    local visOrigin = originPos or cam.CFrame.Position
+
+    for _, entry in ipairs(GetEnemyModels()) do
+        local model = entry.model
         local hum = model:FindFirstChildOfClass("Humanoid")
         local hrp = model:FindFirstChild("HumanoidRootPart")
         if hum and hum.Health > 0 and hrp then
-            local aimPos = ExtractHitboxBonePos(model, hrp, CombatConfig.AimBone)
-            local sp = cam:WorldToViewportPoint(aimPos)
-            if sp.Z > 0.1 then
-                local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-                if screenDist <= bestDist then
-                    local visOrigin = originPos or cam.CFrame.Position
-                    if IsTargetVisible(visOrigin, aimPos, model, ignoreList) then
-                        bestDist = screenDist
-                        bestPos = aimPos
-                        bestModel = model
+            local points = CollectTargetPoints(model, hrp, CombatConfig.AimBone)
+            for _, aimPos in ipairs(points) do
+                local sp = cam:WorldToViewportPoint(aimPos)
+                if sp.Z > 0.1 then
+                    local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                    if screenDist <= bestDist then
+                        if IsTargetVisible(visOrigin, aimPos, model, ignoreList) then
+                            bestDist = screenDist
+                            bestPos = aimPos
+                            bestModel = model
+                            break
+                        end
                     end
                 end
             end
         end
     end
     return bestPos, bestModel
+end
+
+local function RotateVectorToward(vec, fromDir, toDir)
+    local axis = fromDir:Cross(toDir)
+    local sinA = axis.Magnitude
+    local cosA = math.clamp(fromDir:Dot(toDir), -1, 1)
+    if sinA < 1e-6 then
+        if cosA < 0 then
+            local ortho = math.abs(fromDir.Y) < 0.9 and Vector3.new(0, 1, 0) or Vector3.new(1, 0, 0)
+            return CFrame.fromAxisAngle(fromDir:Cross(ortho).Unit, math.pi):VectorToWorldSpace(vec)
+        end
+        return vec
+    end
+    local angle = math.atan2(sinA, cosA)
+    return CFrame.fromAxisAngle(axis / sinA, angle):VectorToWorldSpace(vec)
+end
+
+local function SolveNoSpreadRecoilDir(desiredDir, payload)
+    if not CombatConfig.NoSpreadRecoil then return desiredDir end
+    if not (Spread and Recoil and ShotDirection and LastPredictInfo and (os.clock() - LastPredictInfo.at) < 0.2) then
+        return desiredDir
+    end
+    local pred = LastPredictInfo
+    local char = LocalPlayer.Character
+    if not char or type(pred.res) ~= "table" then return desiredDir end
+
+    local ok, solved = pcall(function()
+        local wDef = pred.weaponDef
+        if not wDef and WeaponConfig and type(WeaponConfig.get) == "function" and type(payload.weaponId) == "string" then
+            wDef = WeaponConfig.get(payload.weaponId)
+            if wDef and WeaponModifiers and type(WeaponModifiers.forCharacter) == "function" then
+                wDef = WeaponModifiers.forCharacter(wDef, char)
+            end
+        end
+        if type(wDef) ~= "table" then return desiredDir end
+
+        local isAlt = pred.isAlt == true or payload.alt == true
+        local isAiming = pred.isAiming == true or payload.aiming == true
+        local altDef = isAlt and wDef.altFire or nil
+        local moveSpeed = tonumber(payload.moveSpeed) or 0
+        local grounded = payload.grounded ~= false
+        local walking = char:GetAttribute("Walking") == true
+        local crouching = char:GetAttribute("Crouching") == true
+        local sliding = false
+        if AbilityStatus and type(AbilityStatus.fromCharacter) == "function" and type(AbilityStatus.sliding) == "function" then
+            local okS, sRes = pcall(function()
+                return AbilityStatus.sliding(AbilityStatus.fromCharacter(char), workspace:GetServerTimeNow())
+            end)
+            if okS then sliding = sRes == true end
+        end
+        local ropeSpeed = (char:GetAttribute("OnRope") ~= nil) and moveSpeed or nil
+
+        local bandName = "Still"
+        if not isAlt and type(Spread.band) == "function" then
+            bandName = Spread.band(moveSpeed, grounded, walking, sliding, ropeSpeed)
+        end
+        local stats = Spread.statsFor(wDef, altDef, isAiming)
+        local sx, sy = Spread.totalError(stats, bandName, crouching, pred.res.bloom or 0)
+        local rPitch, rYaw = Recoil.offset(wDef.recoil, pred.res.stability or 0, pred.seed or 0, pred.res.burstStart or 0)
+        local pellets = (altDef and altDef.pellets) or wDef.pellets or 1
+        local shotIdx = pred.res.shotIndex or 0
+
+        local cand = desiredDir.Unit
+        for _ = 1, 3 do
+            local dirs = ShotDirection.compute(cand, rPitch, rYaw, sx, sy, pellets, pred.seed or 0, shotIdx)
+            local out = type(dirs) == "table" and dirs[1]
+            if typeof(out) ~= "Vector3" then break end
+            out = out.Unit
+            if out:Dot(desiredDir) >= 0.999999 then
+                break
+            end
+            cand = RotateVectorToward(cand, out, desiredDir).Unit
+        end
+        return cand
+    end)
+    if ok and typeof(solved) == "Vector3" and solved.Magnitude > 0.5 then
+        return solved.Unit
+    end
+    return desiredDir
 end
 
 local function GetCrosshairTargetPoint(cam, char, headPos)
@@ -1834,7 +1998,8 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
     if CombatConfig.SilentAimEnabled then
         local aimPos = GetBestSilentAimTarget(shotOrigin)
         if aimPos and (aimPos - shotOrigin).Magnitude > 0.05 then
-            payload.aimDir = (aimPos - shotOrigin).Unit
+            local desiredDir = (aimPos - shotOrigin).Unit
+            payload.aimDir = SolveNoSpreadRecoilDir(desiredDir, payload)
             return false
         end
     end
@@ -1960,7 +2125,6 @@ end
 HookRemoteAccessor(Net, "event", "Net.event")
 HookRemoteAccessor(Bridge, "remote", "Bridge.remote")
 HookRemoteAccessor(Bridge, "optionalRemote", "Bridge.optionalRemote")
-local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
 local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
 local SavedCharParts = setmetatable({}, { __mode = "k" })
 
@@ -2193,25 +2357,25 @@ local function InitCombatVisuals()
         card.Name = "ConfigCard"
         card.AnchorPoint = Vector2.new(0.5, 0)
         card.Position = UDim2.new(0.5, 0, 0, 84)
-        card.Size = UDim2.fromOffset(250, 206)
-        card.BackgroundColor3 = Color3.fromRGB(18, 21, 30)
+        card.Size = UDim2.fromOffset(260, 344)
+        card.BackgroundColor3 = Color3.fromRGB(16, 19, 28)
         card.BackgroundTransparency = 0.08
         card.BorderSizePixel = 0
         card.Visible = false
         card.Parent = sg
         Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
         local cardStroke = Instance.new("UIStroke", card)
-        cardStroke.Thickness = 1.3
+        cardStroke.Thickness = 1.2
         cardStroke.Color = Color3.fromRGB(80, 195, 255)
 
         local function MakeBtn(yPos, txt, onClick)
             local b = Instance.new("TextButton")
             b.Position = UDim2.fromOffset(12, yPos)
-            b.Size = UDim2.fromOffset(226, 28)
-            b.BackgroundColor3 = Color3.fromRGB(28, 33, 46)
+            b.Size = UDim2.fromOffset(236, 26)
+            b.BackgroundColor3 = Color3.fromRGB(26, 31, 44)
             b.BorderSizePixel = 0
             b.Font = Enum.Font.GothamBold
-            b.TextSize = 12
+            b.TextSize = 11
             b.TextColor3 = Color3.fromRGB(235, 240, 250)
             b.Text = txt
             b.Parent = card
@@ -2225,33 +2389,44 @@ local function InitCombatVisuals()
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnBone = MakeBtn(42, "", function()
-            CombatConfig.AimBone = (CombatConfig.AimBone == "Head") and "Body" or "Head"
+        local btnBone = MakeBtn(40, "", function()
+            if CombatConfig.AimBone == "Smart" then
+                CombatConfig.AimBone = "Head"
+            elseif CombatConfig.AimBone == "Head" then
+                CombatConfig.AimBone = "Body"
+            else
+                CombatConfig.AimBone = "Smart"
+            end
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnWall = MakeBtn(74, "", function()
+        local btnNoSpread = MakeBtn(70, "", function()
+            CombatConfig.NoSpreadRecoil = not CombatConfig.NoSpreadRecoil
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnWall = MakeBtn(100, "", function()
             CombatConfig.WallCheck = not CombatConfig.WallCheck
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnShowFov = MakeBtn(106, "", function()
+        local btnShowFov = MakeBtn(130, "", function()
             CombatConfig.ShowFov = not CombatConfig.ShowFov
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
 
         local fovRow = Instance.new("Frame")
-        fovRow.Position = UDim2.fromOffset(12, 138)
-        fovRow.Size = UDim2.fromOffset(226, 28)
+        fovRow.Position = UDim2.fromOffset(12, 160)
+        fovRow.Size = UDim2.fromOffset(236, 26)
         fovRow.BackgroundTransparency = 1
         fovRow.Parent = card
 
         local lblFov = Instance.new("TextLabel")
-        lblFov.Size = UDim2.fromOffset(140, 28)
+        lblFov.Size = UDim2.fromOffset(146, 26)
         lblFov.BackgroundTransparency = 1
         lblFov.Font = Enum.Font.GothamBold
-        lblFov.TextSize = 12
+        lblFov.TextSize = 11
         lblFov.TextXAlignment = Enum.TextXAlignment.Left
         lblFov.TextColor3 = Color3.fromRGB(235, 240, 250)
         lblFov.Parent = fovRow
@@ -2259,7 +2434,7 @@ local function InitCombatVisuals()
         local function MakeSmall(xOff, txt, delta)
             local sb = Instance.new("TextButton")
             sb.Position = UDim2.fromOffset(xOff, 0)
-            sb.Size = UDim2.fromOffset(38, 28)
+            sb.Size = UDim2.fromOffset(40, 26)
             sb.BackgroundColor3 = Color3.fromRGB(38, 44, 60)
             sb.BorderSizePixel = 0
             sb.Font = Enum.Font.GothamBold
@@ -2274,28 +2449,56 @@ local function InitCombatVisuals()
                 if CombatHudRefreshFn then CombatHudRefreshFn() end
             end)
         end
-        MakeSmall(144, "-", -15)
-        MakeSmall(188, "+", 15)
+        MakeSmall(150, "-", -15)
+        MakeSmall(196, "+", 15)
 
-        local btnTP = MakeBtn(170, "", function()
+        local btnEsp = MakeBtn(190, "", function()
+            CombatConfig.EspEnabled = not CombatConfig.EspEnabled
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnEspBoxes = MakeBtn(220, "", function()
+            CombatConfig.EspBoxes = not CombatConfig.EspBoxes
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnEspHealth = MakeBtn(250, "", function()
+            CombatConfig.EspHealth = not CombatConfig.EspHealth
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnEspNames = MakeBtn(280, "", function()
+            CombatConfig.EspNames = not CombatConfig.EspNames
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnTP = MakeBtn(310, "", function()
             SetThirdPerson(not ThirdPersonEnabled)
         end)
 
         CombatHudRefreshFn = function()
             if CombatHudPillLabel then
+                CombatHudPillLabel.Size = UDim2.fromOffset(390, 26)
                 CombatHudPillLabel.Text = string.format(
-                    "[K] SILENT: %s  |  FOV: %d  |  [V] TP: %s  |  [INS]",
+                    "[K] SILENT: %s  |  [L] ESP: %s  |  [V] TP: %s  |  [INS]",
                     CombatConfig.SilentAimEnabled and "ON" or "OFF",
-                    CombatConfig.FovRadius,
+                    CombatConfig.EspEnabled and "ON" or "OFF",
                     ThirdPersonEnabled and "ON" or "OFF"
                 )
             end
             btnSilent.Text = "Silent Aim [K]: " .. (CombatConfig.SilentAimEnabled and "ON" or "OFF")
             btnSilent.TextColor3 = CombatConfig.SilentAimEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
             btnBone.Text = "Target Bone: " .. tostring(CombatConfig.AimBone)
+            btnNoSpread.Text = "No-Spread / No-Recoil: " .. (CombatConfig.NoSpreadRecoil and "ON" or "OFF")
+            btnNoSpread.TextColor3 = CombatConfig.NoSpreadRecoil and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
             btnWall.Text = "Wall Check: " .. (CombatConfig.WallCheck and "ON" or "OFF")
             btnShowFov.Text = "Show FOV Circle: " .. (CombatConfig.ShowFov and "ON" or "OFF")
             lblFov.Text = "FOV Size: " .. tostring(CombatConfig.FovRadius) .. " px"
+            btnEsp.Text = "ESP [L]: " .. (CombatConfig.EspEnabled and "ON" or "OFF")
+            btnEsp.TextColor3 = CombatConfig.EspEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
+            btnEspBoxes.Text = "ESP Corner Box: " .. (CombatConfig.EspBoxes and "ON" or "OFF")
+            btnEspHealth.Text = "ESP Health Bar: " .. (CombatConfig.EspHealth and "ON" or "OFF")
+            btnEspNames.Text = "ESP Name / Dist: " .. (CombatConfig.EspNames and "ON" or "OFF")
             btnTP.Text = "Third Person [V]: " .. (ThirdPersonEnabled and "ON" or "OFF")
             btnTP.TextColor3 = ThirdPersonEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
         end
@@ -2310,11 +2513,200 @@ end
 
 InitCombatVisuals()
 
+-- Sleek, minimal Corner-Box + Slim HP + Name/Distance ESP (zero visual pollution!)
+local EspPool = {}
+local CanDraw = (type(Drawing) == "table" or type(Drawing) == "function")
+
+local function NewDrawLine(thickness, col, zIndex)
+    local l = Drawing.new("Line")
+    l.Thickness = thickness
+    l.Color = col
+    l.ZIndex = zIndex
+    l.Visible = false
+    return l
+end
+
+local function GetOrCreateEspEntry(model)
+    local entry = EspPool[model]
+    if entry then return entry end
+    entry = { outlines = {}, corners = {} }
+    if CanDraw then
+        pcall(function()
+            for i = 1, 8 do
+                entry.outlines[i] = NewDrawLine(3.0, Color3.fromRGB(8, 10, 14), 1)
+                entry.corners[i] = NewDrawLine(1.4, Color3.fromRGB(255, 76, 94), 2)
+            end
+            entry.hpBg = NewDrawLine(3.2, Color3.fromRGB(10, 12, 16), 1)
+            entry.hpFill = NewDrawLine(1.6, Color3.fromRGB(92, 242, 168), 2)
+            local txt = Drawing.new("Text")
+            txt.Size = 12
+            txt.Center = true
+            txt.Outline = true
+            txt.OutlineColor = Color3.fromRGB(8, 10, 14)
+            txt.Font = 2
+            txt.ZIndex = 3
+            txt.Visible = false
+            entry.label = txt
+        end)
+    end
+    EspPool[model] = entry
+    return entry
+end
+
+local function HideEspEntry(entry)
+    for i = 1, 8 do
+        if entry.outlines[i] then entry.outlines[i].Visible = false end
+        if entry.corners[i] then entry.corners[i].Visible = false end
+    end
+    if entry.hpBg then entry.hpBg.Visible = false end
+    if entry.hpFill then entry.hpFill.Visible = false end
+    if entry.label then entry.label.Visible = false end
+end
+
+local function DestroyEspEntry(model)
+    local entry = EspPool[model]
+    if not entry then return end
+    for i = 1, 8 do
+        if entry.outlines[i] then pcall(function() entry.outlines[i]:Remove() end) end
+        if entry.corners[i] then pcall(function() entry.corners[i]:Remove() end) end
+    end
+    if entry.hpBg then pcall(function() entry.hpBg:Remove() end) end
+    if entry.hpFill then pcall(function() entry.hpFill:Remove() end) end
+    if entry.label then pcall(function() entry.label:Remove() end) end
+    EspPool[model] = nil
+end
+
+local function SetCornerPair(entry, idx, x1, y1, x2, y2, col)
+    local ol = entry.outlines[idx]
+    local fg = entry.corners[idx]
+    if ol then
+        ol.From = Vector2.new(x1, y1)
+        ol.To = Vector2.new(x2, y2)
+        ol.Visible = true
+    end
+    if fg then
+        fg.From = Vector2.new(x1, y1)
+        fg.To = Vector2.new(x2, y2)
+        fg.Color = col
+        fg.Visible = true
+    end
+end
+
+local function StepEspVisuals(cam, myChar)
+    if not CanDraw then return end
+    if not CombatConfig.EspEnabled or not cam then
+        for model, entry in pairs(EspPool) do
+            if not model.Parent then
+                DestroyEspEntry(model)
+            else
+                HideEspEntry(entry)
+            end
+        end
+        return
+    end
+
+    local seen = {}
+    local camPos = cam.CFrame.Position
+    local ignoreList = { cam }
+    if myChar then table.insert(ignoreList, myChar) end
+
+    for _, info in ipairs(GetEnemyModels()) do
+        local model = info.model
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local hrp = model:FindFirstChild("HumanoidRootPart")
+        if hum and hum.Health > 0 and hrp and model.Parent then
+            seen[model] = true
+            local entry = GetOrCreateEspEntry(model)
+
+            local head = model:FindFirstChild("Head")
+            local topWorld = (head and head.Position + Vector3.new(0, 0.75, 0)) or (hrp.Position + Vector3.new(0, 2.3, 0))
+            local botWorld = hrp.Position - Vector3.new(0, 2.9, 0)
+            local topScreen, _ = cam:WorldToViewportPoint(topWorld)
+            local botScreen, _ = cam:WorldToViewportPoint(botWorld)
+
+            if topScreen.Z > 0.2 and botScreen.Z > 0.2 then
+                local boxH = math.max(18, math.abs(botScreen.Y - topScreen.Y))
+                local boxW = boxH * 0.56
+                local cx = (topScreen.X + botScreen.X) * 0.5
+                local left = cx - boxW * 0.5
+                local right = cx + boxW * 0.5
+                local topY = math.min(topScreen.Y, botScreen.Y)
+                local botY = topY + boxH
+
+                local checkTarget = (head and head.Position) or hrp.Position
+                local vis = IsTargetVisible(camPos, checkTarget, model, ignoreList)
+                local mainCol = vis and Color3.fromRGB(92, 242, 168) or Color3.fromRGB(255, 76, 94)
+
+                if CombatConfig.EspBoxes then
+                    local lenX = math.clamp(boxW * 0.28, 5, 16)
+                    local lenY = math.clamp(boxH * 0.22, 5, 18)
+                    -- Top-Left
+                    SetCornerPair(entry, 1, left, topY, left + lenX, topY, mainCol)
+                    SetCornerPair(entry, 2, left, topY, left, topY + lenY, mainCol)
+                    -- Top-Right
+                    SetCornerPair(entry, 3, right, topY, right - lenX, topY, mainCol)
+                    SetCornerPair(entry, 4, right, topY, right, topY + lenY, mainCol)
+                    -- Bottom-Left
+                    SetCornerPair(entry, 5, left, botY, left + lenX, botY, mainCol)
+                    SetCornerPair(entry, 6, left, botY, left, botY - lenY, mainCol)
+                    -- Bottom-Right
+                    SetCornerPair(entry, 7, right, botY, right - lenX, botY, mainCol)
+                    SetCornerPair(entry, 8, right, botY, right, botY - lenY, mainCol)
+                else
+                    for i = 1, 8 do
+                        if entry.outlines[i] then entry.outlines[i].Visible = false end
+                        if entry.corners[i] then entry.corners[i].Visible = false end
+                    end
+                end
+
+                if CombatConfig.EspHealth and entry.hpBg and entry.hpFill then
+                    local frac = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
+                    local barX = left - 5
+                    entry.hpBg.From = Vector2.new(barX, topY - 1)
+                    entry.hpBg.To = Vector2.new(barX, botY + 1)
+                    entry.hpBg.Visible = true
+                    local fillTop = botY - (boxH * frac)
+                    entry.hpFill.From = Vector2.new(barX, botY)
+                    entry.hpFill.To = Vector2.new(barX, fillTop)
+                    entry.hpFill.Color = Color3.fromHSV(frac * 0.34, 0.78, 0.96)
+                    entry.hpFill.Visible = true
+                else
+                    if entry.hpBg then entry.hpBg.Visible = false end
+                    if entry.hpFill then entry.hpFill.Visible = false end
+                end
+
+                if CombatConfig.EspNames and entry.label then
+                    local distMeters = math.floor((hrp.Position - camPos).Magnitude * 0.28 + 0.5)
+                    entry.label.Text = string.format("%s · %dm", info.name, distMeters)
+                    entry.label.Position = Vector2.new(cx, topY - 16)
+                    entry.label.Color = vis and Color3.fromRGB(245, 248, 255) or Color3.fromRGB(205, 212, 224)
+                    entry.label.Visible = true
+                elseif entry.label then
+                    entry.label.Visible = false
+                end
+            else
+                HideEspEntry(entry)
+            end
+        end
+    end
+
+    for model, entry in pairs(EspPool) do
+        if not model.Parent then
+            DestroyEspEntry(model)
+        elseif not seen[model] then
+            HideEspEntry(entry)
+        end
+    end
+end
+
 local function StepCombatFovCircle()
     local cam = workspace.CurrentCamera
+    local myChar = LocalPlayer.Character
     local show = CombatConfig.SilentAimEnabled and CombatConfig.ShowFov and cam ~= nil
     if show then
-        local aimPos = GetBestSilentAimTarget()
+        local myHead = myChar and myChar:FindFirstChild("Head")
+        local fovOrigin = (ThirdPersonEnabled and myHead and myHead.Position) or cam.CFrame.Position
+        local aimPos = GetBestSilentAimTarget(fovOrigin)
         local hasTarget = aimPos ~= nil
         local col = hasTarget and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 85, 110)
         if FovDrawing then
@@ -2335,6 +2727,7 @@ local function StepCombatFovCircle()
         if FovDrawing then FovDrawing.Visible = false end
         if FovGuiCircle then FovGuiCircle.Visible = false end
     end
+    StepEspVisuals(cam, LocalPlayer.Character)
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
@@ -2367,6 +2760,10 @@ table.insert(Connections, UserInputService.InputBegan:Connect(function(input, ga
                 CombatConfig.SilentAimEnabled = not CombatConfig.SilentAimEnabled
                 SavePersistentState()
                 if CombatHudRefreshFn then CombatHudRefreshFn() end
+            elseif input.KeyCode == Enum.KeyCode.L then
+                CombatConfig.EspEnabled = not CombatConfig.EspEnabled
+                SavePersistentState()
+                if CombatHudRefreshFn then CombatHudRefreshFn() end
             end
         end
     end
@@ -2396,6 +2793,9 @@ _G.YDX_FC_UNLOCK_CLEANUP = function()
     if FovDrawing then
         pcall(function() FovDrawing:Remove() end)
         FovDrawing = nil
+    end
+    for model in pairs(EspPool) do
+        DestroyEspEntry(model)
     end
     if CombatHudGui then
         pcall(function() CombatHudGui:Destroy() end)
