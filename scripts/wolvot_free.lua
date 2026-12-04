@@ -1556,8 +1556,7 @@ local cyclePresetByKey
     local EditAuraMod = nil
 
     local listPresets = {
-        { name = "MY SAVED PRESET", isSavedCustom = true, spec = nil },
-        { name = "CURRENT GARAGE / LIVE", spec = nil },
+        { name = "MEU CARRO (GARAGEM)", isGarage = true, spec = nil },
         {
             name = "TW FENNEC (FENIX) + BETA GOLD",
             spec = {
@@ -1714,6 +1713,7 @@ local cyclePresetByKey
         decal = 1, wheel = 1, boost = 1, trail = 1, goal = 1, demo = 1, ball = 1, hat = 1,
     }
     local skinListeners = {}
+    local ensurePresetResolved = nil
     local apiEditingTeam = nil
     local function notifySkinListeners()
         for i = #skinListeners, 1, -1 do
@@ -2878,65 +2878,14 @@ local cyclePresetByKey
         end)
         if not okReq or not ItemsMod or not LoadoutMod then return false end
 
-        -- Snapshot initial loadout (keeps the player's car exactly as it currently is!)
+        -- Snapshot initial loadout cleanly without locking/modifying the player's Garage or building laggy 1,500-item catalogs!
         local initBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or {})
         local initOrange = table.clone((type(LoadoutMod.idsFor) == "function" and LoadoutMod.idsFor("orange")) or LoadoutMod.orangeIds or initBlue)
         desiredBlue = table.clone(initBlue)
         desiredOrange = table.clone(initOrange)
         desiredSplit = LoadoutMod.split == true
-        listPresets[1].savedData = {
-            blueIds = table.clone(initBlue),
-            orangeIds = table.clone(initOrange),
-            split = desiredSplit,
-        }
 
-        -- 1. Build clean catalog lists from Items.ofKind (filtering out any unstreamed/retired 3D car or wheel art!)
-        local function buildFilteredCatalog(kind, includePaintedTW, includeGold)
-            local out = {}
-            for _, item in (ItemsMod.ofKind(kind) or {}) do
-                if type(item) == "table" and type(item.id) == "string" then
-                    local artOk = true
-                    if kind == "car" then
-                        artOk = isCarArtLoaded(item)
-                    elseif kind == "wheel" then
-                        artOk = isWheelArtLoaded(item)
-                    end
-                    if artOk then
-                        local isPainted = item.id:find("_pint_") ~= nil
-                        local isTW = item.id:find("_branco_titanio") ~= nil
-                        local isBlk = item.id:find("_preto") ~= nil
-                        local isOuro = includeGold and (item.id:find("ouro") ~= nil) or false
-                        if not isPainted or (includePaintedTW and (isTW or isBlk)) or isOuro then
-                            local suffix = isTW and " [TW]" or (isBlk and " [BLK]" or "")
-                            table.insert(out, {
-                                id = item.id,
-                                label = cleanText(item.name or item.id) .. suffix,
-                            })
-                        end
-                    end
-                end
-            end
-            return out
-        end
-
-        listCars     = buildFilteredCatalog("car", true, false)
-        listPaints   = buildFilteredCatalog("paint", false, true)
-        listFinishes = buildFilteredCatalog("finish", false, true)
-        listWheels   = buildFilteredCatalog("wheel", true, true)
-        listBoosts   = buildFilteredCatalog("boost", true, true)
-        listTrails   = buildFilteredCatalog("trail", true, true)
-        listGoals    = buildFilteredCatalog("goal", true, true)
-        listDemos    = buildFilteredCatalog("demo", true, true)
-        listBalls    = buildFilteredCatalog("ball", true, true)
-        listHats     = { { id = "", label = "NONE (NO HAT)" } }
-        for _, hEntry in buildFilteredCatalog("hat", true, true) do
-            table.insert(listHats, hEntry)
-        end
-
-        rebuildDecalList(LoadoutMod.ids and LoadoutMod.ids.car)
-
-        -- 2. Native Garage, Finishes & Inventory 100% Client-Side Unlocker
-        -- Clean hook helper that saves the original game function in env._WolvotOrigSkinFuncs and registers in `hooked` for unload()
+        -- 2. Lightweight Session-Only Preset Controller (Zero Garage Unlocker Hooks = Zero Game Lag!)
         env._WolvotOrigSkinFuncs = env._WolvotOrigSkinFuncs or setmetatable({}, { __mode = "k" })
         local origSkinFuncs = env._WolvotOrigSkinFuncs
 
@@ -3819,65 +3768,7 @@ local cyclePresetByKey
             end
         end
 
-        populateAllOwnedSets()
-
-        pcall(function()
-            -- NOTE: Do NOT override ItemsMod.isDisabledCar! Disabled cars have broken/missing 3D meshes and cause invisible cars!
-            hookSkinFn(ItemsMod, "betaLocked", function(origBeta)
-                return function(...)
-                    if alive then return false end
-                    return origBeta(...)
-                end
-            end)
-            hookSkinFn(ItemsMod, "visible", function(origVis)
-                return function(item, ownsFn, ...)
-                    if alive then
-                        if type(item) == "table" then
-                            if item.disabled == true or item.retired == true or item.held == true or item.hold == true or item.gone == true then
-                                return false
-                            end
-                            if item.kind == "car" and not isCarArtLoaded(item) then
-                                return false
-                            end
-                        end
-                        return origVis(item, function() return true end, ...)
-                    end
-                    return origVis(item, ownsFn, ...)
-                end
-            end)
-        end)
-
-        -- Unlock every Progression level/finish check in ReplicatedStorage.Shared.Progression
-        pcall(function()
-            local progSharedMod = shared:FindFirstChild("Progression")
-            if progSharedMod then
-                local ProgressionShared = require(progSharedMod)
-                if type(ProgressionShared) == "table" then
-                    for k, fn in ProgressionShared do
-                        if type(fn) == "function" then
-                            local kl = tostring(k):lower()
-                            if kl:find("unlock") or kl:find("own") or kl:find("has") or kl:find("can") or kl:find("finish") or kl:find("allow") then
-                                hookSkinFn(ProgressionShared, k, function(origFn)
-                                    return function(...)
-                                        if alive then return true end
-                                        return origFn(...)
-                                    end
-                                end)
-                            elseif kl:find("lock") then
-                                hookSkinFn(ProgressionShared, k, function(origFn)
-                                    return function(...)
-                                        if alive then return false end
-                                        return origFn(...)
-                                    end
-                                end)
-                            end
-                        end
-                    end
-                end
-            end
-        end)
-
-        -- Hook Loadout.set so server state resyncs NEVER overwrite our custom client items
+        -- Hook Loadout.set ONLY when an explicit ready-made Preset is active during this session
         pcall(function()
             hookSkinFn(LoadoutMod, "set", function(origLoadoutSet)
                 return function(pBlue, pOrange, pSplit, ...)
@@ -3893,197 +3784,6 @@ local cyclePresetByKey
                 end
             end)
         end)
-
-        if ProgressMod then
-            pcall(function()
-                hookSkinFn(ProgressMod, "owns", function(origOwns)
-                    return function(itemId, ...)
-                        if alive and itemId ~= nil then
-                            if type(itemId) == "string" and ItemsMod and type(ItemsMod.isDisabledCar) == "function" then
-                                local okD, isDis = pcall(ItemsMod.isDisabledCar, itemId)
-                                if okD and isDis == true then
-                                    return false
-                                end
-                            end
-                            return true
-                        end
-                        return origOwns(itemId, ...)
-                    end
-                end)
-                hookSkinFn(ProgressMod, "copiesOf", function(origCopies)
-                    return function(itemId, ...)
-                        if alive and itemId ~= nil then return 1 end
-                        return origCopies(itemId, ...)
-                    end
-                end)
-                hookSkinFn(ProgressMod, "isFresh", function(origFresh)
-                    return function(itemId, ...)
-                        if alive then return false end
-                        return origFresh(itemId, ...)
-                    end
-                end)
-                hookSkinFn(ProgressMod, "isFavorite", function(origIsFav)
-                    return function(itemId, ...)
-                        if alive and type(itemId) == "string" then
-                            if savedFavoritesSet[itemId] == true then return true end
-                        end
-                        return origIsFav(itemId, ...)
-                    end
-                end)
-                hookSkinFn(ProgressMod, "setFavorite", function(origSetFav)
-                    return function(itemId, onFlag, ...)
-                        if alive and type(itemId) == "string" then
-                            local isOn = onFlag == true
-                            savedFavoritesSet[itemId] = isOn and true or nil
-                            ProgressMod.favoriteSet = ProgressMod.favoriteSet or {}
-                            ProgressMod.favoriteSet[itemId] = isOn and true or nil
-                            if type(ProgressMod.state) == "table" then
-                                local favList = {}
-                                for k, v in ProgressMod.favoriteSet do
-                                    if v then table.insert(favList, k) end
-                                end
-                                ProgressMod.state.favorites = favList
-                            end
-                            updateRandomGoalBtnVisual()
-                            if type(saveCurrentPresetToFile) == "function" then
-                                pcall(saveCurrentPresetToFile, true)
-                            end
-                            return
-                        end
-                        return origSetFav(itemId, onFlag, ...)
-                    end
-                end)
-                if ProgressMod.Changed then
-                    connect(ProgressMod.Changed, function()
-                        if alive then
-                            populateAllOwnedSets()
-                            if customOverrideActive and desiredBlue then
-                                syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-                            end
-                        end
-                    end)
-                end
-
-                -- Intercept Progress.call("equip" | "teamSplit" | "presetLoad") so unowned items equip with 0 server delay and never revert!
-                hookSkinFn(ProgressMod, "call", function(origCall)
-                    return function(actionName, payload, ...)
-                        if alive and actionName == "equip" and type(payload) == "table" then
-                            customOverrideActive = true
-                            local slot = payload.slot
-                            local itemId = payload.id
-                            local team = payload.team
-                            local pairSlot = payload.pair or payload.pairSlot
-                            local b = table.clone(desiredBlue or LoadoutMod.blueIds or LoadoutMod.ids or {})
-                            local o = table.clone(desiredOrange or LoadoutMod.orangeIds or LoadoutMod.ids or {})
-                            applySlotMutation(b, o, slot, itemId, team, pairSlot)
-                            desiredBlue = b
-                            desiredOrange = o
-                            if desiredSplit == nil then desiredSplit = LoadoutMod.split end
-                            populateAllOwnedSets(false)
-                            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-                            applyingSkinNow = true
-                            runAsGameScript(function()
-                                LoadoutMod.preview = nil
-                                LoadoutMod.previewMods = nil
-                                LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
-                            end)
-                            refreshLiveMatchCars(false)
-                            syncIndicesFromCurrentLoadout()
-                            applyingSkinNow = false
-                            if type(saveCurrentPresetToFile) == "function" then
-                                pcall(saveCurrentPresetToFile, true)
-                            end
-                            notifySkinListeners()
-                            if type(broadcastMyState) == "function" then
-                                broadcastMyState(false)
-                            end
-                            return { ok = true, state = ProgressMod.state }
-                        elseif alive and actionName == "favorite" and type(payload) == "table" and type(payload.id) == "string" then
-                            local isOn = payload.on == true
-                            savedFavoritesSet[payload.id] = isOn and true or nil
-                            ProgressMod.favoriteSet = ProgressMod.favoriteSet or {}
-                            ProgressMod.favoriteSet[payload.id] = isOn and true or nil
-                            updateRandomGoalBtnVisual()
-                            if type(saveCurrentPresetToFile) == "function" then
-                                pcall(saveCurrentPresetToFile, true)
-                            end
-                            notifySkinListeners()
-                            return { ok = true, state = ProgressMod.state }
-                        elseif alive and actionName == "teamSplit" and type(payload) == "table" then
-                            customOverrideActive = true
-                            desiredSplit = payload.on == true
-                            if not desiredBlue then
-                                desiredBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or {})
-                            end
-                            if not desiredOrange then
-                                desiredOrange = table.clone(LoadoutMod.orangeIds or LoadoutMod.ids or {})
-                            end
-                            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-                            applyingSkinNow = true
-                            runAsGameScript(function()
-                                LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
-                            end)
-                            refreshLiveMatchCars(false)
-                            applyingSkinNow = false
-                            if type(saveCurrentPresetToFile) == "function" then
-                                pcall(saveCurrentPresetToFile, true)
-                            end
-                            notifySkinListeners()
-                            if type(broadcastMyState) == "function" then
-                                broadcastMyState(false)
-                            end
-                            return { ok = true, state = ProgressMod.state }
-                        end
-                        local res = origCall(actionName, payload, ...)
-                        if alive then
-                            populateAllOwnedSets(false)
-                            if customOverrideActive and desiredBlue then
-                                syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-                                applyingSkinNow = true
-                                runAsGameScript(function()
-                                    LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
-                                end)
-                                applyingSkinNow = false
-                            end
-                        end
-                        return res
-                    end
-                end)
-
-                -- Also wrap Progress.equip directly to ensure 100% instant local application
-                hookSkinFn(ProgressMod, "equip", function(origEquip)
-                    return function(slot, itemId, team, pairSlot, ...)
-                        if not alive then return origEquip(slot, itemId, team, pairSlot, ...) end
-                        customOverrideActive = true
-                        local b = table.clone(desiredBlue or LoadoutMod.blueIds or LoadoutMod.ids or {})
-                        local o = table.clone(desiredOrange or LoadoutMod.orangeIds or LoadoutMod.ids or {})
-                        applySlotMutation(b, o, slot, itemId, team, pairSlot)
-                        desiredBlue = b
-                        desiredOrange = o
-                        if desiredSplit == nil then desiredSplit = LoadoutMod.split end
-                        populateAllOwnedSets(false)
-                        syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-                        applyingSkinNow = true
-                        runAsGameScript(function()
-                            LoadoutMod.preview = nil
-                            LoadoutMod.previewMods = nil
-                            LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
-                        end)
-                        refreshLiveMatchCars(false)
-                        syncIndicesFromCurrentLoadout()
-                        applyingSkinNow = false
-                        if type(saveCurrentPresetToFile) == "function" then
-                            pcall(saveCurrentPresetToFile, true)
-                        end
-                        notifySkinListeners()
-                        if type(broadcastMyState) == "function" then
-                            broadcastMyState(false)
-                        end
-                        return { ok = true, state = ProgressMod.state }
-                    end
-                end)
-            end)
-        end
 
         local lastGoalStyleResolved = nil
         local lastGoalStyleResolvedAt = -999
@@ -4516,15 +4216,18 @@ local cyclePresetByKey
             end
         end)
 
-        -- Listen to Loadout.Changed so our drawer labels stay synced AND any direct Garage edit auto-saves!
+        -- Listen to Loadout.Changed: if user modifies their car in the normal Garage, switch back cleanly so it stays their car!
         if LoadoutMod.Changed then
             pcall(function()
                 connect(LoadoutMod.Changed, function()
                     if applyingSkinNow then return end
-                    if skinReady and LoadoutMod.preview == nil and GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
-                        if type(saveCurrentPresetToFile) == "function" then
-                            pcall(saveCurrentPresetToFile, true)
-                        end
+                    if LoadoutMod.preview == nil and GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
+                        customOverrideActive = false
+                        listIndices.preset = 1
+                        desiredBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or {})
+                        desiredOrange = table.clone((type(LoadoutMod.idsFor) == "function" and LoadoutMod.idsFor("orange")) or LoadoutMod.orangeIds or desiredBlue)
+                        desiredSplit = LoadoutMod.split == true
+                        refreshLiveMatchCars(false, true)
                     end
                     updateSkinRowLabels()
                     notifySkinListeners()
@@ -4532,7 +4235,7 @@ local cyclePresetByKey
             end)
         end
 
-        -- Pre-compute all 7 presets once at startup so pressing C or clicking PRESET is a 0-ms O(1) table lookup!
+        -- Lazy preset resolver (resolves ONLY a single preset when clicked, ZERO garage lag!)
         local function checkBluePaint(it)
             if not TeamPaintModCache or type(TeamPaintModCache.fits) ~= "function" then
                 return it.team == nil or it.team == "blue"
@@ -4549,223 +4252,60 @@ local cyclePresetByKey
             return not ok or fits
         end
 
-        for _, preset in listPresets do
-            local sp = preset.spec
-            if type(sp) == "table" and not preset.resolved then
-                local r = {}
-                r.car = findValidItem("car", sp.car, sp.carTokens, listCars) or "car_rally2"
-                local carObj = getItemObj(r.car)
-                r.carArt = carObj and carObj.art or nil
-                r.mods = type(sp.mods) == "table" and table.clone(sp.mods) or nil
+        ensurePresetResolved = function(preset)
+            local sp = type(preset) == "table" and preset.spec or nil
+            if type(sp) ~= "table" or preset.resolved then return preset and preset.resolved end
+            local r = {}
+            r.car = findValidItem("car", sp.car, sp.carTokens, nil) or "car_rally2"
+            local carObj = getItemObj(r.car)
+            r.carArt = carObj and carObj.art or nil
+            r.mods = type(sp.mods) == "table" and table.clone(sp.mods) or nil
 
-                rebuildDecalList(r.car)
-                local dummyB = { car = r.car }
-                local function checkDecalFit(it)
-                    local okFit, fits = pcall(ItemsMod.fits, it, "decal", dummyB)
-                    return not okFit or fits
-                end
-                if sp.decalTokens and sp.decalTokens[1] == "" then
-                    r.decal = ""
+            local dummyB = { car = r.car }
+            local function checkDecalFit(it)
+                local okFit, fits = pcall(ItemsMod.fits, it, "decal", dummyB)
+                return not okFit or fits
+            end
+            if sp.decalTokens and sp.decalTokens[1] == "" then
+                r.decal = ""
+            else
+                r.decal = findValidItem("decal", sp.decal, sp.decalTokens, nil, checkDecalFit) or ""
+            end
+
+            r.paintBlue    = findValidItem("paint", sp.paintBlue, sp.paintBlueTokens, nil, checkBluePaint)
+            r.accentBlue   = findValidItem("paint", sp.accentBlue, sp.accentBlueTokens, nil)
+            r.paintOrange  = findValidItem("paint", sp.paintOrange, sp.paintOrangeTokens, nil, checkOrangePaint)
+            r.accentOrange = findValidItem("paint", sp.accentOrange, sp.accentOrangeTokens, nil)
+            r.finish       = findValidItem("finish", sp.finish, { "anodizado_perola", "anodizado" }, nil)
+            r.finishAccent = findValidItem("finish", sp.finishAccent or sp.finish, { "anodizado", "metalico" }, nil)
+            r.wheel        = findValidItem("wheel", sp.wheel, sp.wheelTokens, nil)
+            r.boost        = findValidItem("boost", sp.boost, sp.boostTokens, nil)
+            r.trail        = findValidItem("trail", sp.trail, sp.trailTokens, nil)
+            r.goal         = findValidItem("goal", sp.goal, sp.goalTokens, nil)
+            r.demo         = findValidItem("demo", sp.demo, sp.demoTokens, nil)
+            r.ball         = findValidItem("ball", sp.ball, sp.ballTokens, nil)
+            if sp.hatTokens then
+                if sp.hatTokens[1] == "" then
+                    r.hat = ""
                 else
-                    r.decal = findValidItem("decal", sp.decal, sp.decalTokens, listDecals, checkDecalFit) or ""
+                    r.hat = findValidItem("hat", sp.hat, sp.hatTokens, nil) or ""
                 end
-
-                r.paintBlue    = findValidItem("paint", sp.paintBlue, sp.paintBlueTokens, listPaints, checkBluePaint)
-                r.accentBlue   = findValidItem("paint", sp.accentBlue, sp.accentBlueTokens, listPaints)
-                r.paintOrange  = findValidItem("paint", sp.paintOrange, sp.paintOrangeTokens, listPaints, checkOrangePaint)
-                r.accentOrange = findValidItem("paint", sp.accentOrange, sp.accentOrangeTokens, listPaints)
-                r.finish       = findValidItem("finish", sp.finish, { "anodizado_perola", "anodizado" }, listFinishes)
-                r.finishAccent = findValidItem("finish", sp.finishAccent or sp.finish, { "anodizado", "metalico" }, listFinishes)
-                r.wheel        = findValidItem("wheel", sp.wheel, sp.wheelTokens, listWheels)
-                r.boost        = findValidItem("boost", sp.boost, sp.boostTokens, listBoosts)
-                r.trail        = findValidItem("trail", sp.trail, sp.trailTokens, listTrails)
-                r.goal         = findValidItem("goal", sp.goal, sp.goalTokens, listGoals)
-                r.demo         = findValidItem("demo", sp.demo, sp.demoTokens, listDemos)
-                r.ball         = findValidItem("ball", sp.ball, sp.ballTokens, listBalls)
-                if sp.hatTokens then
-                    if sp.hatTokens[1] == "" then
-                        r.hat = ""
-                    else
-                        r.hat = findValidItem("hat", sp.hat, sp.hatTokens, nil) or ""
-                    end
-                end
-                preset.resolved = r
             end
+            preset.resolved = r
+            return r
         end
 
-        -- Load user's saved custom preset from wolvot_saved_preset.json if it exists; otherwise keep their current car as-is!
-        local function cleanLoadoutTable(tbl)
-            local out = {}
-            if type(tbl) == "table" then
-                for k, v in tbl do
-                    if type(k) == "string" and (type(v) == "string" or type(v) == "number" or type(v) == "boolean") then
-                        out[k] = v
-                    end
-                end
-            end
-            return out
-        end
-
-        -- Sync any existing favorites from ProgressMod.favoriteSet
-        if ProgressMod and type(ProgressMod.favoriteSet) == "table" then
-            for k, v in ProgressMod.favoriteSet do
-                if v == true and type(k) == "string" then
-                    savedFavoritesSet[k] = true
-                end
-            end
-        end
-
-        local hasSavedFile = false
-        pcall(function()
-            if type(isfile) == "function" and type(readfile) == "function" and isfile(SAVED_PRESET_FILE) then
-                local rawJson = readfile(SAVED_PRESET_FILE)
-                if type(rawJson) == "string" and #rawJson > 2 then
-                    local decoded = HttpService:JSONDecode(rawJson)
-                    if type(decoded) == "table" then
-                        if type(decoded.randomGoal) == "boolean" then
-                            randomGoalEnabled = decoded.randomGoal
-                        end
-                        if type(decoded.favorites) == "table" then
-                            for k, v in decoded.favorites do
-                                if type(k) == "number" and type(v) == "string" then
-                                    savedFavoritesSet[v] = true
-                                elseif type(k) == "string" and v == true then
-                                    savedFavoritesSet[k] = true
-                                end
-                            end
-                        end
-                        if ProgressMod then
-                            ProgressMod.favoriteSet = ProgressMod.favoriteSet or {}
-                            for favId, isFav in savedFavoritesSet do
-                                if isFav then
-                                    ProgressMod.favoriteSet[favId] = true
-                                end
-                            end
-                        end
-                        local sBlue = cleanLoadoutTable(decoded.blueIds or decoded.ids)
-                        local sOrange = cleanLoadoutTable(decoded.orangeIds or decoded.blueIds or decoded.ids)
-                        if next(sBlue) ~= nil then
-                            -- Repair any legacy preset where paintOrange/accentOrange was accidentally set to team-restricted paint_preto ("blue" only)
-                            for _, oSlot in { "paintOrange", "accentOrange" } do
-                                local val = sBlue[oSlot] or sOrange[oSlot]
-                                if type(val) == "string" and val ~= "" then
-                                    local pIt = getItemObj(val)
-                                    if oSlot == "paintOrange" and pIt and TeamPaintModCache and type(TeamPaintModCache.fits) == "function" then
-                                        local okF, fits = pcall(TeamPaintModCache.fits, pIt.team, "paintOrange")
-                                        if okF and not fits then
-                                            val = (ItemsMod and ItemsMod.DEFAULT_LOADOUT and ItemsMod.DEFAULT_LOADOUT.paintOrange) or "paint_laranja"
-                                        end
-                                    end
-                                    sBlue[oSlot] = val
-                                    sOrange[oSlot] = val
-                                end
-                            end
-                            if decoded.split ~= true then
-                                -- When split is false, sync non-color slots to sOrange so both teams wear the exact same saved car/wheels/decal/goal
-                                local mergedOrange = table.clone(sBlue)
-                                sOrange = mergedOrange
-                            end
-                            listPresets[1].savedData = {
-                                blueIds = table.clone(sBlue),
-                                orangeIds = table.clone(sOrange),
-                                split = decoded.split == true,
-                            }
-                            desiredBlue = table.clone(sBlue)
-                            desiredOrange = table.clone(sOrange)
-                            desiredSplit = decoded.split == true
-                            hasSavedFile = true
-                        end
-                    end
-                end
-            end
-        end)
-
+        -- Start cleanly on user's real garage (never forces a saved preset from disk!)
         skinReady = true
-        if hasSavedFile then
-            listIndices.preset = 1
-            customOverrideActive = true
-            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-            applyingSkinNow = true
-            runAsGameScript(function()
-                LoadoutMod.preview = nil
-                LoadoutMod.previewMods = nil
-                LoadoutMod.set(desiredBlue, desiredOrange, desiredSplit)
-            end)
-            refreshLiveMatchCars(false, true)
-            applyingSkinNow = false
-        else
-            listIndices.preset = 1
-            -- Keep the player's current car active and protected so unlocked items don't get wiped by server resyncs
-            customOverrideActive = true
-            syncProgressStateLoadout(desiredBlue, desiredOrange, desiredSplit)
-        end
+        listIndices.preset = 1
+        customOverrideActive = false
         syncIndicesFromCurrentLoadout()
         return true
     end
 
-    saveCurrentPresetToFile = function(silentMode)
-        if not initTurboSkinSystem() then return false end
-        local curBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or desiredBlue or {})
-        local curSplit = LoadoutMod.split == true
-        local curOrange
-        if curSplit then
-            curOrange = table.clone((type(LoadoutMod.idsFor) == "function" and LoadoutMod.idsFor("orange")) or LoadoutMod.orangeIds or desiredOrange or curBlue)
-        else
-            curOrange = table.clone(curBlue)
-        end
-        desiredBlue = table.clone(curBlue)
-        desiredOrange = table.clone(curOrange)
-        desiredSplit = curSplit
-        customOverrideActive = true
-
-        listPresets[1].savedData = {
-            blueIds = table.clone(curBlue),
-            orangeIds = table.clone(curOrange),
-            split = curSplit,
-        }
-        if not silentMode then
-            listIndices.preset = 1
-        end
-
-        local favList = {}
-        if ProgressMod and type(ProgressMod.favoriteSet) == "table" then
-            for k, v in ProgressMod.favoriteSet do
-                if v == true and type(k) == "string" then
-                    savedFavoritesSet[k] = true
-                end
-            end
-        end
-        for k, v in savedFavoritesSet do
-            if v == true and type(k) == "string" then
-                table.insert(favList, k)
-            end
-        end
-        table.sort(favList)
-
-        local okSave = false
-        pcall(function()
-            if type(writefile) == "function" then
-                local payload = {
-                    version = 1,
-                    savedAt = os.time(),
-                    team = LoadoutMod.team,
-                    split = curSplit,
-                    randomGoal = randomGoalEnabled,
-                    favorites = favList,
-                    ids = curBlue,
-                    blueIds = curBlue,
-                    orangeIds = curOrange,
-                }
-                writefile(SAVED_PRESET_FILE, HttpService:JSONEncode(payload))
-                okSave = true
-            end
-        end)
-
-        updateSkinRowLabels()
-        if not silentMode then
-            status((enabled and "ON" or "OFF") .. (okSave and " | Saved custom preset to file!" or " | Saved preset in session!"))
-        end
-        return okSave
+    saveCurrentPresetToFile = function(_silentMode)
+        -- Disabled by request: chosen presets are NOT saved to file so user's modified garage car is never overwritten
+        return false
     end
 
     local function cycleIndex(cur, total, dir)
@@ -4773,37 +4313,35 @@ local cyclePresetByKey
         return ((cur - 1 + dir) % total) + 1
     end
 
-    local function onPresetStep(dir)
-        if not initTurboSkinSystem() then return end
-        listIndices.preset = cycleIndex(listIndices.preset, #listPresets, dir)
+    local function applyPresetByIndex(idx)
+        if not initTurboSkinSystem() then return false end
+        listIndices.preset = math.clamp(tonumber(idx) or 1, 1, #listPresets)
         local preset = listPresets[listIndices.preset]
-        if preset and preset.isSavedCustom and type(preset.savedData) == "table" then
-            local sd = preset.savedData
-            desiredSplit = sd.split == true
-            applyLoadoutInstant(function(b, o)
-                table.clear(b)
-                table.clear(o)
-                for k, v in (sd.blueIds or {}) do b[k] = v end
-                for k, v in (sd.orangeIds or sd.blueIds or {}) do o[k] = v end
-                rebuildDecalList(b.car)
-            end, true)
-            syncIndicesFromCurrentLoadout()
-            status((enabled and "ON" or "OFF") .. " | Preset [C]: " .. tostring(preset.name))
-            return
-        end
-        if not preset or not preset.resolved then
-            customOverrideActive = true
-            desiredBlue = table.clone(LoadoutMod.blueIds or LoadoutMod.ids or {})
-            desiredOrange = table.clone((type(LoadoutMod.idsFor) == "function" and LoadoutMod.idsFor("orange")) or LoadoutMod.orangeIds or desiredBlue)
-            desiredSplit = LoadoutMod.split == true
+        if not preset or preset.isGarage or not preset.spec then
+            customOverrideActive = false
+            applyingSkinNow = true
+            local liveBlue = table.clone((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.loadout) or LoadoutMod.blueIds or LoadoutMod.ids or {})
+            local liveOrange = table.clone((ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.loadoutOrange) or LoadoutMod.orangeIds or liveBlue)
+            local liveSplit = (ProgressMod and type(ProgressMod.state) == "table" and ProgressMod.state.teamSplit ~= nil) and (ProgressMod.state.teamSplit == true) or (LoadoutMod.split == true)
+            desiredBlue = table.clone(liveBlue)
+            desiredOrange = table.clone(liveOrange)
+            desiredSplit = liveSplit
+            runAsGameScript(function()
+                LoadoutMod.preview = nil
+                LoadoutMod.previewMods = nil
+                LoadoutMod.set(liveBlue, liveOrange, liveSplit)
+            end)
+            refreshLiveMatchCars(false, true)
+            applyingSkinNow = false
             updateSkinRowLabels()
-            status((enabled and "ON" or "OFF") .. " | Preset [C]: CURRENT GARAGE / LIVE")
-            return
+            notifySkinListeners()
+            status((enabled and "ON" or "OFF") .. " | Meu Carro (Garagem)")
+            return true
         end
-        local r = preset.resolved
+        local r = preset.resolved or (ensurePresetResolved and ensurePresetResolved(preset))
+        if not r then return false end
         applyLoadoutInstant(function(b, o)
             if r.car then b.car, o.car = r.car, r.car end
-            rebuildDecalList(b.car)
             if r.paintBlue then b.paintBlue, o.paintBlue = r.paintBlue, r.paintBlue end
             if r.accentBlue then b.accentBlue, o.accentBlue = r.accentBlue, r.accentBlue end
             if r.paintOrange then b.paintOrange, o.paintOrange = r.paintOrange, r.paintOrange end
@@ -4819,8 +4357,13 @@ local cyclePresetByKey
             if r.ball then b.ball, o.ball = r.ball, r.ball end
             if r.hat ~= nil then b.hat, o.hat = r.hat, r.hat end
         end, true)
-        syncIndicesFromCurrentLoadout()
-        status((enabled and "ON" or "OFF") .. " | Preset [C]: " .. tostring(preset.name))
+        status((enabled and "ON" or "OFF") .. " | Preset: " .. tostring(preset.name))
+        return true
+    end
+
+    local function onPresetStep(dir)
+        if not initTurboSkinSystem() then return end
+        applyPresetByIndex(cycleIndex(listIndices.preset, #listPresets, dir))
     end
 
     cyclePresetByKey = function(dir)
@@ -5331,89 +4874,22 @@ local cyclePresetByKey
             isReady = function()
                 return alive and initTurboSkinSystem() == true
             end,
-            getCategories = function()
-                return CATEGORIES_DEF
-            end,
-            getCatalog = function(catKey)
-                return catalogFor(catKey)
-            end,
-            getEquippedId = function(catKey)
-                return equippedIdFor(catKey)
-            end,
-            getEquippedLabel = function(catKey)
-                return readableLabelForId(catKey, equippedIdFor(catKey))
-            end,
-            equipItem = function(catKey, itemId)
-                return equipByCategory(catKey, itemId)
-            end,
-            stepCategory = function(catKey, dir)
-                local list = catalogFor(catKey)
-                if #list == 0 then return false end
-                local curId = equippedIdFor(catKey)
-                local curIdx = 1
-                for i, entry in ipairs(list) do
-                    if entry.id == curId then curIdx = i; break end
+            getPresets = function()
+                local out = {}
+                for i, p in ipairs(listPresets) do
+                    table.insert(out, {
+                        index = i,
+                        name = p.name,
+                        isGarage = p.isGarage == true,
+                    })
                 end
-                local nextIdx = cycleIndex(curIdx, #list, dir or 1)
-                return equipByCategory(catKey, list[nextIdx].id)
+                return out
             end,
-            getTeam = function()
-                return currentEditTeam()
+            getActivePresetIndex = function()
+                return listIndices.preset or 1
             end,
-            setTeam = function(nextTeam)
-                local t = (nextTeam == "orange") and "orange" or "blue"
-                apiEditingTeam = t
-                if LoadoutMod then
-                    runAsGameScript(function()
-                        if type(LoadoutMod.setTeam) == "function" then
-                            pcall(LoadoutMod.setTeam, t)
-                        else
-                            LoadoutMod.team = t
-                        end
-                        if GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
-                            local g = GarageMod.live
-                            if type(g._sync) == "function" then g:_sync() end
-                        end
-                    end)
-                end
-                notifySkinListeners()
-                return t
-            end,
-            isRandomGoal = function()
-                initTurboSkinSystem()
-                return randomGoalEnabled == true
-            end,
-            getHeartedCount = function()
-                initTurboSkinSystem()
-                return #getHeartedGoalItems()
-            end,
-            setRandomGoal = function(onFlag)
-                if not initTurboSkinSystem() then return false end
-                randomGoalEnabled = (onFlag == true)
-                if randomGoalEnabled then
-                    rollNextRandomGoalStyle()
-                end
-                updateRandomGoalBtnVisual()
-                if type(saveCurrentPresetToFile) == "function" then
-                    pcall(saveCurrentPresetToFile, true)
-                end
-                notifySkinListeners()
-                if type(broadcastMyState) == "function" then
-                    broadcastMyState(true)
-                end
-                return randomGoalEnabled
-            end,
-            refreshCar = function()
-                if not initTurboSkinSystem() then return false end
-                populateAllOwnedSets(true)
-                lastAppliedLookByView = setmetatable({}, { __mode = "k" })
-                lastAppliedPeerLookByView = setmetatable({}, { __mode = "k" })
-                applyLoadoutInstant(function() end, true)
-                refreshLiveMatchCars(true, true)
-                if type(broadcastMyState) == "function" then
-                    broadcastMyState(true)
-                end
-                return true
+            applyPreset = function(idx)
+                return applyPresetByIndex(idx)
             end,
             subscribe = function(fn)
                 if type(fn) == "function" then
@@ -7741,6 +7217,10 @@ task.spawn(function()
                         end
                     end
 
+                    if env.PrimeHybridIdleWolvot then
+                        if job then job = nil; activeJobTick = nil end
+                        return
+                    end
                     if not job and frameData.tick >= nextTick then
                         lastObsBallVel = frameData.ball.vel
                         -- Pure 100.000% unmodified world geometry in Observation.build (never distorts walls, pads, or goalposts!)
