@@ -1,4 +1,4 @@
-﻿--!native
+--!native
 --!optimize 2
 -- Wolvot Free local Luau policy. Blox League and Turbo Soccer adapters.
 -- [YDX Execution Telemetry - Non-Duplicating when loaded via Universal Loader]
