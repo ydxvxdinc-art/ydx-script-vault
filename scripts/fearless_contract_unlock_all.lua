@@ -2390,14 +2390,13 @@ local function FindClearRageOrigin(shotOrigin, aimPos, targetModel, ignoreList)
         right = right.Unit
     end
 
-    -- 1. Try nearby corner / vertical peek within 6.5 studs (satisfies strict distance-clamped servers)
+    -- Try tight corner / head-height peek within safe server tolerance (never teleport origin across the map)
     local peekOffsets = {
-        Vector3.new(0, 4.5, 0),
-        right * 5.5,
-        -right * 5.5,
-        right * 5.5 + Vector3.new(0, 3, 0),
-        -right * 5.5 + Vector3.new(0, 3, 0),
-        dir * math.min(6.5, dist * 0.5),
+        right * 4.2,
+        -right * 4.2,
+        Vector3.new(0, 2.5, 0),
+        right * 4.2 + Vector3.new(0, 2.0, 0),
+        -right * 4.2 + Vector3.new(0, 2.0, 0),
     }
     for _, off in ipairs(peekOffsets) do
         local peekPos = shotOrigin + off
@@ -2406,21 +2405,8 @@ local function FindClearRageOrigin(shotOrigin, aimPos, targetModel, ignoreList)
         end
     end
 
-    -- 2. Full Rage wallbang: shoot cleanly from unobstructed space right in front of the target inside FOV
-    local probeDirs = {
-        -dir,
-        Vector3.new(0, 1, 0),
-        right,
-        -right,
-        dir,
-    }
-    for _, pd in ipairs(probeDirs) do
-        local cand = aimPos + pd * 1.25
-        if IsRayClear(cand, aimPos, targetModel, ignoreList) then
-            return cand
-        end
-    end
-    return aimPos - dir * 1.0
+    -- Keep genuine shotOrigin so server-supported wallbangs (crates/doors/thin walls) aren't dropped by origin distance anti-cheat
+    return shotOrigin
 end
 
 local function GetEnemyModels()
@@ -2517,7 +2503,7 @@ local function RotateVectorToward(vec, fromDir, toDir)
 end
 
 local function SolveNoSpreadRecoilDir(desiredDir, payload)
-    if not CombatConfig.NoSpreadRecoil then return desiredDir end
+    if not CombatConfig.NoSpreadRecoil and not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then return desiredDir end
     if not (Spread and Recoil and ShotDirection and LastPredictInfo and (os.clock() - LastPredictInfo.at) < 0.2) then
         return desiredDir
     end
