@@ -1112,6 +1112,7 @@ end
 -- ============================================================
 -- 7. SYNC ATTRIBUTES, CONTROLLERS & FIRST-PERSON VIEWMODEL
 -- ============================================================
+local ThirdPersonEnabled = false
 local ActiveFirstPersonBuddy = nil
 local ActiveFirstPersonBuddyModel = nil
 local ActiveFirstPersonBuddyKey = nil
@@ -1143,6 +1144,194 @@ local function GetCurrentWieldedWeaponId()
         end
     end
     return "Knife"
+end
+
+local function DestroyActiveFirstPersonBuddy()
+    if ActiveFirstPersonBuddy then
+        if type(ActiveFirstPersonBuddy.destroy) == "function" then
+            pcall(ActiveFirstPersonBuddy.destroy)
+        elseif typeof(ActiveFirstPersonBuddy.model) == "Instance" then
+            pcall(function() ActiveFirstPersonBuddy.model:Destroy() end)
+        end
+    end
+    ActiveFirstPersonBuddy = nil
+    ActiveFirstPersonBuddyModel = nil
+    ActiveFirstPersonBuddyKey = nil
+end
+
+local function FindActiveViewmodelInCamera(cam)
+    if not cam then return nil end
+    for _, child in ipairs(cam:GetChildren()) do
+        if child:GetAttribute("YDX_FC_Buddy") ~= true then
+            if child:IsA("Model") then
+                local n = string.lower(child.Name)
+                if not string.find(n, "charm") and not string.find(n, "buddy") then
+                    return child
+                end
+            elseif child:IsA("BasePart") and child.Name == "HeldWeapon" then
+                return child
+            end
+        end
+    end
+    return nil
+end
+
+local function HasNativeBuddyModel(vmObj)
+    if not vmObj then return false end
+    for _, desc in ipairs(vmObj:GetDescendants()) do
+        if desc:IsA("Model") and desc:GetAttribute("YDX_FC_Buddy") ~= true then
+            local n = desc.Name
+            if AllBuddiesOwnedMap[n] or string.sub(n, 1, 6) == "Charm_" then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function ResolveGunPivotForBuddy(vmObj, cam)
+    local camCF = cam.CFrame
+    local camPos = camCF.Position
+    if vmObj:IsA("BasePart") then
+        return vmObj.CFrame
+    end
+
+    -- 1. Check explicit charm/buddy socket attachment/bone first
+    for _, desc in ipairs(vmObj:GetDescendants()) do
+        if desc:GetAttribute("YDX_FC_Buddy") ~= true then
+            local dl = string.lower(desc.Name)
+            if (desc:IsA("Attachment") or desc:IsA("Bone")) and (string.find(dl, "charm") or string.find(dl, "buddy")) then
+                local pos = desc:IsA("Bone") and desc.TransformedWorldCFrame.Position or desc.WorldCFrame.Position
+                if (pos - camPos).Magnitude < 10 then
+                    return CFrame.new(pos) * camCF.Rotation
+                end
+            end
+        end
+    end
+
+    -- 2. Check weapon sub-model (non-arms)
+    local gunSub = nil
+    for _, child in ipairs(vmObj:GetChildren()) do
+        if child:IsA("Model") and child:GetAttribute("YDX_FC_Buddy") ~= true then
+            local nl = string.lower(child.Name)
+            if not string.find(nl, "arm") and not string.find(nl, "hand") and not string.find(nl, "glove")
+                and not string.find(nl, "sleeve") and not string.find(nl, "charm") and not string.find(nl, "buddy")
+                and not AllBuddiesOwnedMap[child.Name] then
+                gunSub = child
+                break
+            end
+        end
+    end
+
+    if gunSub then
+        local subPivot = gunSub:GetPivot()
+        if (subPivot.Position - camPos).Magnitude > 0.35 and (subPivot.Position - camPos).Magnitude < 10 then
+            return subPivot
+        end
+        -- Skinned mesh fallback: use gun bones / bounding box
+        local muzzlePos, bodyPos = nil, nil
+        for _, desc in ipairs(gunSub:GetDescendants()) do
+            if desc:IsA("Bone") then
+                local bl = string.lower(desc.Name)
+                local bPos = desc.TransformedWorldCFrame.Position
+                if (bPos - camPos).Magnitude > 0.25 and (bPos - camPos).Magnitude < 10 then
+                    if string.find(bl, "receiver") or string.find(bl, "body") or string.find(bl, "main") or string.find(bl, "rear") or string.find(bl, "root") then
+                        bodyPos = bodyPos or bPos
+                    elseif string.find(bl, "muzzle") or string.find(bl, "frontsight") then
+                        muzzlePos = muzzlePos or bPos
+                    end
+                end
+            end
+        end
+        if bodyPos then
+            return CFrame.new(bodyPos) * camCF.Rotation
+        elseif muzzlePos then
+            return CFrame.new(muzzlePos - camCF.LookVector * 0.75) * camCF.Rotation
+        end
+        local bbCF = gunSub:GetBoundingBox()
+        if (bbCF.Position - camPos).Magnitude > 0.25 and (bbCF.Position - camPos).Magnitude < 10 then
+            return CFrame.new(bbCF.Position) * camCF.Rotation
+        end
+    end
+
+    -- 3. Arms socket bone (R_WeaponPoint) fallback
+    for _, desc in ipairs(vmObj:GetDescendants()) do
+        if desc:IsA("Bone") and desc.Name == "R_WeaponPoint" then
+            local wp = desc.TransformedWorldCFrame.Position
+            if (wp - camPos).Magnitude > 0.25 and (wp - camPos).Magnitude < 10 then
+                return CFrame.new(wp + camCF.LookVector * 0.32 + camCF.UpVector * 0.05) * camCF.Rotation
+            end
+        end
+    end
+
+    -- 4. Model pivot fallback (for non-imported WeaponModels fallback)
+    local vmPivot = vmObj:GetPivot()
+    if (vmPivot.Position - camPos).Magnitude > 0.35 and (vmPivot.Position - camPos).Magnitude < 10 then
+        return vmPivot
+    end
+    return camCF * CFrame.new(0.45, -0.35, -1.6)
+end
+
+local function StepFirstPersonBuddy(cam, myChar)
+    local nowClock = os.clock()
+    local dt = math.clamp(nowClock - LastBuddyStepAt, 0.004, 0.05)
+    LastBuddyStepAt = nowClock
+
+    if ThirdPersonEnabled or not cam or not myChar or not BuddyView or type(BuddyView.attach) ~= "function" then
+        if ActiveFirstPersonBuddy and ActiveFirstPersonBuddy.model and ThirdPersonEnabled then
+            -- Hide in 3rd person; ApplyThirdPersonStep handles CurrentCamera parts, or destroy cleanly
+            DestroyActiveFirstPersonBuddy()
+        elseif ActiveFirstPersonBuddy and (not cam or not myChar) then
+            DestroyActiveFirstPersonBuddy()
+        end
+        return
+    end
+
+    local hum = myChar:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then
+        if ActiveFirstPersonBuddy then
+            DestroyActiveFirstPersonBuddy()
+        end
+        return
+    end
+
+    local vmObj = FindActiveViewmodelInCamera(cam)
+    local wepId = GetCurrentWieldedWeaponId()
+    local buddyId = PersistentState.EquippedBuddies[wepId]
+    local isExcluded = GunBuddies and GunBuddies.EXCLUDED_WEAPONS and GunBuddies.EXCLUDED_WEAPONS[wepId]
+
+    if not vmObj or type(buddyId) ~= "string" or buddyId == "" or isExcluded or HasNativeBuddyModel(vmObj) then
+        if ActiveFirstPersonBuddy then
+            DestroyActiveFirstPersonBuddy()
+        end
+        return
+    end
+
+    local desiredKey = tostring(vmObj) .. "|" .. tostring(wepId) .. "|" .. tostring(buddyId)
+    if desiredKey ~= ActiveFirstPersonBuddyKey or not ActiveFirstPersonBuddy or not ActiveFirstPersonBuddy.model or not ActiveFirstPersonBuddy.model.Parent then
+        DestroyActiveFirstPersonBuddy()
+        for _, child in ipairs(vmObj:GetChildren()) do
+            if child:GetAttribute("YDX_FC_Buddy") == true then
+                pcall(function() child:Destroy() end)
+            end
+        end
+        local ok, attached = pcall(BuddyView.attach, vmObj, wepId, buddyId, true)
+        if ok and type(attached) == "table" and typeof(attached.model) == "Instance" then
+            pcall(function()
+                attached.model:SetAttribute("YDX_FC_Buddy", true)
+            end)
+            ActiveFirstPersonBuddy = attached
+            ActiveFirstPersonBuddyModel = vmObj
+            ActiveFirstPersonBuddyKey = desiredKey
+        end
+    end
+
+    if ActiveFirstPersonBuddy and type(ActiveFirstPersonBuddy.step) == "function" then
+        local gunPivot = ResolveGunPivotForBuddy(vmObj, cam)
+        local hrp = myChar:FindFirstChild("HumanoidRootPart")
+        local vel = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
+        pcall(ActiveFirstPersonBuddy.step, dt, gunPivot, vel)
+    end
 end
 
 local function SyncPlayerAndCharacterAttributes()
@@ -1265,6 +1454,7 @@ local function PatchClientControllers()
             if type(weaponId) == "string" and type(buddyId) == "string" then
                 PersistentState.EquippedBuddies[weaponId] = buddyId
                 SavePersistentState()
+                ActiveFirstPersonBuddyKey = nil
                 SyncPlayerAndCharacterAttributes()
                 if BuddyView.Changed and type(BuddyView.Changed.Fire) == "function" then
                     BuddyView.Changed:Fire(BuildUnlockedBuddyState())
@@ -1275,6 +1465,7 @@ local function PatchClientControllers()
             if type(weaponId) == "string" then
                 PersistentState.EquippedBuddies[weaponId] = nil
                 SavePersistentState()
+                ActiveFirstPersonBuddyKey = nil
                 SyncPlayerAndCharacterAttributes()
                 if BuddyView.Changed and type(BuddyView.Changed.Fire) == "function" then
                     BuddyView.Changed:Fire(BuildUnlockedBuddyState())
@@ -1630,6 +1821,7 @@ RegisterCosmeticHandler("BuddyAction", function(data)
         if data.op == "equip" and type(data.weaponId) == "string" and type(data.buddyId) == "string" then
             PersistentState.EquippedBuddies[data.weaponId] = data.buddyId
             SavePersistentState()
+            ActiveFirstPersonBuddyKey = nil
             task.defer(function()
                 SyncPlayerAndCharacterAttributes()
                 FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
@@ -1641,6 +1833,7 @@ RegisterCosmeticHandler("BuddyAction", function(data)
         elseif data.op == "unequip" and type(data.weaponId) == "string" then
             PersistentState.EquippedBuddies[data.weaponId] = nil
             SavePersistentState()
+            ActiveFirstPersonBuddyKey = nil
             task.defer(function()
                 SyncPlayerAndCharacterAttributes()
                 FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
@@ -1792,7 +1985,6 @@ table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
     ForceRefreshInMatchWeapons()
 end))
 
-local ThirdPersonEnabled = false
 local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
 local CombatConfig = PersistentState.Combat
 local SetThirdPerson
@@ -2801,6 +2993,7 @@ local function StepCombatFovCircle()
         if FovGuiCircle then FovGuiCircle.Visible = false end
     end
     StepEspVisuals(cam, LocalPlayer.Character)
+    StepFirstPersonBuddy(cam, LocalPlayer.Character)
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
@@ -2860,6 +3053,7 @@ end)
 
 _G.YDX_FC_UNLOCK_CLEANUP = function()
     pcall(task.cancel, SyncThread)
+    DestroyActiveFirstPersonBuddy()
     SetThirdPerson(false)
     pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
     RestoreViewmodelParts()
