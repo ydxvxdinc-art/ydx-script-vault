@@ -48,6 +48,7 @@ local PersistentState = {
     SelectedAgent = nil,
     Combat = {
         SilentAimEnabled = true,
+        RageMode = false,
         FovRadius = 140,
         ShowFov = true,
         WallCheck = true,
@@ -129,7 +130,7 @@ local function LoadPersistentState()
                         if decoded.Combat.AimBone == "Smart" or decoded.Combat.AimBone == "Head" or decoded.Combat.AimBone == "Body" then
                             PersistentState.Combat.AimBone = decoded.Combat.AimBone
                         end
-                        for _, bk in ipairs({ "NoSpreadRecoil", "EspEnabled", "EspBoxes", "EspHealth", "EspNames", "EspChams", "BhopEnabled" }) do
+                        for _, bk in ipairs({ "RageMode", "NoSpreadRecoil", "EspEnabled", "EspBoxes", "EspHealth", "EspNames", "EspChams", "BhopEnabled" }) do
                             if type(decoded.Combat[bk]) == "boolean" then
                                 PersistentState.Combat[bk] = decoded.Combat[bk]
                             end
@@ -1258,17 +1259,78 @@ local function DestroyActiveFirstPersonBuddy()
     ActiveFirstPersonBuddyKey = nil
 end
 
+local function IsArmOrExcludedPart(inst)
+    local cur = inst
+    while cur and cur ~= workspace and cur ~= workspace.CurrentCamera do
+        local nl = string.lower(cur.Name)
+        if string.find(nl, "arm") or string.find(nl, "hand") or string.find(nl, "glove")
+            or string.find(nl, "sleeve") or string.find(nl, "charm") or string.find(nl, "buddy") then
+            return true
+        end
+        if cur:GetAttribute("YDX_FC_Buddy") == true or AllBuddiesOwnedMap[cur.Name] then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+local function CollectVisibleGunInfo(vmObj, camPos)
+    local visibleParts = {}
+    local gunSub = nil
+    for _, child in ipairs(vmObj:GetChildren()) do
+        if child:IsA("Model") and child:GetAttribute("YDX_FC_Buddy") ~= true then
+            local nl = string.lower(child.Name)
+            if not string.find(nl, "arm") and not string.find(nl, "hand") and not string.find(nl, "glove")
+                and not string.find(nl, "sleeve") and not string.find(nl, "charm") and not string.find(nl, "buddy")
+                and not string.find(nl, "ability") and not string.find(nl, "spike")
+                and not AllBuddiesOwnedMap[child.Name] then
+                gunSub = child
+                break
+            end
+        end
+    end
+
+    local scanRoot = gunSub or vmObj
+    for _, desc in ipairs(scanRoot:GetDescendants()) do
+        if desc:IsA("BasePart") and (gunSub or not IsArmOrExcludedPart(desc)) then
+            if desc.Transparency < 0.85 and desc.LocalTransparencyModifier < 0.85 then
+                local dist = (desc.Position - camPos).Magnitude
+                if dist > 0.05 and dist < 8 then
+                    table.insert(visibleParts, desc)
+                end
+            end
+        end
+    end
+    if #visibleParts == 0 and vmObj:IsA("BasePart") and vmObj.Transparency < 0.85 and vmObj.LocalTransparencyModifier < 0.85 then
+        local dist = (vmObj.Position - camPos).Magnitude
+        if dist > 0.05 and dist < 8 then
+            table.insert(visibleParts, vmObj)
+        end
+    end
+    return gunSub, visibleParts
+end
+
 local function FindActiveViewmodelInCamera(cam)
     if not cam then return nil end
+    local camPos = cam.CFrame.Position
     for _, child in ipairs(cam:GetChildren()) do
         if child:GetAttribute("YDX_FC_Buddy") ~= true then
+            local n = string.lower(child.Name)
             if child:IsA("Model") then
-                local n = string.lower(child.Name)
-                if not string.find(n, "charm") and not string.find(n, "buddy") then
-                    return child
+                if not string.find(n, "charm") and not string.find(n, "buddy")
+                    and not string.find(n, "ability") and not string.find(n, "spike")
+                    and not string.find(n, "knife") and not string.find(n, "bladestorm")
+                    and not string.find(n, "overdrive") then
+                    local _, visibleParts = CollectVisibleGunInfo(child, camPos)
+                    if #visibleParts > 0 then
+                        return child
+                    end
                 end
             elseif child:IsA("BasePart") and child.Name == "HeldWeapon" then
-                return child
+                if child.Transparency < 0.85 and child.LocalTransparencyModifier < 0.85 and (child.Position - camPos).Magnitude < 8 then
+                    return child
+                end
             end
         end
     end
@@ -1288,87 +1350,116 @@ local function HasNativeBuddyModel(vmObj)
     return false
 end
 
-local function ResolveGunPivotForBuddy(vmObj, cam)
+local function ResolveGunPivotForBuddy(vmObj, cam, wepId)
     local camCF = cam.CFrame
     local camPos = camCF.Position
     if vmObj:IsA("BasePart") then
+        if vmObj.Transparency >= 0.85 or vmObj.LocalTransparencyModifier >= 0.85 then
+            return nil
+        end
         return vmObj.CFrame
     end
 
-    -- 1. Check explicit charm/buddy socket attachment/bone first
-    for _, desc in ipairs(vmObj:GetDescendants()) do
-        if desc:GetAttribute("YDX_FC_Buddy") ~= true then
-            local dl = string.lower(desc.Name)
-            if (desc:IsA("Attachment") or desc:IsA("Bone")) and (string.find(dl, "charm") or string.find(dl, "buddy")) then
-                local pos = desc:IsA("Bone") and desc.TransformedWorldCFrame.Position or desc.WorldCFrame.Position
-                if (pos - camPos).Magnitude < 10 then
-                    return CFrame.new(pos) * camCF.Rotation
+    local gunSub, visibleParts = CollectVisibleGunInfo(vmObj, camPos)
+    if #visibleParts == 0 then
+        return nil
+    end
+
+    -- Collect barrel direction from bones inside gunSub (or fallback cam LookVector)
+    local muzzlePos, rearPos = nil, nil
+    local boneRoot = gunSub or vmObj
+    for _, desc in ipairs(boneRoot:GetDescendants()) do
+        if desc:IsA("Bone") then
+            local bl = string.lower(desc.Name)
+            local bPos = desc.TransformedWorldCFrame.Position
+            if (bPos - camPos).Magnitude > 0.1 and (bPos - camPos).Magnitude < 8 then
+                if string.find(bl, "muzzle") or string.find(bl, "frontsight") or string.find(bl, "silencer") or string.find(bl, "crystal") then
+                    muzzlePos = muzzlePos or bPos
+                elseif string.find(bl, "receiver") or string.find(bl, "body") or string.find(bl, "main") or string.find(bl, "rear") or string.find(bl, "stock") or string.find(bl, "grip") or string.find(bl, "handle") then
+                    rearPos = rearPos or bPos
                 end
             end
         end
     end
 
-    -- 2. Check weapon sub-model (non-arms)
-    local gunSub = nil
-    for _, child in ipairs(vmObj:GetChildren()) do
-        if child:IsA("Model") and child:GetAttribute("YDX_FC_Buddy") ~= true then
-            local nl = string.lower(child.Name)
-            if not string.find(nl, "arm") and not string.find(nl, "hand") and not string.find(nl, "glove")
-                and not string.find(nl, "sleeve") and not string.find(nl, "charm") and not string.find(nl, "buddy")
-                and not AllBuddiesOwnedMap[child.Name] then
-                gunSub = child
+    local forward = camCF.LookVector
+    if muzzlePos and rearPos and (muzzlePos - rearPos).Magnitude > 0.12 then
+        local dir = (muzzlePos - rearPos).Unit
+        if dir:Dot(camCF.LookVector) > -0.2 then
+            forward = dir
+        end
+    end
+    local right = forward:Cross(camCF.UpVector)
+    if right.Magnitude < 1e-4 then
+        right = camCF.RightVector
+    else
+        right = right.Unit
+    end
+    local up = right:Cross(forward).Unit
+    -- Gun pivot convention in BuddyView/WeaponViewmodel: -Z is forward, +X is right, +Y is up
+    local gunRot = CFrame.fromMatrix(Vector3.zero, right, up, -forward)
+
+    -- Compute center and horizontal left extent of visible gun geometry
+    local anchorPos = nil
+    local halfWidthRight = 0.14
+    if gunSub then
+        local bbCF, bbSize = gunSub:GetBoundingBox()
+        if (bbCF.Position - camPos).Magnitude > 0.1 and (bbCF.Position - camPos).Magnitude < 8 then
+            anchorPos = rearPos and rearPos:Lerp(bbCF.Position, 0.55) or bbCF.Position
+            halfWidthRight = math.abs(right:Dot(bbCF.RightVector)) * (bbSize.X * 0.5)
+                + math.abs(right:Dot(bbCF.UpVector)) * (bbSize.Y * 0.5)
+                + math.abs(right:Dot(bbCF.LookVector)) * (bbSize.Z * 0.5)
+        end
+    else
+        -- Standard WeaponModels clone (only if no arms rig inside vmObj): pivot is already aligned with -Z forward
+        local hasArmsRig = false
+        for _, d in ipairs(vmObj:GetDescendants()) do
+            if (d:IsA("BasePart") or d:IsA("Bone")) and IsArmOrExcludedPart(d) then
+                hasArmsRig = true
                 break
             end
         end
-    end
-
-    if gunSub then
-        local subPivot = gunSub:GetPivot()
-        if (subPivot.Position - camPos).Magnitude > 0.35 and (subPivot.Position - camPos).Magnitude < 10 then
-            return subPivot
-        end
-        -- Skinned mesh fallback: use gun bones / bounding box
-        local muzzlePos, bodyPos = nil, nil
-        for _, desc in ipairs(gunSub:GetDescendants()) do
-            if desc:IsA("Bone") then
-                local bl = string.lower(desc.Name)
-                local bPos = desc.TransformedWorldCFrame.Position
-                if (bPos - camPos).Magnitude > 0.25 and (bPos - camPos).Magnitude < 10 then
-                    if string.find(bl, "receiver") or string.find(bl, "body") or string.find(bl, "main") or string.find(bl, "rear") or string.find(bl, "root") then
-                        bodyPos = bodyPos or bPos
-                    elseif string.find(bl, "muzzle") or string.find(bl, "frontsight") then
-                        muzzlePos = muzzlePos or bPos
-                    end
-                end
-            end
-        end
-        if bodyPos then
-            return CFrame.new(bodyPos) * camCF.Rotation
-        elseif muzzlePos then
-            return CFrame.new(muzzlePos - camCF.LookVector * 0.75) * camCF.Rotation
-        end
-        local bbCF = gunSub:GetBoundingBox()
-        if (bbCF.Position - camPos).Magnitude > 0.25 and (bbCF.Position - camPos).Magnitude < 10 then
-            return CFrame.new(bbCF.Position) * camCF.Rotation
-        end
-    end
-
-    -- 3. Arms socket bone (R_WeaponPoint) fallback
-    for _, desc in ipairs(vmObj:GetDescendants()) do
-        if desc:IsA("Bone") and desc.Name == "R_WeaponPoint" then
-            local wp = desc.TransformedWorldCFrame.Position
-            if (wp - camPos).Magnitude > 0.25 and (wp - camPos).Magnitude < 10 then
-                return CFrame.new(wp + camCF.LookVector * 0.32 + camCF.UpVector * 0.05) * camCF.Rotation
+        if not hasArmsRig then
+            local vmPivot = vmObj:GetPivot()
+            if (vmPivot.Position - camPos).Magnitude > 0.15 and (vmPivot.Position - camPos).Magnitude < 8 and vmPivot.LookVector:Dot(camCF.LookVector) > 0.2 then
+                return vmPivot
             end
         end
     end
 
-    -- 4. Model pivot fallback (for non-imported WeaponModels fallback)
-    local vmPivot = vmObj:GetPivot()
-    if (vmPivot.Position - camPos).Magnitude > 0.35 and (vmPivot.Position - camPos).Magnitude < 10 then
-        return vmPivot
+    if not anchorPos then
+        local minX, maxX = math.huge, -math.huge
+        local sum = Vector3.zero
+        for _, p in ipairs(visibleParts) do
+            sum = sum + p.Position
+            local proj = (p.Position - camPos):Dot(right)
+            local rExt = math.abs(right:Dot(p.CFrame.RightVector)) * (p.Size.X * 0.5)
+                + math.abs(right:Dot(p.CFrame.UpVector)) * (p.Size.Y * 0.5)
+                + math.abs(right:Dot(p.CFrame.LookVector)) * (p.Size.Z * 0.5)
+            minX = math.min(minX, proj - rExt)
+            maxX = math.max(maxX, proj + rExt)
+        end
+        local geomCenter = sum / #visibleParts
+        anchorPos = rearPos and rearPos:Lerp(geomCenter, 0.5) or geomCenter
+        if maxX > minX then
+            halfWidthRight = (maxX - minX) * 0.5
+        end
     end
-    return camCF * CFrame.new(0.45, -0.35, -1.6)
+
+    -- Push pivot outward slightly only if a thick custom gun skin extends past BuddyView's default left offset
+    local offX = -0.19
+    if GunBuddies and GunBuddies.CATEGORY_OFFSETS and WeaponConfig and type(WeaponConfig.get) == "function" then
+        local wDef = wepId and WeaponConfig.get(wepId) or nil
+        local cat = (wDef and wDef.category) or "Rifle"
+        local catEntry = GunBuddies.CATEGORY_OFFSETS[cat] or GunBuddies.CATEGORY_OFFSETS.Rifle
+        if catEntry and catEntry.offset then
+            offX = (typeof(catEntry.offset) == "Vector3" and catEntry.offset.X) or tonumber(catEntry.offset[1]) or -0.19
+        end
+    end
+    local extraLeft = math.clamp(-(math.clamp(halfWidthRight, 0.08, 0.42) + 0.04) - offX, -0.28, 0)
+    local finalPos = anchorPos + right * extraLeft + up * 0.02
+
+    return CFrame.new(finalPos) * gunRot
 end
 
 local function StepFirstPersonBuddy(cam, myChar)
@@ -1377,21 +1468,33 @@ local function StepFirstPersonBuddy(cam, myChar)
     LastBuddyStepAt = nowClock
 
     if ThirdPersonEnabled or not cam or not myChar or not BuddyView or type(BuddyView.attach) ~= "function" then
-        if ActiveFirstPersonBuddy and ActiveFirstPersonBuddy.model and ThirdPersonEnabled then
-            -- Hide in 3rd person; ApplyThirdPersonStep handles CurrentCamera parts, or destroy cleanly
-            DestroyActiveFirstPersonBuddy()
-        elseif ActiveFirstPersonBuddy and (not cam or not myChar) then
+        if ActiveFirstPersonBuddy then
             DestroyActiveFirstPersonBuddy()
         end
         return
     end
 
     local hum = myChar:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then
+    if not hum or hum.Health <= 0
+        or myChar:GetAttribute("OnRope") ~= nil
+        or myChar:GetAttribute("FinisherPoseAt") ~= nil
+        or myChar:GetAttribute("BedwarsHeld") ~= nil then
         if ActiveFirstPersonBuddy then
             DestroyActiveFirstPersonBuddy()
         end
         return
+    end
+
+    if AbilityStatus and type(AbilityStatus.fromCharacter) == "function" and type(AbilityStatus.gunHidden) == "function" then
+        local okH, hidden = pcall(function()
+            return AbilityStatus.gunHidden(AbilityStatus.fromCharacter(myChar), workspace:GetServerTimeNow(), false)
+        end)
+        if okH and hidden == true then
+            if ActiveFirstPersonBuddy then
+                DestroyActiveFirstPersonBuddy()
+            end
+            return
+        end
     end
 
     local vmObj = FindActiveViewmodelInCamera(cam)
@@ -1400,6 +1503,14 @@ local function StepFirstPersonBuddy(cam, myChar)
     local isExcluded = GunBuddies and GunBuddies.EXCLUDED_WEAPONS and GunBuddies.EXCLUDED_WEAPONS[wepId]
 
     if not vmObj or type(buddyId) ~= "string" or buddyId == "" or isExcluded or HasNativeBuddyModel(vmObj) then
+        if ActiveFirstPersonBuddy then
+            DestroyActiveFirstPersonBuddy()
+        end
+        return
+    end
+
+    local gunPivot = ResolveGunPivotForBuddy(vmObj, cam, wepId)
+    if not gunPivot then
         if ActiveFirstPersonBuddy then
             DestroyActiveFirstPersonBuddy()
         end
@@ -1418,6 +1529,11 @@ local function StepFirstPersonBuddy(cam, myChar)
         if ok and type(attached) == "table" and typeof(attached.model) == "Instance" then
             pcall(function()
                 attached.model:SetAttribute("YDX_FC_Buddy", true)
+                for _, d in ipairs(attached.model:GetDescendants()) do
+                    if d:IsA("BasePart") then
+                        d.LocalTransparencyModifier = 0
+                    end
+                end
             end)
             ActiveFirstPersonBuddy = attached
             ActiveFirstPersonBuddyModel = vmObj
@@ -1426,7 +1542,6 @@ local function StepFirstPersonBuddy(cam, myChar)
     end
 
     if ActiveFirstPersonBuddy and type(ActiveFirstPersonBuddy.step) == "function" then
-        local gunPivot = ResolveGunPivotForBuddy(vmObj, cam)
         local hrp = myChar:FindFirstChild("HumanoidRootPart")
         local vel = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
         pcall(ActiveFirstPersonBuddy.step, dt, gunPivot, vel)
@@ -2235,8 +2350,7 @@ local function CollectTargetPoints(model, hrp, wantBone)
     return { headPos, chestPos, bodyPos }
 end
 
-local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
-    if not CombatConfig.WallCheck then return true end
+local function IsRayClear(originPos, targetPos, targetModel, ignoreList)
     local delta = targetPos - originPos
     if delta.Magnitude < 0.1 then return true end
     local skip = table.clone(ignoreList)
@@ -2246,8 +2360,7 @@ local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
         if not hit then return true end
         local inst = hit.Instance
         if not inst then return true end
-        if inst:IsDescendantOf(targetModel) then return true end
-        -- Skip translucent barriers / glass / invisible trigger blockers
+        if targetModel and inst:IsDescendantOf(targetModel) then return true end
         if inst.Transparency >= 0.85 or inst.CanCollide == false then
             table.insert(skip, inst)
         else
@@ -2255,6 +2368,59 @@ local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
         end
     end
     return false
+end
+
+local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
+    if not CombatConfig.WallCheck and not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
+        return IsRayClear(originPos, targetPos, targetModel, ignoreList)
+    end
+    return IsRayClear(originPos, targetPos, targetModel, ignoreList)
+end
+
+local function FindClearRageOrigin(shotOrigin, aimPos, targetModel, ignoreList)
+    local delta = aimPos - shotOrigin
+    local dist = delta.Magnitude
+    if dist < 0.2 then return shotOrigin end
+    local dir = delta / dist
+
+    local right = dir:Cross(Vector3.new(0, 1, 0))
+    if right.Magnitude < 1e-3 then
+        right = Vector3.new(1, 0, 0)
+    else
+        right = right.Unit
+    end
+
+    -- 1. Try nearby corner / vertical peek within 6.5 studs (satisfies strict distance-clamped servers)
+    local peekOffsets = {
+        Vector3.new(0, 4.5, 0),
+        right * 5.5,
+        -right * 5.5,
+        right * 5.5 + Vector3.new(0, 3, 0),
+        -right * 5.5 + Vector3.new(0, 3, 0),
+        dir * math.min(6.5, dist * 0.5),
+    }
+    for _, off in ipairs(peekOffsets) do
+        local peekPos = shotOrigin + off
+        if IsRayClear(shotOrigin, peekPos, nil, ignoreList) and IsRayClear(peekPos, aimPos, targetModel, ignoreList) then
+            return peekPos
+        end
+    end
+
+    -- 2. Full Rage wallbang: shoot cleanly from unobstructed space right in front of the target inside FOV
+    local probeDirs = {
+        -dir,
+        Vector3.new(0, 1, 0),
+        right,
+        -right,
+        dir,
+    }
+    for _, pd in ipairs(probeDirs) do
+        local cand = aimPos + pd * 1.25
+        if IsRayClear(cand, aimPos, targetModel, ignoreList) then
+            return cand
+        end
+    end
+    return aimPos - dir * 1.0
 end
 
 local function GetEnemyModels()
@@ -2280,16 +2446,21 @@ end
 
 local function GetBestSilentAimTarget(originPos)
     local cam = workspace.CurrentCamera
-    if not cam then return nil, nil end
+    if not cam then return nil, nil, false end
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
     local myChar = LocalPlayer.Character
     local ignoreList = { cam }
     if myChar then table.insert(ignoreList, myChar) end
 
-    local bestDist = CombatConfig.FovRadius
-    local bestPos = nil
-    local bestModel = nil
+    local bestVisDist = CombatConfig.FovRadius
+    local bestVisPos, bestVisModel = nil, nil
+
+    local rageActive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
+    local allowHidden = rageActive or (not CombatConfig.WallCheck)
+    local bestHiddenDist = CombatConfig.FovRadius
+    local bestHiddenPos, bestHiddenModel = nil, nil
+
     local visOrigin = originPos or cam.CFrame.Position
 
     for _, entry in ipairs(GetEnemyModels()) do
@@ -2302,11 +2473,18 @@ local function GetBestSilentAimTarget(originPos)
                 local sp = cam:WorldToViewportPoint(aimPos)
                 if sp.Z > 0.1 then
                     local screenDist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-                    if screenDist <= bestDist then
-                        if IsTargetVisible(visOrigin, aimPos, model, ignoreList) then
-                            bestDist = screenDist
-                            bestPos = aimPos
-                            bestModel = model
+                    if screenDist <= CombatConfig.FovRadius then
+                        if IsRayClear(visOrigin, aimPos, model, ignoreList) then
+                            if screenDist < bestVisDist then
+                                bestVisDist = screenDist
+                                bestVisPos = aimPos
+                                bestVisModel = model
+                            end
+                            break
+                        elseif allowHidden and screenDist < bestHiddenDist then
+                            bestHiddenDist = screenDist
+                            bestHiddenPos = aimPos
+                            bestHiddenModel = model
                             break
                         end
                     end
@@ -2314,7 +2492,13 @@ local function GetBestSilentAimTarget(originPos)
             end
         end
     end
-    return bestPos, bestModel
+    if bestVisPos then
+        return bestVisPos, bestVisModel, true
+    end
+    if bestHiddenPos then
+        return bestHiddenPos, bestHiddenModel, false
+    end
+    return nil, nil, false
 end
 
 local function RotateVectorToward(vec, fromDir, toDir)
@@ -2434,18 +2618,27 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
         payload.origin = headPos
     end
 
-    if CombatConfig.NoSpreadRecoil then
+    local rageActive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
+    if CombatConfig.NoSpreadRecoil or rageActive then
         -- Tell server shot was fired completely still & grounded (eliminates walk/run/jump spread!)
         payload.moveSpeed = 0
         payload.grounded = true
     end
 
     if CombatConfig.SilentAimEnabled then
-        local aimPos = GetBestSilentAimTarget(shotOrigin)
-        if aimPos and (aimPos - shotOrigin).Magnitude > 0.05 then
-            local desiredDir = (aimPos - shotOrigin).Unit
-            payload.aimDir = SolveNoSpreadRecoilDir(desiredDir, payload)
-            return false
+        local aimPos, aimModel, isVisible = GetBestSilentAimTarget(shotOrigin)
+        if aimPos then
+            local activeOrigin = shotOrigin
+            if rageActive and not isVisible then
+                local ignoreList = { cam, char }
+                activeOrigin = FindClearRageOrigin(shotOrigin, aimPos, aimModel, ignoreList)
+                payload.origin = activeOrigin
+            end
+            if (aimPos - activeOrigin).Magnitude > 0.05 then
+                local desiredDir = (aimPos - activeOrigin).Unit
+                payload.aimDir = SolveNoSpreadRecoilDir(desiredDir, payload)
+                return false
+            end
         end
     end
 
@@ -2807,7 +3000,7 @@ local function InitCombatVisuals()
         card.Name = "ConfigCard"
         card.AnchorPoint = Vector2.new(0.5, 0)
         card.Position = UDim2.new(0.5, 0, 0, 84)
-        card.Size = UDim2.fromOffset(260, 404)
+        card.Size = UDim2.fromOffset(260, 434)
         card.BackgroundColor3 = Color3.fromRGB(16, 19, 28)
         card.BackgroundTransparency = 0.08
         card.BorderSizePixel = 0
@@ -2839,7 +3032,15 @@ local function InitCombatVisuals()
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnBone = MakeBtn(40, "", function()
+        local btnRage = MakeBtn(40, "", function()
+            CombatConfig.RageMode = not CombatConfig.RageMode
+            if CombatConfig.RageMode then
+                CombatConfig.SilentAimEnabled = true
+            end
+            SavePersistentState()
+            if CombatHudRefreshFn then CombatHudRefreshFn() end
+        end)
+        local btnBone = MakeBtn(70, "", function()
             if CombatConfig.AimBone == "Smart" then
                 CombatConfig.AimBone = "Head"
             elseif CombatConfig.AimBone == "Head" then
@@ -2850,24 +3051,24 @@ local function InitCombatVisuals()
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnNoSpread = MakeBtn(70, "", function()
+        local btnNoSpread = MakeBtn(100, "", function()
             CombatConfig.NoSpreadRecoil = not CombatConfig.NoSpreadRecoil
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnWall = MakeBtn(100, "", function()
+        local btnWall = MakeBtn(130, "", function()
             CombatConfig.WallCheck = not CombatConfig.WallCheck
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnShowFov = MakeBtn(130, "", function()
+        local btnShowFov = MakeBtn(160, "", function()
             CombatConfig.ShowFov = not CombatConfig.ShowFov
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
 
         local fovRow = Instance.new("Frame")
-        fovRow.Position = UDim2.fromOffset(12, 160)
+        fovRow.Position = UDim2.fromOffset(12, 190)
         fovRow.Size = UDim2.fromOffset(236, 26)
         fovRow.BackgroundTransparency = 1
         fovRow.Parent = card
@@ -2902,46 +3103,48 @@ local function InitCombatVisuals()
         MakeSmall(150, "-", -15)
         MakeSmall(196, "+", 15)
 
-        local btnEsp = MakeBtn(190, "", function()
+        local btnEsp = MakeBtn(220, "", function()
             CombatConfig.EspEnabled = not CombatConfig.EspEnabled
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnEspBoxes = MakeBtn(220, "", function()
+        local btnEspBoxes = MakeBtn(250, "", function()
             CombatConfig.EspBoxes = not CombatConfig.EspBoxes
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnEspHealth = MakeBtn(250, "", function()
+        local btnEspHealth = MakeBtn(280, "", function()
             CombatConfig.EspHealth = not CombatConfig.EspHealth
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnEspNames = MakeBtn(280, "", function()
+        local btnEspNames = MakeBtn(310, "", function()
             CombatConfig.EspNames = not CombatConfig.EspNames
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnEspChams = MakeBtn(310, "", function()
+        local btnEspChams = MakeBtn(340, "", function()
             CombatConfig.EspChams = not CombatConfig.EspChams
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnBhop = MakeBtn(340, "", function()
+        local btnBhop = MakeBtn(370, "", function()
             CombatConfig.BhopEnabled = not CombatConfig.BhopEnabled
             SavePersistentState()
             if CombatHudRefreshFn then CombatHudRefreshFn() end
         end)
-        local btnTP = MakeBtn(370, "", function()
+        local btnTP = MakeBtn(400, "", function()
             SetThirdPerson(not ThirdPersonEnabled)
         end)
 
         CombatHudRefreshFn = function()
+            local rageLive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode
             if CombatHudPillLabel then
-                CombatHudPillLabel.Size = UDim2.fromOffset(500, 26)
+                CombatHudPillLabel.Size = UDim2.fromOffset(575, 26)
                 CombatHudPillLabel.Text = string.format(
-                    "[K] SILENT:%s | [N] NO-REC:%s | [L] ESP:%s | [J] BHOP:%s | [V] TP:%s | [INS]",
+                    "[K] SILENT:%s | [P] RAGE:%s | [N] NO-REC:%s | [L] ESP:%s | [J] BHOP:%s | [V] TP:%s | [INS]",
                     CombatConfig.SilentAimEnabled and "ON" or "OFF",
+                    rageLive and "ON" or "OFF",
                     CombatConfig.NoSpreadRecoil and "ON" or "OFF",
                     CombatConfig.EspEnabled and "ON" or "OFF",
                     CombatConfig.BhopEnabled and "ON" or "OFF",
@@ -2950,6 +3153,8 @@ local function InitCombatVisuals()
             end
             btnSilent.Text = "Silent Aim [K]: " .. (CombatConfig.SilentAimEnabled and "ON" or "OFF")
             btnSilent.TextColor3 = CombatConfig.SilentAimEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
+            btnRage.Text = "Rage Mode [P]: " .. (rageLive and "ON (WALLBANG)" or (CombatConfig.RageMode and "NEEDS SILENT" or "OFF"))
+            btnRage.TextColor3 = rageLive and Color3.fromRGB(255, 120, 220) or Color3.fromRGB(235, 240, 250)
             btnBone.Text = "Target Bone: " .. tostring(CombatConfig.AimBone)
             btnNoSpread.Text = "No-Spread / No-Recoil [N]: " .. (CombatConfig.NoSpreadRecoil and "ON" or "OFF")
             btnNoSpread.TextColor3 = CombatConfig.NoSpreadRecoil and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
@@ -3205,65 +3410,130 @@ end
 
 local LastBhopStepAt = os.clock()
 local LastBhopJumpAt = 0
+local PendingJumpAssistAt = 0
+local ObservedJumpVelY = nil
+local rpBhop = RaycastParams.new()
+rpBhop.FilterType = Enum.RaycastFilterType.Exclude
+rpBhop.RespectCanCollide = true
 
-local function StepSmoothBhop(cam, myChar)
+local function StepSmoothBhop()
     local nowBhop = os.clock()
     local dt = math.clamp(nowBhop - LastBhopStepAt, 0.001, 0.05)
     LastBhopStepAt = nowBhop
 
-    if not CombatConfig.BhopEnabled or not cam or not myChar then return end
+    if not CombatConfig.BhopEnabled then
+        PendingJumpAssistAt = 0
+        return
+    end
+    local cam = workspace.CurrentCamera
+    local myChar = LocalPlayer.Character
+    if not cam or not myChar then return end
     if UserInputService:GetFocusedTextBox() or LocalPlayer:GetAttribute("TacticalMenuOpen") == true then return end
-    if not UserInputService:IsKeyDown(Enum.KeyCode.Space) then return end
 
     local hum = myChar:FindFirstChildOfClass("Humanoid")
     local hrp = myChar:FindFirstChild("HumanoidRootPart")
     if not hum or not hrp or hum.Health <= 0 then return end
 
-    -- Auto-jump cleanly on ground contact with normal JumpHeight/JumpPower
-    local onGround = hum.FloorMaterial ~= Enum.Material.Air
-    local state = hum:GetState()
-    if onGround and state ~= Enum.HumanoidStateType.Jumping and (nowBhop - LastBhopJumpAt) > 0.08 then
-        hum.Jump = true
-        LastBhopJumpAt = nowBhop
+    local vel = hrp.AssemblyLinearVelocity
+    local inAirMat = hum.FloorMaterial == Enum.Material.Air
+    if inAirMat and vel.Y > 12 and vel.Y < 58 then
+        if not ObservedJumpVelY or vel.Y > ObservedJumpVelY then
+            ObservedJumpVelY = math.clamp(vel.Y, 18, 46)
+        end
+    end
+
+    if not UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+        PendingJumpAssistAt = 0
         return
     end
 
-    -- Smooth camera-aligned air strafe at strictly normal WalkSpeed (no speed boost!)
-    if not onGround or state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.Jumping then
-        local vel = hrp.AssemblyLinearVelocity
-        local horiz = Vector3.new(vel.X, 0, vel.Z)
-        local curSpeed = horiz.Magnitude
-        local maxNormal = math.max(1, hum.WalkSpeed)
+    local maxNormal = hum.WalkSpeed
+    if maxNormal < 2 then return end
 
-        -- Respect ability dashes / ropes (don't clamp if already dashing far faster than WalkSpeed)
-        if curSpeed > maxNormal * 1.35 or myChar:GetAttribute("OnRope") ~= nil then
-            return
-        end
-
-        local camLookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-        local camRightFlat = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
-        if camLookFlat.Magnitude < 1e-4 or camRightFlat.Magnitude < 1e-4 then return end
-        camLookFlat = camLookFlat.Unit
-        camRightFlat = camRightFlat.Unit
-
-        local fwd = (UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
-        local str = (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
-        local wishDir = (camLookFlat * fwd) + (camRightFlat * str)
-        if wishDir.Magnitude < 0.01 then
-            wishDir = camLookFlat
-        else
-            wishDir = wishDir.Unit
-        end
-
-        local targetSpeed = math.min(math.max(curSpeed, maxNormal * 0.92), maxNormal)
-        local targetHoriz = wishDir * targetSpeed
-        local alpha = math.clamp(dt * 9.5, 0, 0.35)
-        local steered = (horiz.Magnitude > 0.2) and horiz:Lerp(targetHoriz, alpha) or targetHoriz
-        if steered.Magnitude > 0.05 then
-            steered = steered.Unit * targetSpeed
-            hrp.AssemblyLinearVelocity = Vector3.new(steered.X, vel.Y, steered.Z)
+    local onGround = not inAirMat
+    if not onGround and vel.Y <= 2.5 and (nowBhop - LastBhopJumpAt) > 0.14 then
+        rpBhop.FilterDescendantsInstances = { myChar, cam }
+        local floorHit = workspace:Raycast(hrp.Position, Vector3.new(0, -(hum.HipHeight + 2.35), 0), rpBhop)
+        if floorHit and floorHit.Normal.Y > 0.5 then
+            onGround = true
         end
     end
+
+    -- Fallback only if game jump fatigue swallowed Jump/ChangeState on takeoff frame (keeps exact normal jump height)
+    if PendingJumpAssistAt > 0 and (nowBhop - PendingJumpAssistAt) >= 0.015 then
+        if vel.Y < 4 and (nowBhop - PendingJumpAssistAt) <= 0.08 then
+            local fallbackY = ObservedJumpVelY
+            if not fallbackY then
+                if hum.UseJumpPower and hum.JumpPower > 8 then
+                    fallbackY = hum.JumpPower
+                elseif (not hum.UseJumpPower) and hum.JumpHeight > 0.5 then
+                    fallbackY = math.sqrt(2 * workspace.Gravity * hum.JumpHeight)
+                else
+                    fallbackY = math.sqrt(2 * workspace.Gravity * 4.5)
+                end
+            end
+            vel = Vector3.new(vel.X, fallbackY, vel.Z)
+            hrp.AssemblyLinearVelocity = vel
+        end
+        PendingJumpAssistAt = 0
+    end
+
+    -- Trigger repeated normal-height jump on landing
+    if onGround and (nowBhop - LastBhopJumpAt) > 0.14 then
+        pcall(function()
+            if not hum:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
+                hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+            end
+        end)
+        hum.Jump = false
+        hum.Jump = true
+        if hum:GetState() ~= Enum.HumanoidStateType.Jumping then
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+        end
+        LastBhopJumpAt = nowBhop
+        PendingJumpAssistAt = nowBhop
+    elseif not onGround then
+        hum.Jump = false
+    end
+
+    -- Smooth camera-aligned WASD & strafe control while jumping / landing at strictly normal WalkSpeed
+    local horiz = Vector3.new(vel.X, 0, vel.Z)
+    local curSpeed = horiz.Magnitude
+    if curSpeed > maxNormal * 1.45 or myChar:GetAttribute("OnRope") ~= nil then
+        return
+    end
+
+    local isAirOrTakeoff = (not onGround) or (nowBhop - LastBhopJumpAt) < 0.07
+    if not isAirOrTakeoff then return end
+
+    local camLookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+    local camRightFlat = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+    if camLookFlat.Magnitude < 1e-4 or camRightFlat.Magnitude < 1e-4 then return end
+    camLookFlat = camLookFlat.Unit
+    camRightFlat = camRightFlat.Unit
+
+    local fwd = (UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+    local str = (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UserInputService:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+    local rawWish = (camLookFlat * fwd) + (camRightFlat * str)
+    local hasWasd = rawWish.Magnitude > 0.05
+
+    local targetHoriz = nil
+    if hasWasd then
+        targetHoriz = rawWish.Unit * maxNormal
+    elseif curSpeed > 1.0 then
+        -- Camera mouse-turning strafe when only holding Space midair
+        targetHoriz = camLookFlat * math.min(curSpeed, maxNormal)
+    else
+        return
+    end
+
+    local rate = hasWasd and 14 or 7.5
+    local alpha = 1 - math.exp(-dt * rate)
+    local newHoriz = horiz:Lerp(targetHoriz, alpha)
+    if newHoriz.Magnitude > maxNormal then
+        newHoriz = newHoriz.Unit * maxNormal
+    end
+    hrp.AssemblyLinearVelocity = Vector3.new(newHoriz.X, hrp.AssemblyLinearVelocity.Y, newHoriz.Z)
 end
 
 local function StepCombatFovCircle()
@@ -3275,7 +3545,8 @@ local function StepCombatFovCircle()
         local fovOrigin = (ThirdPersonEnabled and myHead and myHead.Position) or cam.CFrame.Position
         local aimPos = GetBestSilentAimTarget(fovOrigin)
         local hasTarget = aimPos ~= nil
-        local col = hasTarget and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 85, 110)
+        local col = hasTarget and Color3.fromRGB(110, 245, 165)
+            or (CombatConfig.RageMode and Color3.fromRGB(255, 110, 215) or Color3.fromRGB(255, 85, 110))
         if FovDrawing then
             local vp = cam.ViewportSize
             FovDrawing.Position = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
@@ -3296,10 +3567,10 @@ local function StepCombatFovCircle()
     end
     StepEspVisuals(cam, LocalPlayer.Character)
     StepFirstPersonBuddy(cam, LocalPlayer.Character)
-    StepSmoothBhop(cam, LocalPlayer.Character)
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
+table.insert(Connections, RunService.Heartbeat:Connect(StepSmoothBhop))
 
 SetThirdPerson = function(on)
     ThirdPersonEnabled = on == true
@@ -3327,6 +3598,13 @@ table.insert(Connections, UserInputService.InputBegan:Connect(function(input, ga
                 SetThirdPerson(not ThirdPersonEnabled)
             elseif input.KeyCode == Enum.KeyCode.K then
                 CombatConfig.SilentAimEnabled = not CombatConfig.SilentAimEnabled
+                SavePersistentState()
+                if CombatHudRefreshFn then CombatHudRefreshFn() end
+            elseif input.KeyCode == Enum.KeyCode.P then
+                CombatConfig.RageMode = not CombatConfig.RageMode
+                if CombatConfig.RageMode then
+                    CombatConfig.SilentAimEnabled = true
+                end
                 SavePersistentState()
                 if CombatHudRefreshFn then CombatHudRefreshFn() end
             elseif input.KeyCode == Enum.KeyCode.L then
