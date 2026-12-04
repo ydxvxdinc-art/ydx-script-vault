@@ -258,6 +258,9 @@ end
 -- Populate default EquippedSkins with current or standard skins if missing
 if SkinCatalog and type(SkinCatalog.standardByWeapon) == "table" then
     for weaponId, stdSkinId in pairs(SkinCatalog.standardByWeapon) do
+        if not StandardSkinByWeapon[weaponId] then
+            StandardSkinByWeapon[weaponId] = stdSkinId
+        end
         if not PersistentState.EquippedSkins[weaponId] or not AllSkinById[PersistentState.EquippedSkins[weaponId]] then
             PersistentState.EquippedSkins[weaponId] = stdSkinId
         end
@@ -910,26 +913,26 @@ PatchClientControllers()
 -- ============================================================
 -- 8. PUSH UNLOCKED STATES TO ALL REMOTE LISTENERS (REACT UI)
 -- ============================================================
-local IsFiringSynthetic = false
-
 local function FireRemoteClientListeners(remoteName, payload)
     pcall(function()
         local rem = Remotes:FindFirstChild(remoteName)
         if not rem or not rem:IsA("RemoteEvent") then return end
 
-        IsFiringSynthetic = true
-        if type(firesignal) == "function" then
-            RunAsGame(firesignal, rem.OnClientEvent, payload)
-        elseif type(getconnections) == "function" then
+        _G.YDX_FC_IS_SYNTHETIC = true
+        if type(getconnections) == "function" then
             for _, conn in ipairs(getconnections(rem.OnClientEvent)) do
-                if conn.Function then
-                    RunAsGame(conn.Function, payload)
-                elseif type(conn.Fire) == "function" then
-                    RunAsGame(conn.Fire, conn, payload)
+                if conn.Enabled ~= false then
+                    if conn.Function then
+                        pcall(conn.Function, payload)
+                    elseif type(conn.Fire) == "function" then
+                        task.spawn(pcall, conn.Fire, conn, payload)
+                    end
                 end
             end
+        elseif type(firesignal) == "function" then
+            pcall(firesignal, rem.OnClientEvent, payload)
         end
-        IsFiringSynthetic = false
+        _G.YDX_FC_IS_SYNTHETIC = false
     end)
 end
 
@@ -1001,7 +1004,7 @@ end
 -- 9. HOOK INCOMING COSMETIC UI STATES & INTERCEPT COSMETIC REMOTES ONLY
 --    (ZERO __namecall overhead, ZERO PlayerStateChanged interference!)
 -- ============================================================
-local RemoteTransformMap = {
+_G.YDX_FC_REMOTE_TRANSFORMERS = {
     ShopState = BuildUnlockedShopState,
     AgentMasteryState = BuildUnlockedMasteryState,
     SkinState = function() return BuildUnlockedSkinState() end,
@@ -1010,6 +1013,50 @@ local RemoteTransformMap = {
     PlayerCardState = function() return BuildUnlockedCardState() end,
     ProgressionState = BuildUnlockedProgressionState,
 }
+local RemoteTransformMap = _G.YDX_FC_REMOTE_TRANSFORMERS
+
+-- Wrap existing OnClientEvent connections ONLY on the 7 cosmetic UI remotes (NEVER touch PlayerStateChanged / gameplay remotes!)
+_G.YDX_FC_WRAPPED_CONNS = _G.YDX_FC_WRAPPED_CONNS or setmetatable({}, { __mode = "k" })
+local WrappedConnections = _G.YDX_FC_WRAPPED_CONNS
+
+local function HookRemoteConnections(remoteName)
+    pcall(function()
+        local rem = Remotes:FindFirstChild(remoteName)
+        if not rem or not rem:IsA("RemoteEvent") then return end
+        if type(getconnections) ~= "function" then return end
+
+        for _, conn in ipairs(getconnections(rem.OnClientEvent)) do
+            local fn = conn.Function
+            if fn and not WrappedConnections[fn] and conn.Enabled ~= false then
+                WrappedConnections[fn] = true
+                pcall(function()
+                    conn:Disable()
+                    local wrapperFn = function(payload, ...)
+                        if _G.YDX_FC_IS_SYNTHETIC then
+                            return fn(payload, ...)
+                        end
+                        local tFn = _G.YDX_FC_REMOTE_TRANSFORMERS and _G.YDX_FC_REMOTE_TRANSFORMERS[remoteName]
+                        local transformed = tFn and tFn(payload) or payload
+                        return fn(transformed, ...)
+                    end
+                    WrappedConnections[wrapperFn] = true
+                    local newConn = rem.OnClientEvent:Connect(wrapperFn)
+                    if newConn and type(getconnections) == "function" then
+                        for _, c2 in ipairs(getconnections(rem.OnClientEvent)) do
+                            if c2.Function and c2.Enabled ~= false then
+                                WrappedConnections[c2.Function] = true
+                            end
+                        end
+                    end
+                end)
+            end
+        end
+    end)
+end
+
+for remName in pairs(RemoteTransformMap) do
+    HookRemoteConnections(remName)
+end
 
 -- Also patch TacticalUI.bridge.onRemote cleanly (using true original) so any newly mounted React UI gets unlocked states
 if Bridge and type(Bridge.onRemote) == "function" then
@@ -1019,14 +1066,19 @@ if Bridge and type(Bridge.onRemote) == "function" then
         local transformFn = RemoteTransformMap[remoteName]
         if transformFn and type(callback) == "function" then
             local wrapped = function(payload, ...)
-                if not IsFiringSynthetic then
-                    payload = transformFn(payload)
+                if not _G.YDX_FC_IS_SYNTHETIC then
+                    local tFn = _G.YDX_FC_REMOTE_TRANSFORMERS and _G.YDX_FC_REMOTE_TRANSFORMERS[remoteName]
+                    if tFn then
+                        payload = tFn(payload)
+                    end
                 end
                 return callback(payload, ...)
             end
+            WrappedConnections[wrapped] = true
             local conn = origOnRemote(remoteName, wrapped)
             task.defer(function()
-                RunAsGame(callback, transformFn(nil))
+                local tFn = _G.YDX_FC_REMOTE_TRANSFORMERS and _G.YDX_FC_REMOTE_TRANSFORMERS[remoteName]
+                pcall(callback, tFn and tFn(nil) or transformFn(nil))
             end)
             return conn
         end
@@ -1220,7 +1272,25 @@ RegisterCosmeticHandler("ShopAction", function(action, targetId)
     return false
 end)
 
-if not _G.YDX_FC_FIRESERVER_HOOKED and type(hookfunction) == "function" then
+if not _G.YDX_FC_NAMECALL_HOOKED and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+    local origNamecall = nil
+    local ncWrap = function(self, ...)
+        local handlers = _G.YDX_FC_REMOTE_HANDLERS
+        local fn = handlers and handlers[self]
+        if fn and getnamecallmethod() == "FireServer" then
+            local okConsume, consumed = pcall(fn, ...)
+            if okConsume and consumed == true then
+                return nil
+            end
+        end
+        return origNamecall(self, ...)
+    end
+    if type(newcclosure) == "function" then
+        ncWrap = newcclosure(ncWrap)
+    end
+    origNamecall = hookmetamethod(game, "__namecall", ncWrap)
+    _G.YDX_FC_NAMECALL_HOOKED = true
+elseif not _G.YDX_FC_FIRESERVER_HOOKED and type(hookfunction) == "function" then
     local dummyRemote = Instance.new("RemoteEvent")
     local origFireServer = nil
     local wrapFn = function(self, ...)
@@ -1397,12 +1467,18 @@ table.insert(Connections, UserInputService.InputBegan:Connect(function(input, ga
     end
 end))
 
--- Periodically refresh React cosmetic UI stores cleanly (NO destructive getconnections:Disable or PlayerState hooks!)
+-- Periodically refresh React cosmetic UI stores cleanly (NO PlayerStateChanged or combat hooks!)
 local SyncThread = task.spawn(function()
     task.wait(0.3)
+    for remName in pairs(RemoteTransformMap) do
+        HookRemoteConnections(remName)
+    end
     BroadcastAllUnlockedStates()
     while true do
-        task.wait(4.0)
+        task.wait(3.5)
+        for remName in pairs(RemoteTransformMap) do
+            HookRemoteConnections(remName)
+        end
         SyncPlayerAndCharacterAttributes()
     end
 end)
