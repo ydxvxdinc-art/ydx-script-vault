@@ -1212,6 +1212,23 @@ local function reset()
     for i = 1, 8 do previous[i] = 0 end
 end
 
+local function qAxis(v)
+    local n = tonumber(v) or 0
+    return n > 0.25 and 1 or (n < -0.25 and -1 or 0)
+end
+
+local function syncPreviousFromControls(controls)
+    if type(controls) ~= "table" then return end
+    previous[1] = qAxis(controls.throttle)
+    previous[2] = qAxis(controls.steer)
+    previous[3] = qAxis(controls.pitch)
+    previous[4] = qAxis(controls.yaw)
+    previous[5] = qAxis(controls.roll)
+    previous[6] = controls.jump and 1 or 0
+    previous[7] = controls.boost and 1 or 0
+    previous[8] = controls.handbrake and 1 or 0
+end
+
 local liveTelemetry = {
     hasMatch = false,
     trainActive = false,
@@ -1221,13 +1238,21 @@ local liveTelemetry = {
     isOnGround = true,
     carZ = 17,
     carVelZ = 0,
+    carUpZ = 1,
+    carSpeed = 0,
     carBoost = 0,
     hasJumped = false,
     isFlipping = false,
     ballZ = 93,
     ballVelZ = 0,
+    ballPredZ_04 = 93,
+    ballInterceptZ = 93,
     ballDist2D = 9999,
+    ballDist3D = 9999,
     facingDot2D = 0,
+    closingSpeed = 0,
+    oppEtaAdvantage = 0,
+    aerialSaveActive = false,
     isKickoff = false,
     isEmergencySave = false,
     autoMatchHint = nil,
@@ -5774,6 +5799,17 @@ task.spawn(function()
                     state.reentryGuardTicks = 0
                 end
 
+                function SSL.isAerialSaveActive()
+                    return state.aerialSaveActive == true
+                end
+
+                function SSL.onHybridTakeover()
+                    state.awaitingFreshPolicy = true
+                    state.reentryGuardTicks = 14
+                    state.forceRepick = true
+                    state.stepCacheTick = nil
+                end
+
                 local function setTag(name)
                     if name then
                         activeMechanicTag = name
@@ -6411,6 +6447,40 @@ task.spawn(function()
                     result.throttle, result.steer, result.pitch, result.yaw, result.roll = chosen[1], chosen[2], chosen[3], chosen[4], chosen[5]
                     result.jump, result.boost, result.handbrake = chosen[6] > 0, chosen[7] > 0, chosen[8] > 0
 
+                    -- SSL Dead-Air Flat-Wheel Auto-Leveling & Momentum Powerslide Recovery (only far from ball & non-freestyle!)
+                    if not isFreestyleMode and not st.isFlipping and chosen[6] == 0 and ballDist > 420 then
+                        if (not st.isOnGround) and st.pos.z > 30 and st.pos.z < 260 and st.vel.z < -85 then
+                            -- Gently level roll onto all 4 wheels and align nose with horizontal landing velocity
+                            if result.roll == 0 and math.abs(st.rot.right.z) > 0.08 then
+                                result.roll = math.clamp(st.rot.right.z * 2.5, -1, 1)
+                            end
+                            local vx2, vy2 = st.vel.x, st.vel.y
+                            local spd2 = math.sqrt(vx2 * vx2 + vy2 * vy2)
+                            if spd2 > 320 and result.yaw == 0 and result.pitch == 0 then
+                                local vux, vuy = vx2 / spd2, vy2 / spd2
+                                local fuxR, fuyR = safeUnit2D(st.rot.forward.x, st.rot.forward.y, vux, vuy)
+                                local ruxR, ruyR = -fuyR, fuxR
+                                local yawErr = math.atan2(vux * ruxR + vuy * ruyR, vux * fuxR + vuy * fuyR)
+                                if math.abs(yawErr) < 1.35 then
+                                    result.yaw = math.clamp(yawErr * 2.0, -1, 1)
+                                end
+                                if math.abs(st.rot.forward.z) > 0.14 then
+                                    result.pitch = math.clamp(-st.rot.forward.z * 2.2, -1, 1)
+                                end
+                            end
+                        elseif st.isOnGround and st.pos.z < 24 and st.rot.up.z > 0.92 then
+                            -- Hold brief powerslide when landing/sliding sideways at speed so momentum is preserved!
+                            local vx2, vy2 = st.vel.x, st.vel.y
+                            local spd2 = math.sqrt(vx2 * vx2 + vy2 * vy2)
+                            if spd2 > 580 then
+                                local latSpeed = math.abs(vx2 * st.rot.right.x + vy2 * st.rot.right.y)
+                                if (latSpeed / spd2) > 0.56 then
+                                    result.handbrake = true
+                                end
+                            end
+                        end
+                    end
+
                     -- Physical Goal-Post Escape & Anti-Own-Goal Retreat Arc (flat ground & non-jumping only!)
                     if (not isFreestyleMode) and st.isOnGround and st.pos.z < 180 and st.rot.up.z > 0.88 and chosen[6] == 0 and not st.isFlipping then
                         local carOwnDepth = st.pos.y * (-attackSign)
@@ -6929,6 +6999,7 @@ task.spawn(function()
 
                 local function selectControls(controls)
                     if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then
+                        syncPreviousFromControls(controls)
                         SSL.reset()
                         return controls
                     end
@@ -7120,7 +7191,10 @@ task.spawn(function()
                 install(input, "Read", function(original)
                     return function(...)
                         local controls = original(...)
-                        if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then return controls end
+                        if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then
+                            syncPreviousFromControls(controls)
+                            return controls
+                        end
                         if not alive or not enabled or not ready or blocked or not P or not P.localCarId then return controls end
                         local own = P:LocalCar()
                         local arena = P.arena
@@ -7340,6 +7414,7 @@ task.spawn(function()
             -- Live 120 Hz SSL step hook for Training / Freeplay ("treino")
             trainStepSSL = function(controls)
                 if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then
+                    syncPreviousFromControls(controls)
                     SSL.reset()
                     return controls
                 end
@@ -7446,6 +7521,50 @@ task.spawn(function()
             local lastObsBallVel = nil
             local activeSliceLimit = .0024
             local activeJobTick = nil
+            local wasHybridIdle = false
+            local wasAirborneLastFrame = false
+
+            local function predictBallisticZ(ball, horizonSec)
+                local px, py, pz = ball.pos.x, ball.pos.y, ball.pos.z
+                local vx, vy, vz = ball.vel.x, ball.vel.y, ball.vel.z
+                local steps = math.max(1, math.min(18, math.ceil(horizonSec * 15)))
+                local dtStep = horizonSec / steps
+                for _ = 1, steps do
+                    vz -= 650 * dtStep
+                    vx *= 0.9985
+                    vy *= 0.9985
+                    vz *= 0.9985
+                    px += vx * dtStep
+                    py += vy * dtStep
+                    pz += vz * dtStep
+                    if pz < 93 then
+                        pz = 93
+                        if vz < 0 then
+                            vz = -vz * 0.6
+                            vx *= 0.97
+                            vy *= 0.97
+                        end
+                    elseif pz > 1950 then
+                        pz = 1950
+                        if vz > 0 then vz = -vz * 0.6 end
+                    end
+                    if px > 4004 then
+                        px = 4004
+                        if vx > 0 then vx = -vx * 0.6 end
+                    elseif px < -4004 then
+                        px = -4004
+                        if vx < 0 then vx = -vx * 0.6 end
+                    end
+                    if py > 5028 and (math.abs(px) >= 900 or pz >= 650) then
+                        py = 5028
+                        if vy > 0 then vy = -vy * 0.6 end
+                    elseif py < -5028 and (math.abs(px) >= 900 or pz >= 650) then
+                        py = -5028
+                        if vy < 0 then vy = -vy * 0.6 end
+                    end
+                end
+                return pz
+            end
 
             local function publish()
                 if not pending then return end
@@ -7581,12 +7700,28 @@ task.spawn(function()
                     do
                         local ownSt = frameData.own
                         local bSt = frameData.ball
+                        local oppSt = frameData.opponent
                         local dx = bSt.pos.x - ownSt.pos.x
                         local dy = bSt.pos.y - ownSt.pos.y
+                        local dz = bSt.pos.z - ownSt.pos.z
                         local dist2d = math.sqrt(dx * dx + dy * dy)
+                        local dist3d = math.sqrt(dx * dx + dy * dy + dz * dz)
                         local fwd = ownSt.rot.forward
                         local fLen2d = math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y)
                         local dot2d = (dist2d > 1e-3 and fLen2d > 1e-3) and ((dx * fwd.x + dy * fwd.y) / (dist2d * fLen2d)) or 0
+                        local carSpd = vector.magnitude(ownSt.vel)
+                        local closingSpd = dist3d > 1e-3 and (((ownSt.vel.x - bSt.vel.x) * dx + (ownSt.vel.y - bSt.vel.y) * dy + (ownSt.vel.z - bSt.vel.z) * dz) / dist3d) or 0
+                        local ownEta = dist3d / math.max(850, math.max(0, closingSpd) + ((ownSt.boost or 0) >= 20 and 780 or 380))
+                        local tInt = math.clamp(ownEta, 0.16, 1.15)
+                        local oppEtaAdv = 0
+                        if oppSt and not oppSt.isDemoed then
+                            local odx, ody, odz = bSt.pos.x - oppSt.pos.x, bSt.pos.y - oppSt.pos.y, bSt.pos.z - oppSt.pos.z
+                            local oDist3d = math.sqrt(odx * odx + ody * ody + odz * odz)
+                            local oClose = oDist3d > 1e-3 and (((oppSt.vel.x - bSt.vel.x) * odx + (oppSt.vel.y - bSt.vel.y) * ody + (oppSt.vel.z - bSt.vel.z) * odz) / oDist3d) or 0
+                            local oppEta = oDist3d / math.max(850, math.max(0, oClose) + ((oppSt.boost or 0) >= 20 and 780 or 380))
+                            oppEtaAdv = ownEta - oppEta
+                        end
+
                         liveTelemetry.hasMatch = true
                         liveTelemetry.trainActive = trainActive == true
                         liveTelemetry.isFreeplay = isFreeplayNow == true
@@ -7612,15 +7747,23 @@ task.spawn(function()
                         liveTelemetry.isOnGround = ownSt.isOnGround == true
                         liveTelemetry.carZ = ownSt.pos.z
                         liveTelemetry.carVelZ = ownSt.vel.z
+                        liveTelemetry.carUpZ = (ownSt.rot and ownSt.rot.up and ownSt.rot.up.z) or 1
+                        liveTelemetry.carSpeed = carSpd
                         liveTelemetry.carBoost = ownSt.boost or 0
                         liveTelemetry.hasJumped = ownSt.hasJumped == true
                         liveTelemetry.isFlipping = ownSt.isFlipping == true
                         liveTelemetry.ballZ = bSt.pos.z
                         liveTelemetry.ballVelZ = bSt.vel.z
+                        liveTelemetry.ballPredZ_04 = predictBallisticZ(bSt, 0.40)
+                        liveTelemetry.ballInterceptZ = predictBallisticZ(bSt, tInt)
                         liveTelemetry.ballDist2D = dist2d
+                        liveTelemetry.ballDist3D = dist3d
                         liveTelemetry.facingDot2D = dot2d
-                        liveTelemetry.isKickoff = (not isFreeplayNow) and math.abs(bSt.pos.x) < 8 and math.abs(bSt.pos.y) < 8 and bSt.pos.z < 120
-                        liveTelemetry.isEmergencySave = (not isFreeplayNow) and (isShotOnGoal == true or isBoxDanger == true)
+                        liveTelemetry.closingSpeed = closingSpd
+                        liveTelemetry.oppEtaAdvantage = oppEtaAdv
+                        liveTelemetry.aerialSaveActive = SSL.isAerialSaveActive()
+                        liveTelemetry.isKickoff = (not isFreeplayNow) and math.abs(bSt.pos.x) < 18 and math.abs(bSt.pos.y) < 18 and bSt.pos.z < 120 and vector.magnitude(bSt.vel) < 35
+                        liveTelemetry.isEmergencySave = (not isFreeplayNow) and (isShotOnGoal == true or isBoxDanger == true or isAerialThreatNow == true)
                         liveTelemetry.autoMatchHint = autoMatchHint
                     end
 
@@ -7645,20 +7788,34 @@ task.spawn(function()
                     Observation.track(frameData.own, frameData.opponent, frameData.tick)
                     publish()
 
-                    -- Immediate retrigger on role handoff (2ND_MAN -> 1ST_MAN) or hard shot impulse toward our goal!
-                    if SSL.consumeForceRepick() and not job then
-                        nextTick = frameData.tick
-                    elseif (not isFreeplayNow) and (not job) and lastObsBallVel and frameData.tick < nextTick then
-                        local dv = vector.magnitude(frameData.ball.vel - lastObsBallVel)
-                        local velTowardsOwn = frameData.ball.vel.y * (-attackSign)
-                        if dv > 380 and velTowardsOwn > 220 and (previous[6] == 0 or not frameData.own.isOnGround) then
+                    if env.PrimeHybridIdleWolvot then
+                        wasHybridIdle = true
+                        wasAirborneLastFrame = not frameData.own.isOnGround
+                        if job then job = nil; activeJobTick = nil end
+                        return
+                    end
+                    if wasHybridIdle then
+                        wasHybridIdle = false
+                        SSL.onHybridTakeover()
+                        if action and frameData.own.isOnGround and action[6] > 0 then
+                            action = { action[1] ~= 0 and action[1] or 1, action[2], 0, action[2], 0, 0, action[7], 0 }
+                        end
+                        if not job then
                             nextTick = frameData.tick
                         end
                     end
 
-                    if env.PrimeHybridIdleWolvot then
-                        if job then job = nil; activeJobTick = nil end
-                        return
+                    local justLanded = wasAirborneLastFrame and frameData.own.isOnGround
+                    wasAirborneLastFrame = not frameData.own.isOnGround
+
+                    -- Immediate retrigger on role handoff, wheel touchdown, or ANY sharp ball touch/bounce across the pitch!
+                    if (SSL.consumeForceRepick() or justLanded) and not job then
+                        nextTick = frameData.tick
+                    elseif (not job) and lastObsBallVel and frameData.tick < nextTick then
+                        local dv = vector.magnitude(frameData.ball.vel - lastObsBallVel)
+                        if dv > 270 and (previous[6] == 0 or not frameData.own.isOnGround) then
+                            nextTick = frameData.tick
+                        end
                     end
                     if not job and frameData.tick >= nextTick then
                         lastObsBallVel = frameData.ball.vel
