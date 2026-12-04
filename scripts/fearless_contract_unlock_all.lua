@@ -1313,7 +1313,7 @@ elseif not _G.YDX_FC_FIRESERVER_HOOKED and type(hookfunction) == "function" then
 end
 
 -- ============================================================
--- 10. EVENT-DRIVEN SYNC & THIRD PERSON [B] TOGGLE (ZERO ROLLBACK / DESYNC)
+-- 10. EVENT-DRIVEN SYNC & THIRD PERSON [V] TOGGLE (ZERO ROLLBACK / DESYNC)
 -- ============================================================
 local Connections = {}
 
@@ -1324,7 +1324,7 @@ table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
     ForceRefreshInMatchWeapons()
 end))
 
--- Third Person Camera Controller (Toggle with [B])
+-- Third Person Camera Controller (Toggle with [V])
 local ThirdPersonEnabled = false
 local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
 local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
@@ -1389,7 +1389,7 @@ local function UpdateThirdPersonToast(state)
         lbl.Font = Enum.Font.GothamBold
         lbl.TextSize = 13
         lbl.TextColor3 = state and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
-        lbl.Text = state and "THIRD PERSON [B]: ON" or "THIRD PERSON [B]: OFF"
+        lbl.Text = state and "THIRD PERSON [V]: ON" or "THIRD PERSON [V]: OFF"
         lbl.Parent = sg
         Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
         local st = Instance.new("UIStroke", lbl)
@@ -1496,7 +1496,7 @@ end
 
 table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed or UserInputService:GetFocusedTextBox() then return end
-    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.B then
+    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.V then
         SetThirdPerson(not ThirdPersonEnabled)
     end
 end))
@@ -1533,4 +1533,4 @@ end
 
 -- Initial broadcast
 BroadcastAllUnlockedStates()
-print("[FEARLESS CONTRACT UNLOCK ALL] Loaded (Zero-Desync Fix + Third Person [B])!")
+print("[FEARLESS CONTRACT UNLOCK ALL] Loaded (Zero-Desync Fix + Third Person [V])!")
