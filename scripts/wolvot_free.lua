@@ -5469,7 +5469,7 @@ task.spawn(function()
                                     col + 2 < inputs and read(bytes, base + (col + 2) * 4) or 0
                                 )
                             end
-                            if row % 16 == 0 and checkpoint then
+                            if row % 64 == 0 and checkpoint then
                                 checkpoint("Preparing layer " .. index .. "/9", (index - 1 + row / outputs) / 9)
                             end
                         end
@@ -5495,12 +5495,17 @@ task.spawn(function()
                     return setmetatable({ layers = layers }, Policy)
                 end
 
-                function Policy:forward(observation, checkpoint)
+                function Policy:forward(observation: {number}, checkpoint)
                     assert(#observation == 109, "Expected 109 observations")
-                    local x = observation
+                    local x: {number} = observation
                     for _, layer in self.layers do
-                        local packed, weights, groups, outputs, b, y = layer.packed, layer.w, layer.groups, layer.outputs, layer.b, layer.x
-                        local inputs = layer.inputs
+                        local packed: {vector} = layer.packed
+                        local weights: {vector} = layer.w
+                        local groups: number = layer.groups
+                        local outputs: number = layer.outputs
+                        local inputs: number = layer.inputs
+                        local b: {number} = layer.b
+                        local y: {number} = layer.x
                         for j = 1, groups do
                             local col = (j - 1) * 3
                             packed[j] = create(
@@ -5509,49 +5514,49 @@ task.spawn(function()
                                 col + 3 <= inputs and x[col + 3] or 0
                             )
                         end
-                        local limit4 = groups - (groups % 4)
                         local row = 0
-                        while row <= outputs - 2 do
-                            local base0 = row * groups
-                            local base1 = base0 + groups
-                            local a0, a1, a2, a3 = zero, zero, zero, zero
-                            local b0, b1, b2, b3 = zero, zero, zero, zero
-                            local j = 1
-                            while j <= limit4 do
-                                local p0, p1, p2, p3 = packed[j], packed[j + 1], packed[j + 2], packed[j + 3]
-                                local idx0, idx1 = base0 + j, base1 + j
-                                a0 += weights[idx0] * p0
-                                a1 += weights[idx0 + 1] * p1
-                                a2 += weights[idx0 + 2] * p2
-                                a3 += weights[idx0 + 3] * p3
-                                b0 += weights[idx1] * p0
-                                b1 += weights[idx1 + 1] * p1
-                                b2 += weights[idx1 + 2] * p2
-                                b3 += weights[idx1 + 3] * p3
-                                j += 4
+                        while row <= outputs - 8 do
+                            local b0 = row * groups
+                            local b1 = b0 + groups
+                            local b2 = b1 + groups
+                            local b3 = b2 + groups
+                            local b4 = b3 + groups
+                            local b5 = b4 + groups
+                            local b6 = b5 + groups
+                            local b7 = b6 + groups
+                            local a0: vector, a1: vector, a2: vector, a3: vector = zero, zero, zero, zero
+                            local a4: vector, a5: vector, a6: vector, a7: vector = zero, zero, zero, zero
+                            for j = 1, groups do
+                                local pj: vector = packed[j]
+                                a0 += weights[b0 + j] * pj
+                                a1 += weights[b1 + j] * pj
+                                a2 += weights[b2 + j] * pj
+                                a3 += weights[b3 + j] * pj
+                                a4 += weights[b4 + j] * pj
+                                a5 += weights[b5 + j] * pj
+                                a6 += weights[b6 + j] * pj
+                                a7 += weights[b7 + j] * pj
                             end
-                            while j <= groups do
-                                local pj = packed[j]
-                                a0 += weights[base0 + j] * pj
-                                b0 += weights[base1 + j] * pj
-                                j += 1
-                            end
-                            local s0 = a0 + a1 + a2 + a3
-                            local s1 = b0 + b1 + b2 + b3
-                            y[row + 1] = s0.x + s0.y + s0.z + b[row + 1]
-                            y[row + 2] = s1.x + s1.y + s1.z + b[row + 2]
-                            row += 2
-                            if bit32.band(row, 15) == 0 and checkpoint then checkpoint() end
+                            y[row + 1] = a0.x + a0.y + a0.z + b[row + 1]
+                            y[row + 2] = a1.x + a1.y + a1.z + b[row + 2]
+                            y[row + 3] = a2.x + a2.y + a2.z + b[row + 3]
+                            y[row + 4] = a3.x + a3.y + a3.z + b[row + 4]
+                            y[row + 5] = a4.x + a4.y + a4.z + b[row + 5]
+                            y[row + 6] = a5.x + a5.y + a5.z + b[row + 6]
+                            y[row + 7] = a6.x + a6.y + a6.z + b[row + 7]
+                            y[row + 8] = a7.x + a7.y + a7.z + b[row + 8]
+                            row += 8
+                            if bit32.band(row, 127) == 0 and checkpoint then checkpoint() end
                         end
                         while row < outputs do
                             local base = row * groups
-                            local acc = zero
+                            local acc: vector = zero
                             for j = 1, groups do acc += weights[base + j] * packed[j] end
                             y[row + 1] = acc.x + acc.y + acc.z + b[row + 1]
                             row += 1
                         end
                         if layer.g then
-                            local g, n = layer.g, layer.n
+                            local g: {number}, n: {number} = layer.g, layer.n
                             local mean = 0
                             for i = 1, outputs do mean += y[i] end
                             mean /= outputs
@@ -5592,8 +5597,7 @@ task.spawn(function()
                     if isMobile then
                         return math.clamp(dt * .28, .0018, .0038)
                     end
-                    if dt <= 1 / 55 then return math.clamp(dt * .38, .0020, .0052) end
-                    return math.clamp(dt * .30, .0045, .0080)
+                    return .0068
                 end
                 return Controller
             end)()
@@ -6748,7 +6752,7 @@ task.spawn(function()
             local loadSlice = os.clock()
             local function loading(stage, fraction)
                 if not alive then error("Unloaded", 0) end
-                if os.clock() - loadSlice >= .005 then
+                if os.clock() - loadSlice >= (isMobile and .005 or .016) then
                     status(stage .. " | " .. math.floor(fraction * 100) .. "%")
                     task.wait()
                     loadSlice = os.clock()
@@ -7813,7 +7817,7 @@ task.spawn(function()
                         nextTick = frameData.tick
                     elseif (not job) and lastObsBallVel and frameData.tick < nextTick then
                         local dv = vector.magnitude(frameData.ball.vel - lastObsBallVel)
-                        if dv > 270 and (previous[6] == 0 or not frameData.own.isOnGround) then
+                        if dv > 210 and (previous[6] == 0 or not frameData.own.isOnGround) then
                             nextTick = frameData.tick
                         end
                     end
@@ -7827,7 +7831,19 @@ task.spawn(function()
                         local requestedGeneration, requestedTick = generation, frameData.tick
                         local began = os.clock()
                         activeJobTick = frameData.tick
-                        nextTick = frameData.tick + 8
+                        local wolvotInterval = 8
+                        if not isMobile then
+                            local ownNow = frameData.own
+                            local bDistNow = liveTelemetry.ballDist3D or 9999
+                            if ownNow.isJumping or ownNow.isFlipping or previous[6] == 1 then
+                                wolvotInterval = 5
+                            elseif not ownNow.isOnGround then
+                                wolvotInterval = (bDistNow < 540 and averageFrame <= 1 / 52) and 2 or 3
+                            else
+                                wolvotInterval = (bDistNow < 650 and averageFrame <= 1 / 52) and 3 or 4
+                            end
+                        end
+                        nextTick = frameData.tick + wolvotInterval
                         job = coroutine.create(function()
                             local sliceStart = os.clock()
                             local compute = 0
