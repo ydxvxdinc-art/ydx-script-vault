@@ -1138,6 +1138,76 @@ local function BuildUnlockedProgressionState(baseState)
     }
 end
 
+local LatestRosterPayloads = {}
+
+local function CloneAndPatchLocalProfile(val, isMatchedKey, seen)
+    if type(val) ~= "table" then
+        return val
+    end
+    seen = seen or {}
+    if seen[val] then
+        return seen[val]
+    end
+
+    local out = {}
+    seen[val] = out
+
+    local myId = LocalPlayer and LocalPlayer.UserId
+    local myIdStr = myId and tostring(myId) or nil
+    local myName = LocalPlayer and LocalPlayer.Name or nil
+
+    local isSelfEntry = isMatchedKey == true
+        or (myId ~= nil and (tonumber(val.userId) == myId or tonumber(val.playerId) == myId))
+        or (myId ~= nil and ((type(val.id) == "number" and val.id == myId) or (myIdStr ~= nil and val.id == myIdStr)))
+        or (myName ~= nil and ((val.name ~= nil and val.name == myName) or (val.username ~= nil and val.username == myName)))
+
+    for k, v in pairs(val) do
+        local keyMatchesSelf = (myId ~= nil and (k == myId or k == myIdStr or (myName ~= nil and k == myName)))
+        out[k] = CloneAndPatchLocalProfile(v, keyMatchesSelf, seen)
+    end
+
+    if isSelfEntry then
+        local cardId = PersistentState.EquippedCardId or AllCardIds[1]
+        local titleId = PersistentState.EquippedTitleId or "champion_2021"
+        if cardId then
+            out.cardId = cardId
+            out.playerCardId = cardId
+            if out.bannerId ~= nil then
+                out.bannerId = cardId
+            end
+        end
+        if titleId then
+            out.titleId = titleId
+        end
+        out.level = 500
+        out.accountLevel = 500
+        out.masteryLevel = 30
+        out.masteryActLevel = 10
+        out.masteryFlourish = 3
+        out.flourishTier = 3
+        out.masteryBorder = 4
+    end
+
+    return out
+end
+
+local function BuildPatchedRosterState(remoteName, baseState)
+    if type(baseState) == "table" then
+        LatestRosterPayloads[remoteName] = baseState
+    end
+    local src = (type(baseState) == "table" and baseState) or LatestRosterPayloads[remoteName]
+    if type(src) ~= "table" then
+        return baseState
+    end
+    return CloneAndPatchLocalProfile(src, false, {})
+end
+
+local function MakeRosterTransformer(remoteName)
+    return function(baseState)
+        return BuildPatchedRosterState(remoteName, baseState)
+    end
+end
+
 -- ============================================================
 -- 7. SYNC ATTRIBUTES, CONTROLLERS & FIRST-PERSON VIEWMODEL
 -- ============================================================
@@ -1363,18 +1433,51 @@ local function StepFirstPersonBuddy(cam, myChar)
     end
 end
 
-local function SyncPlayerAndCharacterAttributes()
+local PROFILE_ATTR_DEFAULTS = {
+    AccountLevel = 500,
+    Level = 500,
+    MasteryLevel = 30,
+    MasteryActLevel = 10,
+    MasteryFlourish = 3,
+    MasteryBorder = 4,
+    FearlessGems = 999999,
+}
+
+local SyncingProfileAttrs = false
+
+local function GetDesiredProfileAttributeValue(attrName)
+    if attrName == "PlayerCardId" then
+        return PersistentState.EquippedCardId
+    elseif attrName == "TitleId" then
+        return PersistentState.EquippedTitleId or "champion_2021"
+    end
+    return PROFILE_ATTR_DEFAULTS[attrName]
+end
+
+local function SyncLocalProfileAttributesOnly()
+    if SyncingProfileAttrs or not LocalPlayer then return end
+    SyncingProfileAttrs = true
     pcall(function()
-        if PersistentState.EquippedCardId then
-            LocalPlayer:SetAttribute("PlayerCardId", PersistentState.EquippedCardId)
+        local cardId = GetDesiredProfileAttributeValue("PlayerCardId")
+        if cardId and LocalPlayer:GetAttribute("PlayerCardId") ~= cardId then
+            LocalPlayer:SetAttribute("PlayerCardId", cardId)
         end
-        if PersistentState.EquippedTitleId then
-            LocalPlayer:SetAttribute("TitleId", PersistentState.EquippedTitleId)
+        local titleId = GetDesiredProfileAttributeValue("TitleId")
+        if titleId and LocalPlayer:GetAttribute("TitleId") ~= titleId then
+            LocalPlayer:SetAttribute("TitleId", titleId)
         end
-        LocalPlayer:SetAttribute("AccountLevel", 500)
-        LocalPlayer:SetAttribute("Level", 500)
-        LocalPlayer:SetAttribute("MasteryFlourish", 3)
-        LocalPlayer:SetAttribute("MasteryActLevel", 10)
+        for attrName, desiredVal in pairs(PROFILE_ATTR_DEFAULTS) do
+            if LocalPlayer:GetAttribute(attrName) ~= desiredVal then
+                LocalPlayer:SetAttribute(attrName, desiredVal)
+            end
+        end
+    end)
+    SyncingProfileAttrs = false
+end
+
+local function SyncPlayerAndCharacterAttributes()
+    SyncLocalProfileAttributesOnly()
+    pcall(function()
         if PersistentState.SelectedAgent then
             LocalPlayer:SetAttribute("Agent", PersistentState.SelectedAgent)
         end
@@ -1560,7 +1663,23 @@ local function FireRemoteClientListeners(remoteName, payload)
     end)
 end
 
+local RosterRemoteNames = {
+    "LobbyStateChanged",
+    "ScoreboardChanged",
+    "MatchStateChanged",
+    "RankMatchSummary",
+}
+
+local function BroadcastPatchedRosterStates()
+    for _, remName in ipairs(RosterRemoteNames) do
+        if LatestRosterPayloads[remName] ~= nil then
+            FireRemoteClientListeners(remName, BuildPatchedRosterState(remName, nil))
+        end
+    end
+end
+
 local function BroadcastAllUnlockedStates()
+    SyncLocalProfileAttributesOnly()
     FireRemoteClientListeners("ShopState", BuildUnlockedShopState())
     FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
     FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
@@ -1568,6 +1687,7 @@ local function BroadcastAllUnlockedStates()
     FireRemoteClientListeners("SprayState", BuildUnlockedSprayState())
     FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
     FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
+    BroadcastPatchedRosterStates()
 
     if SkinState and SkinState.changed then
         pcall(function() SkinState.changed:Fire(BuildUnlockedSkinState()) end)
@@ -1636,6 +1756,10 @@ _G.YDX_FC_REMOTE_TRANSFORMERS = {
     SprayState = function() return BuildUnlockedSprayState() end,
     PlayerCardState = function() return BuildUnlockedCardState() end,
     ProgressionState = BuildUnlockedProgressionState,
+    LobbyStateChanged = MakeRosterTransformer("LobbyStateChanged"),
+    ScoreboardChanged = MakeRosterTransformer("ScoreboardChanged"),
+    MatchStateChanged = MakeRosterTransformer("MatchStateChanged"),
+    RankMatchSummary = MakeRosterTransformer("RankMatchSummary"),
 }
 local RemoteTransformMap = _G.YDX_FC_REMOTE_TRANSFORMERS
 
@@ -1711,7 +1835,10 @@ if Bridge and type(Bridge.onRemote) == "function" then
             local conn = origOnRemote(remoteName, wrapped)
             task.defer(function()
                 local tFn = _G.YDX_FC_REMOTE_TRANSFORMERS and _G.YDX_FC_REMOTE_TRANSFORMERS[remoteName]
-                pcall(callback, tFn and tFn(nil) or transformFn(nil))
+                local initial = tFn and tFn(nil) or transformFn(nil)
+                if initial ~= nil then
+                    pcall(callback, initial)
+                end
             end)
             return conn
         end
@@ -1901,13 +2028,16 @@ RegisterCosmeticHandler("PlayerCardAction", function(action, cardId)
         PersistentState.EquippedCardId = cardId
         SavePersistentState()
         task.defer(function()
-            LocalPlayer:SetAttribute("PlayerCardId", cardId)
+            SyncLocalProfileAttributesOnly()
             FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
+            BroadcastPatchedRosterStates()
         end)
         return true
     elseif action == "Sync" then
         task.defer(function()
+            SyncLocalProfileAttributesOnly()
             FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
+            BroadcastPatchedRosterStates()
         end)
     end
     return false
@@ -1918,8 +2048,9 @@ RegisterCosmeticHandler("TitleAction", function(action, titleId)
         PersistentState.EquippedTitleId = titleId
         SavePersistentState()
         task.defer(function()
-            LocalPlayer:SetAttribute("TitleId", titleId)
+            SyncLocalProfileAttributesOnly()
             FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
+            BroadcastPatchedRosterStates()
         end)
         return true
     end
@@ -1951,13 +2082,17 @@ RegisterCosmeticHandler("AgentMasteryAction", function(data)
             end
             SavePersistentState()
             task.defer(function()
+                SyncLocalProfileAttributesOnly()
                 FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
                 FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
+                BroadcastPatchedRosterStates()
             end)
             return true
         elseif data.op == "sync" or data.op == "buyStage" or data.op == "buyContractTier" or data.op == "markRead" then
             task.defer(function()
+                SyncLocalProfileAttributesOnly()
                 FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
+                BroadcastPatchedRosterStates()
             end)
             if data.op ~= "sync" then
                 return true
@@ -2006,6 +2141,25 @@ end)
 -- 10. COMBAT: SILENT AIM (FOV + WALL CHECK), THIRD PERSON [V] & HUD
 -- ============================================================
 local Connections = {}
+
+local function AttachLocalProfileAttrGuards()
+    if not LocalPlayer then return end
+    local watchedAttrs = { "PlayerCardId", "TitleId" }
+    for attrName in pairs(PROFILE_ATTR_DEFAULTS) do
+        table.insert(watchedAttrs, attrName)
+    end
+    for _, attrName in ipairs(watchedAttrs) do
+        table.insert(Connections, LocalPlayer:GetAttributeChangedSignal(attrName):Connect(function()
+            if SyncingProfileAttrs then return end
+            local desired = GetDesiredProfileAttributeValue(attrName)
+            if desired ~= nil and LocalPlayer:GetAttribute(attrName) ~= desired then
+                task.defer(SyncLocalProfileAttributesOnly)
+            end
+        end))
+    end
+end
+AttachLocalProfileAttrGuards()
+SyncLocalProfileAttributesOnly()
 
 -- Sync skins/attributes cleanly ONLY on spawn (never spam RenderStepped or block weapon switching!)
 table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
