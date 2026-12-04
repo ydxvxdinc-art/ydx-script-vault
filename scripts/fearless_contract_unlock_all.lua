@@ -37,6 +37,8 @@ local SAVE_FILE = "ydx_fearless_contract_unlock.json"
 
 local PersistentState = {
     EquippedSkins = {},
+    EquippedVariantsBySkin = {},
+    EquippedVariantsByWeapon = {},
     EquippedBuddies = {},
     SprayWheel = nil,
     EquippedCardId = nil,
@@ -55,6 +57,20 @@ local function LoadPersistentState()
                     if type(decoded.EquippedSkins) == "table" then
                         for k, v in pairs(decoded.EquippedSkins) do
                             PersistentState.EquippedSkins[tostring(k)] = tostring(v)
+                        end
+                    end
+                    if type(decoded.EquippedVariantsBySkin) == "table" then
+                        for k, v in pairs(decoded.EquippedVariantsBySkin) do
+                            if type(v) == "string" or type(v) == "number" then
+                                PersistentState.EquippedVariantsBySkin[tostring(k)] = v
+                            end
+                        end
+                    end
+                    if type(decoded.EquippedVariantsByWeapon) == "table" then
+                        for k, v in pairs(decoded.EquippedVariantsByWeapon) do
+                            if type(v) == "string" or type(v) == "number" then
+                                PersistentState.EquippedVariantsByWeapon[tostring(k)] = v
+                            end
                         end
                     end
                     if type(decoded.EquippedBuddies) == "table" then
@@ -237,6 +253,33 @@ local AllSkinIds = {}
 local AllSkinById = {}
 local StandardSkinByWeapon = {}
 local PremiumSkinByWeapon = {}
+local AllVariantIdsBySkin = {}
+local AllVariantsOwnedList = {}
+local AllVariantsOwnedMap = {}
+local VariantParentById = {}
+
+local function RecordVariantEntry(skinId, weaponId, vEntry, fallbackIdx)
+    local vId = nil
+    if type(vEntry) == "table" then
+        vId = vEntry.id or vEntry.variantId or vEntry.chromaId or vEntry.colorId or vEntry.key or vEntry.name or fallbackIdx
+    elseif type(vEntry) == "string" or type(vEntry) == "number" then
+        vId = vEntry
+    end
+    if vId == nil then return end
+    local vList = AllVariantIdsBySkin[skinId]
+    if not vList then
+        vList = {}
+        AllVariantIdsBySkin[skinId] = vList
+    end
+    if not table.find(vList, vId) then
+        table.insert(vList, vId)
+    end
+    if not AllVariantsOwnedMap[vId] then
+        AllVariantsOwnedMap[vId] = true
+        table.insert(AllVariantsOwnedList, vId)
+    end
+    VariantParentById[vId] = { skinId = skinId, weaponId = weaponId }
+end
 
 if SkinCatalog and type(SkinCatalog.all) == "table" then
     for _, skin in ipairs(SkinCatalog.all) do
@@ -249,6 +292,31 @@ if SkinCatalog and type(SkinCatalog.all) == "table" then
                 -- Keep track of a cool non-standard skin per weapon if user hasn't picked one yet
                 if not PremiumSkinByWeapon[skin.weaponId] then
                     PremiumSkinByWeapon[skin.weaponId] = skin.id
+                end
+            end
+            for _, fieldName in ipairs({ "variants", "chromas", "colors", "colorVariants", "styles" }) do
+                local vTbl = skin[fieldName]
+                if type(vTbl) == "table" then
+                    for idx, vEntry in pairs(vTbl) do
+                        RecordVariantEntry(skin.id, skin.weaponId, vEntry, idx)
+                    end
+                end
+            end
+        end
+    end
+end
+
+if SkinCatalog and type(SkinCatalog) == "table" then
+    for _, mapKey in ipairs({ "variantsBySkin", "chromasBySkin", "colorsBySkin" }) do
+        local mapTbl = SkinCatalog[mapKey]
+        if type(mapTbl) == "table" then
+            for skinId, vList in pairs(mapTbl) do
+                if type(vList) == "table" then
+                    local skinDef = AllSkinById[skinId]
+                    local wId = skinDef and skinDef.weaponId
+                    for idx, vEntry in pairs(vList) do
+                        RecordVariantEntry(skinId, wId, vEntry, idx)
+                    end
                 end
             end
         end
@@ -353,6 +421,44 @@ if Titles and type(Titles) == "table" then
     end
 end
 
+local OrigSkinSnapshot = nil
+if SkinState then
+    local origGet = GetOrigFn(SkinState, "get")
+    if type(origGet) == "function" then
+        local okSnap, snap = pcall(origGet)
+        if okSnap and type(snap) == "table" then
+            OrigSkinSnapshot = snap
+        end
+    end
+end
+local LatestRealSkinState = OrigSkinSnapshot
+local LatestRealShopState = nil
+
+local function ApplyCustomSkinToSlot(slotEntry)
+    if type(slotEntry) ~= "table" or type(slotEntry.id) ~= "string" then return end
+    local customSkin = PersistentState.EquippedSkins[slotEntry.id]
+    if type(customSkin) ~= "string" or customSkin == "" or customSkin == StandardSkinByWeapon[slotEntry.id] then
+        return
+    end
+    pcall(function()
+        Unfreeze(slotEntry)
+        slotEntry.skinId = customSkin
+        local customVar = PersistentState.EquippedVariantsBySkin[customSkin] or PersistentState.EquippedVariantsByWeapon[slotEntry.id]
+        if customVar ~= nil then
+            local wroteExisting = false
+            for _, vKey in ipairs({ "variantId", "variant", "chromaId", "chroma", "colorId", "color", "skinVariant" }) do
+                if slotEntry[vKey] ~= nil then
+                    slotEntry[vKey] = customVar
+                    wroteExisting = true
+                end
+            end
+            if not wroteExisting then
+                slotEntry.variantId = customVar
+            end
+        end
+    end)
+end
+
 -- ============================================================
 -- 5. PATCH SHARED CATALOGS & LOGIC RULES IN-PLACE
 -- ============================================================
@@ -394,6 +500,18 @@ local function PatchCatalogsAndRules()
         end
         ShopCatalog.agentRentalCost = function()
             return 0
+        end
+        for k, v in pairs(ShopCatalog) do
+            if type(k) == "string" and type(v) == "function" then
+                local kl = string.lower(k)
+                if string.find(kl, "variant") or string.find(kl, "chroma") or string.find(kl, "color") then
+                    if string.find(kl, "lock") and not string.find(kl, "unlock") then
+                        ShopCatalog[k] = function() return false end
+                    elseif string.find(kl, "unlock") or string.find(kl, "canaccess") or string.find(kl, "canequip") or string.find(kl, "canuse") or string.find(kl, "canselect") or string.find(kl, "owned") then
+                        ShopCatalog[k] = function() return true end
+                    end
+                end
+            end
         end
     end
 
@@ -518,23 +636,73 @@ local function PatchCatalogsAndRules()
         end
     end
 
-    -- F. Patch SkinRules.selectedSkin cleanly using true original function
+    -- F. Patch SkinRules cleanly while preserving custom variant behavior
     if SkinRules then
         Unfreeze(SkinRules)
         local origSelectedSkin = GetOrigFn(SkinRules, "selectedSkin")
-        SkinRules.selectedSkin = function(weaponId, equippedMap, standardMap)
+        SkinRules.selectedSkin = function(weaponId, equippedMap, standardMap, ...)
             local custom = PersistentState.EquippedSkins[weaponId]
-            if type(custom) == "string" and custom ~= StandardSkinByWeapon[weaponId] and SkinRules.isValidPair(weaponId, custom) then
+            if type(custom) == "string" and custom ~= StandardSkinByWeapon[weaponId] and (SkinRules.isValidPair(weaponId, custom) or VariantParentById[custom]) then
                 return custom
             end
-            if type(equippedMap) == "table" and type(equippedMap[weaponId]) == "string" and SkinRules.isValidPair(weaponId, equippedMap[weaponId]) then
+            if type(equippedMap) == "table" and type(equippedMap[weaponId]) == "string" and (SkinRules.isValidPair(weaponId, equippedMap[weaponId]) or VariantParentById[equippedMap[weaponId]]) then
                 return equippedMap[weaponId]
             end
-            return origSelectedSkin(weaponId, equippedMap, standardMap)
+            return origSelectedSkin(weaponId, equippedMap, standardMap, ...)
         end
-        SkinRules.isEquipped = function(weaponId, skinId, equippedMap)
+
+        local origIsEquipped = GetOrigFn(SkinRules, "isEquipped")
+        SkinRules.isEquipped = function(weaponId, skinId, equippedMap, ...)
+            local effectiveMap = equippedMap
+            local custom = PersistentState.EquippedSkins[weaponId]
+            if type(custom) == "string" and custom ~= "" then
+                effectiveMap = type(equippedMap) == "table" and table.clone(equippedMap) or {}
+                effectiveMap[weaponId] = custom
+            end
+            if type(origIsEquipped) == "function" then
+                local ok, res = pcall(origIsEquipped, weaponId, skinId, effectiveMap, ...)
+                if ok and type(res) == "boolean" then
+                    if select("#", ...) >= 1 then
+                        return res
+                    end
+                    if res then return true end
+                end
+            end
             local active = PersistentState.EquippedSkins[weaponId] or (type(equippedMap) == "table" and equippedMap[weaponId])
             return active == skinId and SkinRules.isValidPair(weaponId, skinId)
+        end
+
+        for k, v in pairs(SkinRules) do
+            if type(k) == "string" and type(v) == "function" then
+                local kl = string.lower(k)
+                if string.find(kl, "variant") or string.find(kl, "chroma") or string.find(kl, "color") then
+                    if string.find(kl, "unlock") or string.find(kl, "canaccess") or string.find(kl, "canequip") or string.find(kl, "canuse") or string.find(kl, "canselect") then
+                        SkinRules[k] = function() return true end
+                    elseif string.find(kl, "lock") then
+                        SkinRules[k] = function() return false end
+                    elseif string.find(kl, "selected") or kl == "variantfor" or kl == "chromafor" or kl == "equippedvariant" or kl == "equippedchroma" then
+                        local origVarFn = GetOrigFn(SkinRules, k)
+                        SkinRules[k] = function(a1, a2, ...)
+                            local wId = (SkinCatalog and SkinCatalog.byWeapon and SkinCatalog.byWeapon[a1] and a1) or (AllSkinById[a1] and AllSkinById[a1].weaponId)
+                            local sId = (AllSkinById[a1] and a1) or (AllSkinById[a2] and a2) or (wId and PersistentState.EquippedSkins[wId])
+                            local chosen = (sId and PersistentState.EquippedVariantsBySkin[sId]) or (wId and PersistentState.EquippedVariantsByWeapon[wId])
+                            if chosen ~= nil then
+                                return chosen
+                            end
+                            return origVarFn(a1, a2, ...)
+                        end
+                    elseif string.find(kl, "equipped") then
+                        local origVarEqFn = GetOrigFn(SkinRules, k)
+                        SkinRules[k] = function(a1, a2, a3, ...)
+                            local ok, res = pcall(origVarEqFn, a1, a2, a3, ...)
+                            if ok and type(res) == "boolean" then
+                                return res
+                            end
+                            return false
+                        end
+                    end
+                end
+            end
         end
     end
 
@@ -547,11 +715,8 @@ local function PatchCatalogsAndRules()
                 local slotData = origEquipped(stateTbl, ...)
                 if type(slotData) == "table" and type(slotData.id) == "string" then
                     local customSkin = PersistentState.EquippedSkins[slotData.id]
-                    if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] and slotData.skinId ~= customSkin then
-                        pcall(function()
-                            Unfreeze(slotData)
-                            slotData.skinId = customSkin
-                        end)
+                    if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] and (slotData.skinId ~= customSkin or PersistentState.EquippedVariantsBySkin[customSkin] ~= nil or PersistentState.EquippedVariantsByWeapon[slotData.id] ~= nil) then
+                        ApplyCustomSkinToSlot(slotData)
                     end
                 end
                 return slotData
@@ -562,29 +727,13 @@ local function PatchCatalogsAndRules()
             ClientWeaponState.applyServerState = function(stateTbl, snapshot, ...)
                 if type(snapshot) == "table" and type(snapshot.slots) == "table" then
                     for _, slotEntry in pairs(snapshot.slots) do
-                        if type(slotEntry) == "table" and type(slotEntry.id) == "string" then
-                            local customSkin = PersistentState.EquippedSkins[slotEntry.id]
-                            if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotEntry.id] then
-                                pcall(function()
-                                    Unfreeze(slotEntry)
-                                    slotEntry.skinId = customSkin
-                                end)
-                            end
-                        end
+                        ApplyCustomSkinToSlot(slotEntry)
                     end
                 end
                 local res = origApplyServerState(stateTbl, snapshot, ...)
                 if type(stateTbl) == "table" and type(stateTbl.slots) == "table" then
                     for _, slotEntry in pairs(stateTbl.slots) do
-                        if type(slotEntry) == "table" and type(slotEntry.id) == "string" then
-                            local customSkin = PersistentState.EquippedSkins[slotEntry.id]
-                            if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotEntry.id] then
-                                pcall(function()
-                                    Unfreeze(slotEntry)
-                                    slotEntry.skinId = customSkin
-                                end)
-                            end
-                        end
+                        ApplyCustomSkinToSlot(slotEntry)
                     end
                 end
                 return res
@@ -599,10 +748,14 @@ PatchCatalogsAndRules()
 -- 6. STATE PAYLOAD BUILDERS (FOR REACT UI & CONTROLLERS)
 -- ============================================================
 local function BuildUnlockedShopState(baseState)
-    local dailyOffers = (type(baseState) == "table" and type(baseState.dailyOffers) == "table") and baseState.dailyOffers or {}
-    local dailyResetAt = (type(baseState) == "table" and type(baseState.dailyResetAt) == "number") and baseState.dailyResetAt or (os.time() + 86400)
+    if type(baseState) == "table" then
+        LatestRealShopState = baseState
+    end
+    local ref = (type(baseState) == "table" and baseState) or LatestRealShopState
+    local dailyOffers = (type(ref) == "table" and type(ref.dailyOffers) == "table") and ref.dailyOffers or {}
+    local dailyResetAt = (type(ref) == "table" and type(ref.dailyResetAt) == "number") and ref.dailyResetAt or (os.time() + 86400)
 
-    return {
+    local out = {
         loaded = true,
         busy = false,
         error = nil,
@@ -612,7 +765,7 @@ local function BuildUnlockedShopState(baseState)
         dailyCap = 1140,
         groupGranted = true,
         allAgentsPass = true,
-        weeklyAgent = (type(baseState) == "table" and baseState.weeklyAgent) or "Vane",
+        weeklyAgent = (type(ref) == "table" and ref.weeklyAgent) or "Vane",
         ownedAgents = table.clone(AllAgentIds),
         ownedBundles = table.clone(AllBundleIds),
         ownedSkins = table.clone(AllSkinIds),
@@ -621,6 +774,23 @@ local function BuildUnlockedShopState(baseState)
         dailyOffers = dailyOffers,
         dailyResetAt = dailyResetAt
     }
+
+    if type(ref) == "table" then
+        for k, v in pairs(ref) do
+            if out[k] == nil and type(k) == "string" and type(v) == "table" then
+                local kl = string.lower(k)
+                if string.find(kl, "variant") or string.find(kl, "chroma") or string.find(kl, "color") then
+                    if v[1] ~= nil then
+                        out[k] = table.clone(AllVariantsOwnedList)
+                    else
+                        out[k] = table.clone(AllVariantsOwnedMap)
+                    end
+                end
+            end
+        end
+    end
+
+    return out
 end
 
 local function GetAgentPref(agentId)
@@ -704,13 +874,82 @@ local function BuildUnlockedMasteryState(baseState)
     }
 end
 
-local function BuildUnlockedSkinState()
-    return {
+local function BuildVariantMergedMap(existingTbl, keyHint)
+    local out = type(existingTbl) == "table" and table.clone(existingTbl) or {}
+    local detectedSkinKeyed = false
+    local detectedWeaponKeyed = false
+    if type(existingTbl) == "table" then
+        for k in pairs(existingTbl) do
+            if AllSkinById[k] then
+                detectedSkinKeyed = true
+            elseif StandardSkinByWeapon[k] ~= nil or (SkinCatalog and SkinCatalog.byWeapon and SkinCatalog.byWeapon[k] ~= nil) then
+                detectedWeaponKeyed = true
+            end
+        end
+    end
+    local hint = type(keyHint) == "string" and string.lower(keyHint) or ""
+    if not detectedSkinKeyed and not detectedWeaponKeyed then
+        if string.find(hint, "skin") then
+            detectedSkinKeyed = true
+        elseif string.find(hint, "weapon") then
+            detectedWeaponKeyed = true
+        end
+    end
+    if detectedSkinKeyed or (not detectedWeaponKeyed) then
+        for skinId, varId in pairs(PersistentState.EquippedVariantsBySkin) do
+            out[skinId] = varId
+        end
+    end
+    if detectedWeaponKeyed or (not detectedSkinKeyed) then
+        for wId, varId in pairs(PersistentState.EquippedVariantsByWeapon) do
+            out[wId] = varId
+        end
+    end
+    return out
+end
+
+local function BuildUnlockedSkinState(baseState)
+    if type(baseState) == "table" then
+        LatestRealSkinState = baseState
+    end
+    local ref = (type(baseState) == "table" and baseState) or LatestRealSkinState or OrigSkinSnapshot
+    local out = {
         loaded = true,
         saving = false,
         error = nil,
         equipped = table.clone(PersistentState.EquippedSkins)
     }
+    local hasAnyVariant = next(PersistentState.EquippedVariantsBySkin) ~= nil or next(PersistentState.EquippedVariantsByWeapon) ~= nil
+
+    if type(ref) == "table" then
+        for k, v in pairs(ref) do
+            if out[k] == nil then
+                if type(v) == "table" and type(k) == "string" then
+                    local kl = string.lower(k)
+                    if string.find(kl, "owned") or string.find(kl, "unlock") then
+                        out[k] = v[1] ~= nil and table.clone(AllVariantsOwnedList) or table.clone(AllVariantsOwnedMap)
+                    elseif string.find(kl, "variant") or string.find(kl, "chroma") or string.find(kl, "color") or string.find(kl, "style") then
+                        out[k] = BuildVariantMergedMap(v, k)
+                    else
+                        out[k] = table.clone(v)
+                    end
+                else
+                    out[k] = v
+                end
+            end
+        end
+    end
+
+    if hasAnyVariant then
+        if out.variants == nil and out.equippedVariants == nil and out.chromas == nil then
+            out.variants = BuildVariantMergedMap(nil, "")
+        end
+        if out.variants == nil and type(ref) == "table" and ref.variants ~= nil then
+            out.variants = BuildVariantMergedMap(ref.variants, "variants")
+        end
+    end
+
+    return out
 end
 
 local function BuildUnlockedBuddyState()
@@ -813,6 +1052,11 @@ local function SyncPlayerAndCharacterAttributes()
             local buddyId = PersistentState.EquippedBuddies[wepId]
             if type(skinId) == "string" and skinId ~= "" then
                 char:SetAttribute("EquippedSkinId", skinId)
+                local varId = PersistentState.EquippedVariantsBySkin[skinId] or PersistentState.EquippedVariantsByWeapon[wepId]
+                if varId ~= nil and skinId ~= StandardSkinByWeapon[wepId] then
+                    char:SetAttribute("EquippedVariantId", tostring(varId))
+                    char:SetAttribute("EquippedSkinVariant", tostring(varId))
+                end
             end
             char:SetAttribute("EquippedBuddyId", type(buddyId) == "string" and buddyId or "")
             char:SetAttribute("TeamChampion", true)
@@ -827,13 +1071,7 @@ local function ForceRefreshInMatchWeapons()
             local ok, st = pcall(WeaponController.state)
             if ok and type(st) == "table" and type(st.slots) == "table" then
                 for _, slotData in pairs(st.slots) do
-                    if type(slotData) == "table" and type(slotData.id) == "string" then
-                        local customSkin = PersistentState.EquippedSkins[slotData.id]
-                        if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] then
-                            Unfreeze(slotData)
-                            slotData.skinId = customSkin
-                        end
-                    end
+                    ApplyCustomSkinToSlot(slotData)
                 end
             end
         end
@@ -1007,13 +1245,22 @@ end
 _G.YDX_FC_REMOTE_TRANSFORMERS = {
     ShopState = BuildUnlockedShopState,
     AgentMasteryState = BuildUnlockedMasteryState,
-    SkinState = function() return BuildUnlockedSkinState() end,
+    SkinState = BuildUnlockedSkinState,
     BuddyState = function() return BuildUnlockedBuddyState() end,
     SprayState = function() return BuildUnlockedSprayState() end,
     PlayerCardState = function() return BuildUnlockedCardState() end,
     ProgressionState = BuildUnlockedProgressionState,
 }
 local RemoteTransformMap = _G.YDX_FC_REMOTE_TRANSFORMERS
+
+for _, rem in ipairs(Remotes:GetChildren()) do
+    if rem:IsA("RemoteEvent") then
+        local rn = string.lower(rem.Name)
+        if (string.find(rn, "variant") or string.find(rn, "chroma")) and string.find(rn, "state") and RemoteTransformMap[rem.Name] == nil then
+            RemoteTransformMap[rem.Name] = BuildUnlockedSkinState
+        end
+    end
+end
 
 -- Wrap existing OnClientEvent connections ONLY on the 7 cosmetic UI remotes (NEVER touch PlayerStateChanged / gameplay remotes!)
 _G.YDX_FC_WRAPPED_CONNS = _G.YDX_FC_WRAPPED_CONNS or setmetatable({}, { __mode = "k" })
@@ -1099,23 +1346,115 @@ local function RegisterCosmeticHandler(remoteName, fn)
     end
 end
 
-RegisterCosmeticHandler("SkinAction", function(action, weaponId, skinId)
-    if (action == "Equip" or action == "Retry") and type(weaponId) == "string" and type(skinId) == "string" then
-        PersistentState.EquippedSkins[weaponId] = skinId
-        SavePersistentState()
-        task.defer(function()
-            FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
-            ForceRefreshInMatchWeapons()
-        end)
-        return true -- consume
-    elseif action == "Sync" then
-        task.defer(function()
-            FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
-            ForceRefreshInMatchWeapons()
-        end)
+local function IsKnownWeaponId(id)
+    if type(id) ~= "string" then return false end
+    if StandardSkinByWeapon[id] ~= nil then return true end
+    if SkinCatalog and type(SkinCatalog.byWeapon) == "table" and SkinCatalog.byWeapon[id] ~= nil then return true end
+    return PersistentState.EquippedSkins[id] ~= nil
+end
+
+local function CommitSkinAndVariantSelection(weaponId, skinId, variantId, hasExplicitVariant)
+    if type(skinId) == "string" and VariantParentById[skinId] and not AllSkinById[skinId] then
+        local info = VariantParentById[skinId]
+        variantId = skinId
+        hasExplicitVariant = true
+        skinId = info.skinId
+        weaponId = weaponId or info.weaponId
     end
+    if type(skinId) == "string" and AllSkinById[skinId] and not weaponId then
+        weaponId = AllSkinById[skinId].weaponId
+    end
+    if type(weaponId) == "string" and (not skinId or skinId == "") then
+        skinId = PersistentState.EquippedSkins[weaponId]
+    end
+
+    if type(weaponId) == "string" and type(skinId) == "string" and skinId ~= "" then
+        PersistentState.EquippedSkins[weaponId] = skinId
+    end
+
+    if hasExplicitVariant then
+        if type(skinId) == "string" and skinId ~= "" then
+            PersistentState.EquippedVariantsBySkin[skinId] = variantId
+        end
+        if type(weaponId) == "string" and weaponId ~= "" then
+            PersistentState.EquippedVariantsByWeapon[weaponId] = variantId
+        end
+    elseif type(skinId) == "string" and skinId ~= "" and type(weaponId) == "string" then
+        -- Switching skin with no explicit variant arg: sync weapon variant to that skin's saved variant (or nil)
+        PersistentState.EquippedVariantsByWeapon[weaponId] = PersistentState.EquippedVariantsBySkin[skinId]
+    end
+
+    SavePersistentState()
+    task.defer(function()
+        FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
+        ForceRefreshInMatchWeapons()
+    end)
+end
+
+local function HandleSkinAction(...)
+    local argc = select("#", ...)
+    local a1, a2, a3, a4 = ...
+
+    if type(a1) == "table" then
+        local op = string.lower(tostring(a1.op or a1.action or a1.type or ""))
+        if op == "sync" then
+            task.defer(function()
+                FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
+                ForceRefreshInMatchWeapons()
+            end)
+            return false
+        end
+        local wId = a1.weaponId or a1.weapon
+        local sId = a1.skinId or a1.skin
+        local vId = a1.variantId or a1.variant or a1.chromaId or a1.chroma or a1.colorId or a1.color or a1.styleId or a1.style
+        local hasVar = (a1.variantId ~= nil or a1.variant ~= nil or a1.chromaId ~= nil or a1.chroma ~= nil or a1.colorId ~= nil or a1.color ~= nil or a1.styleId ~= nil or a1.style ~= nil)
+        CommitSkinAndVariantSelection(wId, sId, vId, hasVar)
+        return true
+    end
+
+    if type(a1) == "string" then
+        local act = string.lower(a1)
+        if act == "sync" then
+            task.defer(function()
+                FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
+                ForceRefreshInMatchWeapons()
+            end)
+            return false
+        elseif act == "equip" or act == "retry" then
+            if type(a2) == "string" and type(a3) == "string" then
+                CommitSkinAndVariantSelection(a2, a3, a4, argc >= 4)
+                return true
+            end
+        elseif string.find(act, "variant") or string.find(act, "chroma") or string.find(act, "color") or string.find(act, "style") then
+            local wId, sId, vId = nil, nil, nil
+            for idx = 2, argc do
+                local val = select(idx, ...)
+                if type(val) == "string" and AllSkinById[val] and not sId then
+                    sId = val
+                    wId = wId or AllSkinById[val].weaponId
+                elseif type(val) == "string" and IsKnownWeaponId(val) and not wId then
+                    wId = val
+                elseif val ~= nil and vId == nil then
+                    vId = val
+                end
+            end
+            CommitSkinAndVariantSelection(wId, sId, vId, true)
+            return true
+        end
+    end
+
     return false
-end)
+end
+
+RegisterCosmeticHandler("SkinAction", HandleSkinAction)
+for _, rem in ipairs(Remotes:GetChildren()) do
+    if rem:IsA("RemoteEvent") then
+        local rn = string.lower(rem.Name)
+        if (string.find(rn, "variant") or string.find(rn, "chroma")) and string.find(rn, "action") then
+            RemoteHandlers[rem] = HandleSkinAction
+        end
+    end
+end
 
 RegisterCosmeticHandler("BuddyAction", function(data)
     if type(data) == "table" then
