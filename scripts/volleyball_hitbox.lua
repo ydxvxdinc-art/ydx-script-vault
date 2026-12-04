@@ -3737,6 +3737,8 @@ local SessionStateRef = nil
 local LevelToolRef = nil
 local PlayerInspectStateRef = nil
 local RankedQueueStateRef = nil
+local RankedQueueActionsRef = nil
+local RankedQueueCtrlRef = nil
 local PlayerCardHelperRef = nil
 local WinScreenStateRef = nil
 
@@ -3746,6 +3748,8 @@ pcall(function()
         if okSB and sb then ScoreboardCtrlRef = sb end
         local okPC, pc = pcall(withNormalIdentity, KnitMod.GetController, "PlayerController")
         if okPC and pc then PlayerCtrlRef = pc end
+        local okRQ, rqc = pcall(withNormalIdentity, KnitMod.GetController, "RankedQueueController")
+        if okRQ and rqc then RankedQueueCtrlRef = rqc end
     end
     local uiFolder = ReplicatedFirst:FindFirstChild("UI")
     if uiFolder then
@@ -3759,8 +3763,13 @@ pcall(function()
                 PlayerInspectStateRef = requireSafe(pi.State)
             end
             local rq = screens:FindFirstChild("RankedQueue")
-            if rq and rq:FindFirstChild("State") then
-                RankedQueueStateRef = requireSafe(rq.State)
+            if rq then
+                if rq:FindFirstChild("State") then
+                    RankedQueueStateRef = requireSafe(rq.State)
+                end
+                if rq:FindFirstChild("Actions") then
+                    RankedQueueActionsRef = requireSafe(rq.Actions)
+                end
             end
             local ws = screens:FindFirstChild("WinScreen")
             if ws and ws:FindFirstChild("State") then
@@ -3980,24 +3989,69 @@ local function applyPlayerVisualEntry(plr, visCfg, origSt, isSelf, forceUIRebuil
             end
         end
         if isSelf and SessionStateRef and type(SessionStateRef.seasonal) == "function" and RanksCfgMod and type(RanksCfgMod.getEloFromRank) == "function" then
+            -- Ensure RankedQueue.State.hasChampionLayout is ALWAYS true before changing Elo!
+            -- In RankedQueue.View, HasChampionLayout=false mounts ONLY `Vide.show(isRegular, regular)` with NO Champion fallback,
+            -- which turns the entire Ranked Queue GUI 100% invisible when Elo >= Pro (1200)!
+            -- HasChampionLayout=true mounts `Vide.show(IsChampion, champion, regular)`, supporting BOTH layouts dynamically!
+            if RankedQueueStateRef and type(RankedQueueStateRef.hasChampionLayout) == "function" then
+                if RankedQueueStateRef.hasChampionLayout() ~= true then
+                    pcall(withNormalIdentity, RankedQueueStateRef.hasChampionLayout, true)
+                end
+            end
+
             local seasonal = SessionStateRef.seasonal()
-            if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
+            if type(seasonal) == "table" then
+                seasonal.Ranked = type(seasonal.Ranked) == "table" and seasonal.Ranked or {}
+                local RANKED_QUEUE_KEYS = { "Ones", "Twos", "Threes", "Fours", "Sixes", "OnesMini" }
                 if OriginalTrueStats.RankedElos == nil then
                     OriginalTrueStats.RankedElos = {}
+                    for _, modeKey in ipairs(RANKED_QUEUE_KEYS) do
+                        local mTbl = seasonal.Ranked[modeKey]
+                        if type(mTbl) == "table" then
+                            OriginalTrueStats.RankedElos[modeKey] = {
+                                Existed = true,
+                                Elo = mTbl.Elo,
+                                Games = mTbl.Games,
+                                Wins = mTbl.Wins,
+                            }
+                        else
+                            OriginalTrueStats.RankedElos[modeKey] = { Existed = false }
+                        end
+                    end
                     for modeKey, modeTbl in pairs(seasonal.Ranked) do
-                        if type(modeTbl) == "table" then
-                            OriginalTrueStats.RankedElos[modeKey] = { Elo = modeTbl.Elo, Games = modeTbl.Games }
+                        if OriginalTrueStats.RankedElos[modeKey] == nil and type(modeTbl) == "table" then
+                            OriginalTrueStats.RankedElos[modeKey] = {
+                                Existed = true,
+                                Elo = modeTbl.Elo,
+                                Games = modeTbl.Games,
+                                Wins = modeTbl.Wins,
+                            }
                         end
                     end
                 end
+
                 local targetElo = (rankId >= 0) and RanksCfgMod.getEloFromRank(rankId) or 0
                 local changedAny = false
-                for _, modeTbl in pairs(seasonal.Ranked) do
-                    if type(modeTbl) == "table" then
-                        if modeTbl.Elo ~= targetElo or (rankId >= 0 and (modeTbl.Games or 0) < 5) then
+                for _, modeKey in ipairs(RANKED_QUEUE_KEYS) do
+                    local modeTbl = seasonal.Ranked[modeKey]
+                    if type(modeTbl) ~= "table" then
+                        modeTbl = { Elo = 0, Games = 0, Wins = 0 }
+                        seasonal.Ranked[modeKey] = modeTbl
+                        changedAny = true
+                    end
+                    if rankId < 0 then
+                        if modeTbl.Elo ~= 0 or modeTbl.Games ~= 0 then
+                            modeTbl.Elo = 0
+                            modeTbl.Games = 0
+                            modeTbl.Wins = 0
+                            changedAny = true
+                        end
+                    else
+                        if modeTbl.Elo ~= targetElo or (modeTbl.Games or 0) < 5 then
                             modeTbl.Elo = targetElo
-                            if rankId >= 0 and (modeTbl.Games or 0) < 5 then
+                            if (modeTbl.Games or 0) < 5 then
                                 modeTbl.Games = 5
+                                modeTbl.Wins = math.max(modeTbl.Wins or 0, 5)
                             end
                             changedAny = true
                         end
@@ -4021,9 +4075,13 @@ local function applyPlayerVisualEntry(plr, visCfg, origSt, isSelf, forceUIRebuil
             local seasonal = SessionStateRef.seasonal()
             if type(seasonal) == "table" and type(seasonal.Ranked) == "table" then
                 for modeKey, origData in pairs(OriginalTrueStats.RankedElos) do
-                    if type(seasonal.Ranked[modeKey]) == "table" then
+                    if origData.Existed then
+                        seasonal.Ranked[modeKey] = seasonal.Ranked[modeKey] or {}
                         seasonal.Ranked[modeKey].Elo = origData.Elo
                         seasonal.Ranked[modeKey].Games = origData.Games
+                        seasonal.Ranked[modeKey].Wins = origData.Wins
+                    else
+                        seasonal.Ranked[modeKey] = nil
                     end
                 end
                 pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
@@ -4104,30 +4162,80 @@ applyVisualProfileSpoof = function(forceUIRebuild)
         end
         hasActiveVisualPeers = anyPeer
 
-        -- Update RankedQueue "Your Team" member tiles (shows both your & P2P teammates' Custom Name & Custom Rank!)
-        if RankedQueueStateRef and type(RankedQueueStateRef.members) == "function" then
-            local members = RankedQueueStateRef.members()
-            if type(members) == "table" and #members > 0 then
-                local rqChanged = false
-                for _, mem in ipairs(members) do
-                    if type(mem) == "table" and typeof(mem.Player) == "Instance" and activeMap[mem.Player] then
-                        local entry = activeMap[mem.Player]
-                        local cfg, orig = entry.cfg, entry.orig
-                        local wantName = (cfg.nOn and cfg.n ~= "") and cfg.n or orig.Name
-                        local rId = cfg.rOn and (RANK_NAME_TO_ID[tostring(cfg.r or "")] or tonumber(cfg.rId) or 17) or orig.Rank
-                        local wantIcon = RANK_ID_TO_ICON[rId] or ""
-                        if mem.Name ~= wantName then
-                            mem.Name = wantName
-                            rqChanged = true
-                        end
-                        if cfg.rOn and mem.RankIcon ~= wantIcon then
-                            mem.RankIcon = wantIcon
-                            rqChanged = true
+        -- Self-heal RankedQueue layout & reactive Vide member sources (never overwrite Vide.source functions!)
+        if RankedQueueStateRef then
+            if type(RankedQueueStateRef.hasChampionLayout) == "function" and RankedQueueStateRef.hasChampionLayout() ~= true then
+                pcall(withNormalIdentity, RankedQueueStateRef.hasChampionLayout, true)
+            end
+
+            local curPod = type(RankedQueueStateRef.pod) == "function" and RankedQueueStateRef.pod() or nil
+            -- 1. Repair any member entry whose RankIcon Vide.source was overwritten by an older script run
+            if curPod ~= nil and type(RankedQueueStateRef.members) == "function" and RankedQueueActionsRef and type(RankedQueueActionsRef.setPod) == "function" then
+                local preMembers = RankedQueueStateRef.members()
+                local corruptedSource = false
+                if type(preMembers) == "table" then
+                    for _, mem in ipairs(preMembers) do
+                        if type(mem) == "table" and type(mem.RankIcon) ~= "function" then
+                            corruptedSource = true
+                            break
                         end
                     end
                 end
-                if rqChanged and forceUIRebuild then
-                    pcall(withNormalIdentity, RankedQueueStateRef.members, table.clone(members))
+                if corruptedSource then
+                    RankedQueueActionsRef._PodId = nil
+                    RankedQueueActionsRef._Members = {}
+                    pcall(withNormalIdentity, RankedQueueActionsRef.setPod, curPod)
+                end
+            end
+
+            -- 2. If player is currently inside a Ranked Pod and RankedQueue Frame was previously mounted empty
+            --    (with HasChampionLayout=false), pulse pod nil -> curPod so Vide immediately mounts the full RankedQueue window!
+            if curPod ~= nil then
+                local pgCheck = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                local ifaceCheck = pgCheck and pgCheck:FindFirstChild("Interface")
+                local rqFrame = ifaceCheck and ifaceCheck:FindFirstChild("RankedQueue")
+                if rqFrame and not rqFrame:FindFirstChild("Regular") and not rqFrame:FindFirstChild("Champion") then
+                    pcall(function()
+                        withNormalIdentity(function()
+                            RankedQueueStateRef.hasChampionLayout(true)
+                            RankedQueueStateRef.pod(nil)
+                            RankedQueueStateRef.pod(curPod)
+                        end)
+                    end)
+                end
+            elseif RankedQueueCtrlRef and RankedQueueCtrlRef.IsVisible == true and type(RankedQueueCtrlRef.SetVisible) == "function" then
+                pcall(withNormalIdentity, RankedQueueCtrlRef.SetVisible, RankedQueueCtrlRef, false)
+            end
+
+            -- 3. Update reactive Vide.source RankIcon & member Name cleanly in-place
+            if type(RankedQueueStateRef.members) == "function" then
+                local members = RankedQueueStateRef.members()
+                if type(members) == "table" and #members > 0 then
+                    for _, mem in ipairs(members) do
+                        if type(mem) == "table" and typeof(mem.Player) == "Instance" and activeMap[mem.Player] then
+                            local entry = activeMap[mem.Player]
+                            local cfg, orig = entry.cfg, entry.orig
+                            local wantName = (cfg.nOn and cfg.n ~= "") and cfg.n or orig.Name
+                            local rId = cfg.rOn and (RANK_NAME_TO_ID[tostring(cfg.r or "")] or tonumber(cfg.rId) or 17) or orig.Rank
+                            local wantIcon = RANK_ID_TO_ICON[rId] or ""
+                            mem.Name = wantName
+                            if type(mem.RankIcon) == "function" then
+                                local okCur, curIcon = pcall(withNormalIdentity, mem.RankIcon)
+                                if okCur and type(curIcon) == "string" and curIcon ~= mem.__ydxAppliedIcon then
+                                    mem.__ydxTrueIcon = curIcon
+                                end
+                                if cfg.rOn and wantIcon ~= "" then
+                                    if curIcon ~= wantIcon then
+                                        mem.__ydxAppliedIcon = wantIcon
+                                        pcall(withNormalIdentity, mem.RankIcon, wantIcon)
+                                    end
+                                elseif forceUIRebuild and type(mem.__ydxTrueIcon) == "string" and mem.__ydxTrueIcon ~= "" then
+                                    mem.__ydxAppliedIcon = nil
+                                    pcall(withNormalIdentity, mem.RankIcon, mem.__ydxTrueIcon)
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
@@ -4219,6 +4327,36 @@ applyVisualProfileSpoof = function(forceUIRebuild)
                     amtLbl.Text = "LVL " .. tostring(math.max(1, math.floor(targetLvl)))
                 elseif forceUIRebuild then
                     amtLbl.Text = "LVL " .. tostring(OriginalTrueStats.Level)
+                end
+            end
+
+            -- Sync DisplayName text inside mounted RankedQueue TeamCard tiles directly (zero Vide list teardown!)
+            local rqScreen = iface:FindFirstChild("RankedQueue")
+            local rqVariant = rqScreen and (rqScreen:FindFirstChild("Champion") or rqScreen:FindFirstChild("Regular"))
+            local rqBg = rqVariant and rqVariant:FindFirstChild("BGFrame")
+            local rqQueue = rqBg and rqBg:FindFirstChild("Queue")
+            local rqTeam = rqQueue and rqQueue:FindFirstChild("Team")
+            local rqPlayers = rqTeam and rqTeam:FindFirstChild("Players")
+            if rqPlayers then
+                for _, tileFrame in ipairs(rqPlayers:GetChildren()) do
+                    if tileFrame:IsA("Frame") then
+                        local dnLbl = tileFrame:FindFirstChild("DisplayName")
+                        if dnLbl and dnLbl:IsA("TextLabel") then
+                            for plr, entry in pairs(activeMap) do
+                                if tileFrame.Name == plr.Name
+                                    or tileFrame.Name == entry.orig.Name
+                                    or dnLbl.Text == plr.Name
+                                    or dnLbl.Text == entry.orig.Name
+                                    or (entry.cfg.n ~= "" and (tileFrame.Name == entry.cfg.n or dnLbl.Text == entry.cfg.n)) then
+                                    local wantTxt = (entry.cfg.nOn and entry.cfg.n ~= "") and entry.cfg.n or entry.orig.Name
+                                    if dnLbl.Text ~= wantTxt then
+                                        dnLbl.Text = wantTxt
+                                    end
+                                    break
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
