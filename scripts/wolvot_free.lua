@@ -452,6 +452,7 @@ if type(env.ExperimentalBotUnload) == "function" then pcall(env.ExperimentalBotU
 if type(env.WolvotFreeUnload) == "function" then pcall(env.WolvotFreeUnload) end
 
 local alive, enabled, ready = true, true, true
+local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local connections = {}
 local sslConfig = {
     autoMatch = true,
@@ -499,23 +500,27 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LP:WaitForChild("PlayerGui")
 
 local PANEL_W, PANEL_H = 304, 344
+local initYScale = isMobile and .06 or .24
+local initXOff = isMobile and 14 or 20
 
 local shadow = Instance.new("Frame")
 shadow.Name = "Shadow"
 shadow.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
-shadow.Position = UDim2.new(0, 20, .24, 5)
+shadow.Position = UDim2.new(0, initXOff, initYScale, 5)
 shadow.BackgroundColor3 = Color3.new(0, 0, 0)
 shadow.BackgroundTransparency = .50
 shadow.BorderSizePixel = 0
 shadow.ZIndex = 1
 shadow.Parent = gui
 corner(shadow, 14)
+local shadowUiScale = Instance.new("UIScale")
+shadowUiScale.Parent = shadow
 
 local frame = Instance.new("Frame")
 frame.Name = "Panel"
 frame.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
 frame.AnchorPoint = Vector2.zero
-frame.Position = UDim2.new(0, 20, .24, 0)
+frame.Position = UDim2.new(0, initXOff, initYScale, 0)
 frame.BackgroundColor3 = Color3.fromRGB(15, 17, 26)
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -524,6 +529,8 @@ frame.ZIndex = 2
 frame.Parent = gui
 corner(frame, 14)
 strokeOf(frame, ACCENT, 1.3, .42)
+local panelUiScale = Instance.new("UIScale")
+panelUiScale.Parent = frame
 
 local frameGradient = Instance.new("UIGradient")
 frameGradient.Color = ColorSequence.new(Color3.fromRGB(30, 35, 54), Color3.fromRGB(13, 15, 24))
@@ -560,7 +567,7 @@ corner(dot, 4)
 local version = Instance.new("TextLabel")
 version.Size = UDim2.new(1, -42, 0, 38)
 version.BackgroundTransparency = 1
-version.Text = "v3.3 Pure  |  [C] Skin"
+version.Text = isMobile and "v3.5 Mobile" or "v3.5 SSL  |  [C] Skin"
 version.Font = Enum.Font.GothamMedium
 version.TextSize = 10
 version.TextColor3 = Color3.fromRGB(132, 146, 184)
@@ -620,7 +627,7 @@ bindBtn.Name = "Bind"
 bindBtn.Size = UDim2.fromOffset(50, 36)
 bindBtn.Position = UDim2.new(1, -62, 0, 8)
 bindBtn.BackgroundColor3 = Color3.fromRGB(32, 37, 54)
-bindBtn.Text = "F"
+bindBtn.Text = isMobile and "CAR" or "F"
 bindBtn.Font = Enum.Font.GothamBold
 bindBtn.TextScaled = true
 bindBtn.TextColor3 = Color3.fromRGB(220, 228, 250)
@@ -864,6 +871,8 @@ skinPanel.ZIndex = 10
 skinPanel.Parent = frame
 corner(skinPanel, 14)
 strokeOf(skinPanel, Color3.fromRGB(255, 200, 70), 1.2, .45)
+local skinSubScale = Instance.new("UIScale")
+skinSubScale.Parent = skinPanel
 
 local skinPanelGrad = Instance.new("UIGradient")
 skinPanelGrad.Color = ColorSequence.new(Color3.fromRGB(34, 38, 56), Color3.fromRGB(16, 18, 27))
@@ -874,7 +883,7 @@ local skinTitle = Instance.new("TextLabel")
 skinTitle.Size = UDim2.new(1, -20, 0, 28)
 skinTitle.Position = UDim2.fromOffset(12, 4)
 skinTitle.BackgroundTransparency = 1
-skinTitle.Text = "VISUAL SKIN CHANGER (L/R CLICK)"
+skinTitle.Text = isMobile and "SKIN CHANGER (TAP <  /  >)" or "VISUAL SKIN CHANGER (L/R CLICK)"
 skinTitle.Font = Enum.Font.GothamBlack
 skinTitle.TextSize = 12
 skinTitle.TextColor3 = Color3.fromRGB(255, 215, 95)
@@ -909,6 +918,29 @@ local function makeSkinRow(rowIdx, titleText)
     rowBtn.Parent = skinPanel
     corner(rowBtn, 7)
     strokeOf(rowBtn, ACCENT, 1, .8)
+    if isMobile then
+        local arrowL = Instance.new("TextLabel")
+        arrowL.Size = UDim2.fromOffset(18, 27)
+        arrowL.Position = UDim2.fromOffset(4, 0)
+        arrowL.BackgroundTransparency = 1
+        arrowL.Text = "<"
+        arrowL.Font = Enum.Font.GothamBlack
+        arrowL.TextSize = 11
+        arrowL.TextColor3 = Color3.fromRGB(145, 165, 215)
+        arrowL.ZIndex = 13
+        arrowL.Parent = rowBtn
+
+        local arrowR = Instance.new("TextLabel")
+        arrowR.Size = UDim2.fromOffset(18, 27)
+        arrowR.Position = UDim2.new(1, -22, 0, 0)
+        arrowR.BackgroundTransparency = 1
+        arrowR.Text = ">"
+        arrowR.Font = Enum.Font.GothamBlack
+        arrowR.TextSize = 11
+        arrowR.TextColor3 = Color3.fromRGB(145, 165, 215)
+        arrowR.ZIndex = 13
+        arrowR.Parent = rowBtn
+    end
     skinRows[rowIdx] = rowBtn
     return rowBtn
 end
@@ -999,9 +1031,40 @@ local function status(value)
 end
 
 ----------------------------------------------------------------------
--- Panel dragging
+-- Responsive Mobile / Small-Viewport Auto-Scaling + Panel Dragging
 ----------------------------------------------------------------------
 local panelX, panelY, goalX, goalY, lastStep
+local lastPointerX = 0
+local lastVpW, lastVpH = 0, 0
+
+local function syncViewportScale()
+    local camera = workspace.CurrentCamera
+    local vp = camera and camera.ViewportSize or gui.AbsoluteSize
+    if vp.X <= 0 or vp.Y <= 0 then return end
+    if vp.X == lastVpW and vp.Y == lastVpH then return end
+    lastVpW, lastVpH = vp.X, vp.Y
+
+    if isMobile or vp.Y < 580 then
+        local pScale = math.clamp((vp.Y - 28) / PANEL_H, 0.56, 0.84)
+        panelUiScale.Scale = pScale
+        shadowUiScale.Scale = pScale
+        local sScale = math.clamp((vp.Y - 24) / (506 * pScale), 0.60, 1.0)
+        skinSubScale.Scale = sScale
+    else
+        panelUiScale.Scale = 1
+        shadowUiScale.Scale = 1
+        skinSubScale.Scale = math.clamp((vp.Y - 32) / 506, 0.72, 1.0)
+    end
+end
+syncViewportScale()
+
+connect(UIS.InputBegan, function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.MouseButton2 then
+        lastPointerX = input.Position.X
+    end
+end)
 
 local function applyPanel(x, y)
     local camera = workspace.CurrentCamera
@@ -1091,6 +1154,7 @@ connect(UIS.InputEnded, function(input)
 end)
 
 connect(RunService.RenderStepped, function(dt)
+    syncViewportScale()
     if goalX ~= nil and (panelX ~= goalX or panelY ~= goalY) then
         local now = os.clock()
         local stepDt = lastStep and (now - lastStep) or dt
@@ -1187,7 +1251,15 @@ local function flipToggle()
 end
 
 connect(toggle.Activated, flipToggle)
-connect(bindBtn.Activated, function() setBinding(true) end)
+connect(bindBtn.Activated, function()
+    if isMobile then
+        if type(cyclePresetByKey) == "function" then
+            cyclePresetByKey(1)
+        end
+    else
+        setBinding(true)
+    end
+end)
 
 ----------------------------------------------------------------------
 -- Overnight Anti-AFK & Post-Match Only Auto-Match (ZERO Forfeit Risk)
@@ -4659,8 +4731,17 @@ local cyclePresetByKey
     end
 
     local function bindRowClick(btn, stepFn)
-        connect(btn.MouseButton1Click, function() stepFn(1) end)
-        connect(btn.MouseButton2Click, function() stepFn(-1) end)
+        if isMobile then
+            connect(btn.Activated, function()
+                local absX = btn.AbsolutePosition.X
+                local absW = math.max(1, btn.AbsoluteSize.X)
+                local rel = (lastPointerX - absX) / absW
+                stepFn(rel < 0.34 and -1 or 1)
+            end)
+        else
+            connect(btn.MouseButton1Click, function() stepFn(1) end)
+            connect(btn.MouseButton2Click, function() stepFn(-1) end)
+        end
     end
 
     bindRowClick(rowPreset, onPresetStep)
@@ -4844,7 +4925,20 @@ local cyclePresetByKey
     connect(skinBtn.Activated, function()
         initTurboSkinSystem()
         populateAllOwnedSets(false)
-        skinPanel.Visible = not skinPanel.Visible
+        local nextVis = not skinPanel.Visible
+        if nextVis then
+            syncViewportScale()
+            local camera = workspace.CurrentCamera
+            local vp = camera and camera.ViewportSize or gui.AbsoluteSize
+            local drawerW = 296 * panelUiScale.Scale * skinSubScale.Scale
+            local rightEdge = frame.AbsolutePosition.X + frame.AbsoluteSize.X + 12 + drawerW
+            if vp.X > 0 and rightEdge > vp.X and frame.AbsolutePosition.X > (drawerW + 12) then
+                skinPanel.Position = UDim2.fromOffset(-math.floor(296 * skinSubScale.Scale) - 12, 0)
+            else
+                skinPanel.Position = UDim2.new(1, 12, 0, 0)
+            end
+        end
+        skinPanel.Visible = nextVis
         updateSkinRowLabels()
     end)
 
@@ -5251,7 +5345,7 @@ task.spawn(function()
                             end
                             local sumVec = acc0 + acc1 + acc2 + acc3
                             y[row + 1] = sumVec.x + sumVec.y + sumVec.z + b[row + 1]
-                            if row % 256 == 255 and checkpoint then checkpoint() end
+                            if row % 64 == 63 and checkpoint then checkpoint() end
                         end
                         if layer.g then
                             local g, n = layer.g, layer.n
@@ -5289,9 +5383,13 @@ task.spawn(function()
             end)()
 
             local Controller = (function()
-                -- Fast native slice budget (~8.5 ms) + dual RenderStepped/Heartbeat resume -> 10-15 ms latency!
+                -- Adaptive PC & Mobile slice budget: ultra-low latency on PC, buttery-smooth 60 FPS on Mobile!
                 local Controller = {}
                 function Controller.budget(dt)
+                    if isMobile then
+                        if dt <= 1 / 52 then return math.clamp(dt * .28, .0034, .0048) end
+                        return math.clamp(dt * .22, .0030, .0042)
+                    end
                     if dt <= 1 / 55 then return math.clamp(dt * .68, .0075, .0115) end
                     return math.clamp(dt * .48, .0080, .0125)
                 end
@@ -5435,6 +5533,11 @@ task.spawn(function()
                     kickoffStillAt = nil,
                     passShiftX = 0,
                     lastRole = "SOLO",
+                    aerialSaveActive = false,
+                    saveTicks = 0,
+                    prevSavePitchErr = 0,
+                    prevSaveYawErr = 0,
+                    prevSaveErrValid = false,
                 }
 
                 local function resetState(gen, carRef)
@@ -5449,6 +5552,11 @@ task.spawn(function()
                     state.kickoffStillAt = nil
                     state.passShiftX = 0
                     state.lastRole = "SOLO"
+                    state.aerialSaveActive = false
+                    state.saveTicks = 0
+                    state.prevSavePitchErr = 0
+                    state.prevSaveYawErr = 0
+                    state.prevSaveErrValid = false
                 end
 
                 function SSL.reset()
@@ -5527,6 +5635,60 @@ task.spawn(function()
                     return false, boxDanger, px, pz, 99
                 end
 
+                -- Detects enemy Air Dribbles, Ceiling Shots & Flip Resets (where car carries/scoops ball mid-air!)
+                function SSL.detectAerialAttack(ball, opp, team)
+                    if not ball or not opp or opp.isDemoed then
+                        return false, false, 0, 0, 99
+                    end
+                    if opp.isOnGround or opp.pos.z < 185 or ball.pos.z < 225 then
+                        return false, false, 0, 0, 99
+                    end
+                    local oppBallDist = vmag(opp.pos - ball.pos)
+                    if oppBallDist > 620 then
+                        return false, false, 0, 0, 99
+                    end
+
+                    local attackSign = (team == 1) and -1 or 1
+                    local depthOwn = ball.pos.y * (-attackSign)
+                    local velTowardsOwn = ball.vel.y * (-attackSign)
+                    local oppVelTowardsOwn = opp.vel.y * (-attackSign)
+                    local approachingOurGoal = (depthOwn > 200 and (velTowardsOwn > 60 or oppVelTowardsOwn > 140))
+                        or (depthOwn > -600 and velTowardsOwn > 280)
+                    if not approachingOurGoal then
+                        return false, false, 0, 0, 99
+                    end
+
+                    -- True when opponent fell off ceiling OR got a 4-wheel Flip Reset on the ball!
+                    local oppJumpElapsed = opp.airTimeSinceJump or 0
+                    local oppHasReset = (not opp.hasFlipped) and (not opp.hasDoubleJumped)
+                        and ((not opp.hasJumped) or oppJumpElapsed < 1.25)
+
+                    local px, py, pz = ball.pos.x, ball.pos.y, ball.pos.z
+                    local vx, vy, vz = ball.vel.x, ball.vel.y, ball.vel.z
+                    local dt = 1 / 30
+                    local effGrav = (oppBallDist < 420) and (oppHasReset and -170 or -270) or -520
+                    local scoopUp = (oppHasReset and opp.pos.z < (ball.pos.z + 25) and oppBallDist < 340) and 85 or 0
+
+                    for step = 1, 42 do
+                        local extraUp = (step <= 10) and scoopUp or 0
+                        vz += (effGrav + extraUp) * dt
+                        px = math.clamp(px + vx * dt, -4004, 4004)
+                        py += vy * dt
+                        pz = math.clamp(pz + vz * dt, 93, 1950)
+                        local d = py * (-attackSign)
+                        if d >= 4960 and math.abs(px) < 1320 and pz < 960 then
+                            return true, oppHasReset, px, pz, step * dt
+                        end
+                        if d >= 3400 and math.abs(px) < 1750 and pz > 210 and pz < 1400 then
+                            return true, oppHasReset, px, pz, step * dt
+                        end
+                    end
+                    if depthOwn >= 1800 and math.abs(ball.pos.x) < 2100 then
+                        return true, oppHasReset, px, pz, 1.1
+                    end
+                    return false, oppHasReset, 0, 0, 99
+                end
+
                 -- Evaluates 1s vs 2s/3s context, teammate intent, 2nd-man rotation & infield pass target
                 function SSL.evaluateTeamplay(st, ball, opp, ally, totalAllies, minEnemyDistToAlly, team)
                     if not st or not ball or (totalAllies or 0) < 1 or not sslConfig.teamplay2s then
@@ -5581,9 +5743,10 @@ task.spawn(function()
                         state.kickoffStillAt = nil
                     end
 
-                    -- 2. Ballistic Shot & Goal-Box Danger Check: NEVER hold back on any shot or goal-box threat!
+                    -- 2. Ballistic Shot, Goal-Box & Enemy Air-Dribble/Flip-Reset Check: NEVER hold back on saves!
                     local isShotOnGoal, isBoxDanger = SSL.predictGoalThreat(ball, team)
-                    if isShotOnGoal or isBoxDanger then
+                    local isAerialThreat = SSL.detectAerialAttack(ball, opp, team)
+                    if isShotOnGoal or isBoxDanger or isAerialThreat then
                         state.passShiftX = 0
                         state.lastRole = "DEFENDING"
                         return "DEFENDING", 0
@@ -5671,15 +5834,18 @@ task.spawn(function()
 
                     local attackSign = (team == 1) and -1 or 1
                     local ownGoalY = -5120 * attackSign
-                    local isShotOnGoal, isBoxDanger = false, false
+                    local isShotOnGoal, isBoxDanger, shotEntryX, shotEntryZ, shotTime = false, false, 0, 0, 99
+                    local isAerialThreat, oppHasReset = false, false
                     if not isFreeplay then
-                        isShotOnGoal, isBoxDanger = SSL.predictGoalThreat(ball, team)
+                        isShotOnGoal, isBoxDanger, shotEntryX, shotEntryZ, shotTime = SSL.predictGoalThreat(ball, team)
+                        isAerialThreat, oppHasReset = SSL.detectAerialAttack(ball, opp, team)
                     end
                     local depthOwn = ball.pos.y * (-attackSign)
                     local velTowardsOwn = ball.vel.y * (-attackSign)
                     local isDefensiveAlert = (not isFreeplay) and (
                         isShotOnGoal
                         or isBoxDanger
+                        or isAerialThreat
                         or depthOwn > 1400
                         or (depthOwn > -600 and velTowardsOwn > 300)
                         or math.abs(st.pos.y - ownGoalY) < 2200
@@ -5690,18 +5856,202 @@ task.spawn(function()
                         role2s = SSL.evaluateTeamplay(st, ball, opp, ally, totalAllies, minEnemyDistToAlly, team)
                         if role2s == "PASSING" and ballDist < 420 then
                             setTag("2s Pass -> Team!")
-                        elseif role2s == "DEFENDING" and isShotOnGoal and ballDist < 900 then
-                            setTag("SSL Save!")
+                        elseif role2s == "DEFENDING" and (isShotOnGoal or isAerialThreat) and ballDist < 1100 then
+                            setTag(oppHasReset and "Anti-Reset Save!" or "SSL Save!")
                         end
-                    elseif isShotOnGoal and ballDist < 900 then
-                        setTag("SSL Save!")
+                    elseif (isShotOnGoal or isAerialThreat) and ballDist < 1100 then
+                        setTag(oppHasReset and "Anti-Reset Save!" or "SSL Save!")
                     end
 
                     local minHold2ndDist = ((ball.pos.y * attackSign) >= 200) and 720 or 1250
                     local hold2ndMan = (role2s == "KICKOFF_2ND" or role2s == "2ND_MAN")
-                        and (not isShotOnGoal) and (not isBoxDanger)
+                        and (not isShotOnGoal) and (not isBoxDanger) and (not isAerialThreat)
                         and st.isOnGround and st.pos.z < 24 and st.rot.up.z > 0.94 and not st.isFlipping
                         and ballDist > minHold2ndDist
+
+                    -- 120 Hz 3D Anti-Flip-Reset & Anti-Air-Dribble Fast-Aerial Save Controller
+                    if not isFreeplay then
+                        local carOwnDepth = st.pos.y * (-attackSign)
+                        local allyBehindInNet = ally ~= nil and (not ally.isDemoed)
+                            and ((ally.pos.y * (-attackSign)) > (carOwnDepth + 320))
+                        local launchDepth = allyBehindInNet and 1450 or 2200
+                        local goalSideReady = carOwnDepth >= (depthOwn - 220)
+                        local boostOk = ((st.boost or 0) >= 14) or (ball.pos.z < 460)
+
+                        local fux2, fuy2 = safeUnit2D(st.rot.forward.x, st.rot.forward.y, 0, attackSign)
+                        local tbx2, tby2 = safeUnit2D(ball.pos.x - st.pos.x, ball.pos.y - st.pos.y, fux2, fuy2)
+                        local fwdDot2D = fux2 * tbx2 + fuy2 * tby2
+
+                        local wantAerialLaunch = false
+                        if isAerialThreat and depthOwn >= launchDepth and ballDist < 1950 and ball.pos.z >= 240 and goalSideReady and boostOk then
+                            wantAerialLaunch = (not st.isOnGround) or (fwdDot2D > 0.50)
+                        elseif isShotOnGoal and shotEntryZ >= 255 and shotTime >= 0.16 and shotTime <= 1.35
+                            and math.abs(st.pos.y - ownGoalY) < 1650 and ball.pos.z >= 210 and ballDist < 1900 and boostOk then
+                            local gx, gy = safeUnit2D(shotEntryX - st.pos.x, ball.pos.y - st.pos.y, fux2, fuy2)
+                            wantAerialLaunch = (not st.isOnGround) or ((fux2 * gx + fuy2 * gy) > 0.48)
+                        end
+
+                        if not state.aerialSaveActive then
+                            if wantAerialLaunch then
+                                state.aerialSaveActive = true
+                                state.saveTicks = 0
+                                state.prevSaveErrValid = false
+                            elseif isAerialThreat and st.isOnGround and st.pos.z < 26 and st.rot.up.z > 0.92 and not st.isFlipping and ballDist > 520 then
+                                -- Ground Pre-Aerial Runway: position on goal-side shadow line & align nose straight at the air-dribbler!
+                                local rux2, ruy2 = -fuy2, fux2
+                                local runX = math.clamp(ball.pos.x * 0.42, -580, 580)
+                                local runY = ownGoalY + attackSign * 160
+                                local dxR, dyR = runX - st.pos.x, runY - st.pos.y
+                                local dRun = math.sqrt(dxR * dxR + dyR * dyR)
+                                local resPrep = table.clone(controls)
+                                resPrep.pitch, resPrep.roll, resPrep.jump = 0, 0, false
+                                local speedF = st.vel.x * fux2 + st.vel.y * fuy2
+                                if dRun > 360 and depthOwn < launchDepth then
+                                    local ux, uy = dxR / dRun, dyR / dRun
+                                    local ang = math.atan2(ux * rux2 + uy * ruy2, ux * fux2 + uy * fuy2)
+                                    resPrep.steer = math.clamp(ang * 3.0, -1, 1)
+                                    resPrep.yaw = resPrep.steer
+                                    resPrep.throttle = 1
+                                    resPrep.handbrake = (math.abs(ang) > 1.30 and speedF > 420)
+                                    resPrep.boost = (dRun > 1100 and (st.boost or 0) > 38 and math.abs(ang) < 0.35)
+                                else
+                                    local angB = math.atan2(tbx2 * rux2 + tby2 * ruy2, fwdDot2D)
+                                    resPrep.steer = math.clamp(angB * 3.2, -1, 1)
+                                    resPrep.yaw = resPrep.steer
+                                    resPrep.handbrake = (math.abs(angB) > 1.05 and math.abs(speedF) > 260)
+                                    resPrep.boost = false
+                                    if math.abs(angB) > 0.22 then
+                                        resPrep.throttle = 0.55
+                                    elseif speedF > 220 then
+                                        resPrep.throttle = -0.40
+                                    else
+                                        resPrep.throttle = 0.15
+                                    end
+                                end
+                                setTag(oppHasReset and "Shadowing Reset" or "Aerial Runway")
+                                if tick ~= state.lastTick then
+                                    local qt = resPrep.throttle > 0.2 and 1 or (resPrep.throttle < -0.2 and -1 or 0)
+                                    local qs = resPrep.steer > 0.25 and 1 or (resPrep.steer < -0.25 and -1 or 0)
+                                    previous[1], previous[2], previous[3], previous[4] = qt, qs, 0, qs
+                                    previous[5], previous[6], previous[7], previous[8] = 0, 0, resPrep.boost and 1 or 0, resPrep.handbrake and 1 or 0
+                                    state.lastTick = tick
+                                    state.wasGround = st.isOnGround
+                                    state.prevVelZ = st.vel.z
+                                    state.hadFlipPrev = hasFlip
+                                end
+                                return resPrep
+                            end
+                        end
+
+                        if state.aerialSaveActive then
+                            local ballClearedUpfield = (ball.vel.y * attackSign) > 240 and not isShotOnGoal
+                            local threatGone = (not isAerialThreat) and (not (isShotOnGoal and shotEntryZ >= 175))
+                            if ballClearedUpfield or threatGone or state.saveTicks > 165 or (st.isOnGround and state.saveTicks > 12) then
+                                state.aerialSaveActive = false
+                                state.saveTicks = 0
+                                state.prevSaveErrValid = false
+                            else
+                                if tick ~= state.lastTick then
+                                    state.saveTicks += 1
+                                end
+                                local tHit = math.clamp(ballDist / math.max(1050, vmag(st.vel - ball.vel) * 0.60 + 880), 0.07, 0.82)
+                                local effG = isAerialThreat and (oppHasReset and -170 or -270) or -650
+                                local popZ = (isAerialThreat and oppHasReset and opp and opp.pos.z < (ball.pos.z + 25)) and 60 or (isAerialThreat and 18 or 0)
+                                local predPos = vector.create(
+                                    math.clamp(ball.pos.x + ball.vel.x * tHit, -3950, 3950),
+                                    ball.pos.y + ball.vel.y * tHit,
+                                    math.clamp(ball.pos.z + ball.vel.z * tHit + 0.5 * effG * tHit * tHit + popZ, 110, 1920)
+                                )
+                                -- Goal-Side Cone Block: arrive squarely between the attacker/ball and our goal center!
+                                if ballDist > 250 then
+                                    local goalAnchor = vector.create(math.clamp(predPos.x * 0.30, -550, 550), ownGoalY, math.clamp(predPos.z, 240, 540))
+                                    local toAnchor = goalAnchor - predPos
+                                    local mAnc = vmag(toAnchor)
+                                    if mAnc > 1e-3 then
+                                        predPos = predPos + (toAnchor / mAnc) * 72
+                                    end
+                                end
+
+                                local dPos = predPos - st.pos
+                                local invT2 = 2 / math.max(0.015, tHit * tHit)
+                                local reqAcc = (dPos - st.vel * tHit) * invT2 + vector.create(0, 0, 650)
+                                local accMag = vmag(reqAcc)
+                                local wishDir = accMag > 1e-3 and (reqAcc / accMag) or ((ballDist > 1e-3) and (toBall / ballDist) or st.rot.forward)
+
+                                local localFwd = vdot(wishDir, st.rot.forward)
+                                local localRight = vdot(wishDir, st.rot.right)
+                                local localUp = vdot(wishDir, st.rot.up)
+                                local pitchErr = math.atan2(localUp, localFwd)
+                                local yawErr = math.atan2(-localRight, localFwd)
+                                local dPitch = (state.prevSaveErrValid and tick ~= state.lastTick) and ((pitchErr - state.prevSavePitchErr) * 120) or 0
+                                local dYaw = (state.prevSaveErrValid and tick ~= state.lastTick) and ((yawErr - state.prevSaveYawErr) * 120) or 0
+
+                                local pitchCmd = math.clamp(pitchErr * 4.0 + dPitch * 0.28, -1, 1)
+                                local yawCmd = math.clamp(yawErr * 4.0 + dYaw * 0.28, -1, 1)
+                                local rollCmd = (localFwd > 0.78) and math.clamp(st.rot.right.z * 2.2, -1, 1) or 0
+                                local jumpCmd = false
+                                local boostCmd = ((st.boost or 0) > 0) and (localFwd > 0.50) and (vdot(reqAcc, st.rot.forward) > 130 or ballDist < 320)
+
+                                local dirBallUnit = ballDist > 1e-3 and (toBall / ballDist) or st.rot.forward
+                                local noseOnBall = vdot(dirBallUnit, st.rot.forward)
+
+                                if st.isOnGround or state.saveTicks <= 6 then
+                                    -- Phase A: Launch & hold 1st jump with nose pulling UP
+                                    jumpCmd = true
+                                    pitchCmd = math.max(pitchCmd, 0.85)
+                                    boostCmd = (st.boost or 0) > 0
+                                elseif state.saveTicks >= 7 and state.saveTicks <= 9 then
+                                    -- Phase B: Brief release window so 2nd jump / dodge is armed
+                                    jumpCmd = false
+                                elseif hasFlip and previous[6] == 0 and ballDist < 235 and noseOnBall > 0.50 then
+                                    -- Phase C1: Close-range Power Front-Dodge Block straight through the flip-reset / air-dribble!
+                                    jumpCmd = true
+                                    pitchCmd = -1
+                                    yawCmd = 0
+                                    rollCmd = 0
+                                    setTag("Reset Stuffed!")
+                                elseif hasFlip and previous[6] == 0 and state.saveTicks >= 10 and state.saveTicks <= 13
+                                    and (predPos.z - st.pos.z) > 250 and ballDist > 450 and localFwd > 0.68 then
+                                    -- Phase C2: Fast-Aerial neutral double-jump (+292 vertical burst for high crossbar/ceiling saves!)
+                                    jumpCmd = true
+                                    pitchCmd = 0
+                                    yawCmd = 0
+                                    rollCmd = 0
+                                end
+
+                                local resAir = table.clone(controls)
+                                resAir.throttle = boostCmd and 1 or 0.5
+                                resAir.steer = yawCmd
+                                resAir.pitch = pitchCmd
+                                resAir.yaw = yawCmd
+                                resAir.roll = rollCmd
+                                resAir.jump = jumpCmd
+                                resAir.boost = boostCmd
+                                resAir.handbrake = false
+                                setTag(oppHasReset and "Anti-Reset Block!" or "Fast-Aerial Save!")
+
+                                if tick ~= state.lastTick then
+                                    state.prevSavePitchErr = pitchErr
+                                    state.prevSaveYawErr = yawErr
+                                    state.prevSaveErrValid = true
+                                    local qp = pitchCmd > 0.25 and 1 or (pitchCmd < -0.25 and -1 or 0)
+                                    local qy = yawCmd > 0.25 and 1 or (yawCmd < -0.25 and -1 or 0)
+                                    local qr = rollCmd > 0.25 and 1 or (rollCmd < -0.25 and -1 or 0)
+                                    local qb = boostCmd and 1 or 0
+                                    local qj = jumpCmd and 1 or 0
+                                    previous[1], previous[2], previous[3], previous[4] = qb, qy, qp, qy
+                                    previous[5], previous[6], previous[7], previous[8] = qr, qj, qb, (qj == 1 and (qp ~= 0 or qy ~= 0 or qr ~= 0)) and 1 or 0
+                                    state.lastTick = tick
+                                    state.wasGround = st.isOnGround
+                                    state.prevVelZ = st.vel.z
+                                    state.hadFlipPrev = hasFlip
+                                end
+                                return resAir
+                            end
+                        end
+                    else
+                        state.aerialSaveActive = false
+                    end
 
                     -- Telemetry tag detection (purely visual HUD indicator, zero control interference!)
                     if not st.isOnGround then
@@ -6438,7 +6788,7 @@ task.spawn(function()
 
                 local function reacquire()
                     if type(getgc) ~= "function" or os.clock() < probeAt or trainActive then return end
-                    probeAt = os.clock() + 4
+                    probeAt = os.clock() + (isMobile and 8 or 4)
                     local best, bestScore
                     local got, items = pcall(getgc, true)
                     if not got or type(items) ~= "table" then return end
@@ -6802,7 +7152,7 @@ task.spawn(function()
                     tw, twTick = nil, nil
                 end
                 if matchLive or now < twCheck or type(getgc) ~= "function" then return nil end
-                twCheck = now + 5 -- getgc(true) walks the whole heap (frame spike): scan rarely
+                twCheck = now + (isMobile and 12 or 5) -- getgc(true) walks the whole heap: scan even more rarely on mobile
                 local found
                 for _, it in getgc(true) do
                     if type(it) == "table" and rawget(it, "ballFrozen") ~= nil and type(rawget(it, "events")) == "table" then
@@ -6922,10 +7272,10 @@ task.spawn(function()
                 end
             end
 
-            -- Mid-frame slice resumer: finishes yielded forward passes in ~8-11 ms instead of waiting another Heartbeat!
+            -- Mid-frame slice resumer: finishes yielded forward passes smoothly on both PC and Mobile!
             connect(RunService.RenderStepped, function()
                 if not alive or not enabled or not job then return end
-                activeSliceLimit = .0045
+                activeSliceLimit = isMobile and .0022 or .0045
                 local current = job
                 local success, result = coroutine.resume(current)
                 if not success then
@@ -7011,8 +7361,10 @@ task.spawn(function()
                     local obsTeam = frameData.team
                     local attackSign = (obsTeam == 1) and -1 or 1
                     local isShotOnGoal, isBoxDanger, entryX, entryZ, tGoal = false, false, 0, 0, 99
+                    local isAerialThreatNow = false
                     if not isFreeplayNow then
                         isShotOnGoal, isBoxDanger, entryX, entryZ, tGoal = SSL.predictGoalThreat(frameData.ball, obsTeam)
+                        isAerialThreatNow = SSL.detectAerialAttack(frameData.ball, frameData.opponent, obsTeam)
                     end
 
                     local role2s, passShiftX = "SOLO", 0
@@ -7030,7 +7382,7 @@ task.spawn(function()
                     else
                         lastMatchFormatTag = "1s SSL"
                     end
-                    updateModeBadgeUI(isFreeplayNow, true, totalAllies, role2s, (not isFreeplayNow) and (isShotOnGoal or isBoxDanger))
+                    updateModeBadgeUI(isFreeplayNow, true, totalAllies, role2s, (not isFreeplayNow) and (isShotOnGoal or isBoxDanger or isAerialThreatNow))
 
                     if isFreeplayNow and sslConfig.freeplayFreestyle then
                         -- Non-Goal Freeplay Redirection: when grounded and ball enters either low goal box,
