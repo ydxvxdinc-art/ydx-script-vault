@@ -19,6 +19,7 @@ local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
+local ContentProvider = game:GetService("ContentProvider")
 
 local LocalPlayer = Players.LocalPlayer
 while not LocalPlayer do
@@ -242,6 +243,7 @@ end
 
 local Net = SafeRequire(Shared:FindFirstChild("Net"))
 local SkinCatalog = SafeRequire(Config and Config:FindFirstChild("SkinCatalog"))
+local SkinModels = SafeRequire(Config and Config:FindFirstChild("SkinModels"))
 local ShopCatalog = SafeRequire(Config and Config:FindFirstChild("ShopCatalog"))
 local AgentRegistry = SafeRequire(Config and Config:FindFirstChild("AgentRegistry"))
 local GunBuddies = SafeRequire(Config and Config:FindFirstChild("GunBuddies"))
@@ -1088,6 +1090,53 @@ local function SyncPlayerAndCharacterAttributes()
     end)
 end
 
+local PreloadedSkinsCache = {}
+
+local function PreloadSkinAnimations(weaponId, skinId)
+    if not SkinModels or type(SkinModels.forWeapon) ~= "function" then return end
+    if type(weaponId) ~= "string" or type(skinId) ~= "string" or PreloadedSkinsCache[skinId] then return end
+    PreloadedSkinsCache[skinId] = true
+    task.spawn(function()
+        pcall(function()
+            local ok, entry = pcall(SkinModels.forWeapon, weaponId, skinId)
+            if not ok or type(entry) ~= "table" then return end
+            local anims = {}
+            local function collectClipTable(tbl)
+                if type(tbl) ~= "table" then return end
+                for _, clip in pairs(tbl) do
+                    if type(clip) == "table" and tonumber(clip.id) then
+                        local a = Instance.new("Animation")
+                        a.AnimationId = "rbxassetid://" .. tostring(clip.id)
+                        table.insert(anims, a)
+                    end
+                end
+            end
+            collectClipTable(entry.arms)
+            collectClipTable(entry.gun)
+            if type(entry.offhand) == "table" then
+                collectClipTable(entry.offhand.arms)
+                collectClipTable(entry.offhand.gun)
+            end
+            if #anims > 0 then
+                pcall(function()
+                    ContentProvider:PreloadAsync(anims)
+                end)
+                for _, a in ipairs(anims) do
+                    pcall(function() a:Destroy() end)
+                end
+            end
+        end)
+    end)
+end
+
+local function PreloadAllEquippedSkins()
+    for wId, sId in pairs(PersistentState.EquippedSkins) do
+        if type(sId) == "string" and sId ~= "" and sId ~= StandardSkinByWeapon[wId] then
+            PreloadSkinAnimations(wId, sId)
+        end
+    end
+end
+
 local function ForceRefreshInMatchWeapons()
     pcall(function()
         SyncPlayerAndCharacterAttributes()
@@ -1409,6 +1458,9 @@ local function CommitSkinAndVariantSelection(weaponId, skinId, variantId, hasExp
     end
 
     SavePersistentState()
+    if type(weaponId) == "string" and type(skinId) == "string" then
+        PreloadSkinAnimations(weaponId, skinId)
+    end
     task.defer(function()
         FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
         ForceRefreshInMatchWeapons()
@@ -2362,5 +2414,6 @@ _G.YDX_FC_UNLOCK_CLEANUP = function()
 end
 
 -- Initial broadcast
+PreloadAllEquippedSkins()
 BroadcastAllUnlockedStates()
 print("[FEARLESS CONTRACT] Unlock All + Silent Aim [K / INS] + Third Person [V] Loaded!")
