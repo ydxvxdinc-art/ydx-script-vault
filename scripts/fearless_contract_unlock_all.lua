@@ -2421,41 +2421,15 @@ local function FindClearRageOrigin(shotOrigin, aimPos, targetModel, ignoreList)
         right = right.Unit
     end
 
-    -- 1. Try clear corner / vertical peek (3.5 to 8.5 studs) with unobstructed LOS both ways
-    for _, reach in ipairs({ 3.5, 6.0, 8.5 }) do
-        local peekOffsets = {
-            right * reach,
-            -right * reach,
-            Vector3.new(0, math.min(reach, 5.5), 0),
-            right * reach + Vector3.new(0, 2.5, 0),
-            -right * reach + Vector3.new(0, 2.5, 0),
-        }
-        for _, off in ipairs(peekOffsets) do
-            local peekPos = shotOrigin + off
-            if IsRayClear(shotOrigin, peekPos, nil, ignoreList) and IsRayClear(peekPos, aimPos, targetModel, ignoreList) then
-                return peekPos
-            end
+    -- Only use a tight micro-peek (<= 1.8 studs) if clear on both legs so tight edges clear without failing server origin checks
+    for _, off in ipairs({ right * 1.8, -right * 1.8, Vector3.new(0, 1.5, 0) }) do
+        local peekPos = shotOrigin + off
+        if IsRayClear(shotOrigin, peekPos, nil, ignoreList) and IsRayClear(peekPos, aimPos, targetModel, ignoreList) then
+            return peekPos
         end
     end
 
-    -- 2. If hugging a nearby solid wall (> 2.5 studs thick), probe stepping just past its exit face (<= 8.5 studs)
-    local walls, firstHit = CountBlockingWalls(shotOrigin, aimPos, targetModel, ignoreList)
-    if walls >= 1 and firstHit and (firstHit.Position - shotOrigin).Magnitude <= 6.5 then
-        rpCombat.FilterDescendantsInstances = ignoreList
-        local backHit = workspace:Raycast(
-            shotOrigin + dir * math.min(dist, 9.0),
-            -dir * math.min(dist, 9.0),
-            rpCombat
-        )
-        local exitPos = backHit and (backHit.Position + dir * 0.35) or nil
-        if exitPos and (exitPos - shotOrigin).Magnitude <= 8.5 and (exitPos - firstHit.Position).Magnitude > 2.5 then
-            if IsRayClear(exitPos, aimPos, targetModel, ignoreList) then
-                return exitPos
-            end
-        end
-    end
-
-    -- 3. Keep genuine shotOrigin so server-supported wallbangs (thin walls/doors/crates) connect without origin rejection
+    -- Keep genuine shotOrigin so server-supported wallbangs (crates/doors/thin penetrable walls) aren't rejected
     return shotOrigin
 end
 
