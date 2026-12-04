@@ -1255,6 +1255,7 @@ unload = function()
     env.WolvotIsReady = nil
     env.WolvotGetStatus = nil
     env.WolvotGetLiveTelemetry = nil
+    env.PrimeSkinAPI = nil
     gui:Destroy()
 end
 env.WolvotFreeUnload = unload
@@ -1707,11 +1708,21 @@ local cyclePresetByKey
     }
 
     local listCars, listPaints, listFinishes, listDecals, listWheels, listBoosts = {}, {}, {}, {}, {}, {}
-    local listTrails, listGoals, listDemos, listBalls = {}, {}, {}, {}
+    local listTrails, listGoals, listDemos, listBalls, listHats = {}, {}, {}, {}, {}
     local listIndices = {
         preset = 1, car = 1, paint = 1, accent = 1, finish = 1,
-        decal = 1, wheel = 1, boost = 1, trail = 1, goal = 1, demo = 1, ball = 1,
+        decal = 1, wheel = 1, boost = 1, trail = 1, goal = 1, demo = 1, ball = 1, hat = 1,
     }
+    local skinListeners = {}
+    local apiEditingTeam = nil
+    local function notifySkinListeners()
+        for i = #skinListeners, 1, -1 do
+            local cb = skinListeners[i]
+            if type(cb) == "function" then
+                pcall(cb)
+            end
+        end
+    end
 
     -- Zero-lag caches (prevents getgc(true) heap walks & O(N) table rebuilds on every click!)
     local cachedCleanText = {}
@@ -2812,6 +2823,10 @@ local cyclePresetByKey
         refreshLiveMatchCars(false, forceFullRebuild == true)
         updateSkinRowLabels()
         applyingSkinNow = false
+        if type(saveCurrentPresetToFile) == "function" then
+            pcall(saveCurrentPresetToFile, true)
+        end
+        notifySkinListeners()
         if type(broadcastMyState) == "function" then
             broadcastMyState(false)
         end
@@ -2913,6 +2928,10 @@ local cyclePresetByKey
         listGoals    = buildFilteredCatalog("goal", true, true)
         listDemos    = buildFilteredCatalog("demo", true, true)
         listBalls    = buildFilteredCatalog("ball", true, true)
+        listHats     = { { id = "", label = "NONE (NO HAT)" } }
+        for _, hEntry in buildFilteredCatalog("hat", true, true) do
+            table.insert(listHats, hEntry)
+        end
 
         rebuildDecalList(LoadoutMod.ids and LoadoutMod.ids.car)
 
@@ -3974,6 +3993,7 @@ local cyclePresetByKey
                             if type(saveCurrentPresetToFile) == "function" then
                                 pcall(saveCurrentPresetToFile, true)
                             end
+                            notifySkinListeners()
                             if type(broadcastMyState) == "function" then
                                 broadcastMyState(false)
                             end
@@ -3984,6 +4004,10 @@ local cyclePresetByKey
                             ProgressMod.favoriteSet = ProgressMod.favoriteSet or {}
                             ProgressMod.favoriteSet[payload.id] = isOn and true or nil
                             updateRandomGoalBtnVisual()
+                            if type(saveCurrentPresetToFile) == "function" then
+                                pcall(saveCurrentPresetToFile, true)
+                            end
+                            notifySkinListeners()
                             return { ok = true, state = ProgressMod.state }
                         elseif alive and actionName == "teamSplit" and type(payload) == "table" then
                             customOverrideActive = true
@@ -4001,6 +4025,10 @@ local cyclePresetByKey
                             end)
                             refreshLiveMatchCars(false)
                             applyingSkinNow = false
+                            if type(saveCurrentPresetToFile) == "function" then
+                                pcall(saveCurrentPresetToFile, true)
+                            end
+                            notifySkinListeners()
                             if type(broadcastMyState) == "function" then
                                 broadcastMyState(false)
                             end
@@ -4047,6 +4075,7 @@ local cyclePresetByKey
                         if type(saveCurrentPresetToFile) == "function" then
                             pcall(saveCurrentPresetToFile, true)
                         end
+                        notifySkinListeners()
                         if type(broadcastMyState) == "function" then
                             broadcastMyState(false)
                         end
@@ -4487,12 +4516,18 @@ local cyclePresetByKey
             end
         end)
 
-        -- Listen to Loadout.Changed so our drawer labels stay synced when external events happen (without duplicate rebuilds)
+        -- Listen to Loadout.Changed so our drawer labels stay synced AND any direct Garage edit auto-saves!
         if LoadoutMod.Changed then
             pcall(function()
                 connect(LoadoutMod.Changed, function()
                     if applyingSkinNow then return end
+                    if skinReady and LoadoutMod.preview == nil and GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
+                        if type(saveCurrentPresetToFile) == "function" then
+                            pcall(saveCurrentPresetToFile, true)
+                        end
+                    end
                     updateSkinRowLabels()
+                    notifySkinListeners()
                 end)
             end)
         end
@@ -5159,6 +5194,234 @@ local cyclePresetByKey
             end
         end)
     end)
+
+    -- Expose PrimeSkinAPI for Prime GUI's native StudUI Skin Changer / Unlock All
+    do
+        local CATEGORIES_DEF = {
+            { key = "car",    label = "CARRO" },
+            { key = "decal",  label = "ADESIVO" },
+            { key = "paint",  label = "COR PRINCIPAL" },
+            { key = "accent", label = "COR SECUNDARIA" },
+            { key = "finish", label = "ACABAMENTO" },
+            { key = "wheel",  label = "RODAS" },
+            { key = "boost",  label = "BOOST" },
+            { key = "trail",  label = "RASTRO" },
+            { key = "goal",   label = "EXPLOSAO GOL" },
+            { key = "demo",   label = "EXPLOSAO DEMO" },
+            { key = "ball",   label = "BOLA" },
+            { key = "hat",    label = "CHAPEU / TOPO" },
+        }
+
+        local function currentEditTeam()
+            if apiEditingTeam == "orange" or apiEditingTeam == "blue" then
+                return apiEditingTeam
+            end
+            return (LoadoutMod and LoadoutMod.team == "orange") and "orange" or "blue"
+        end
+
+        local function catalogFor(catKey)
+            if not initTurboSkinSystem() then return {} end
+            if catKey == "car" then return listCars
+            elseif catKey == "decal" then
+                rebuildDecalList((desiredBlue and desiredBlue.car) or (LoadoutMod and LoadoutMod.ids and LoadoutMod.ids.car))
+                return listDecals
+            elseif catKey == "paint" then
+                local slotName = currentEditTeam() == "orange" and "paintOrange" or "paintBlue"
+                if not TeamPaintModCache or type(TeamPaintModCache.fits) ~= "function" then
+                    return listPaints
+                end
+                local filtered = {}
+                for _, entry in listPaints do
+                    local it = getItemObj(entry.id)
+                    local fits = true
+                    if it then
+                        local okF, fRes = pcall(TeamPaintModCache.fits, it.team, slotName)
+                        if okF then fits = fRes end
+                    end
+                    if fits then
+                        table.insert(filtered, entry)
+                    end
+                end
+                return #filtered > 0 and filtered or listPaints
+            elseif catKey == "accent" then return listPaints
+            elseif catKey == "finish" then return listFinishes
+            elseif catKey == "wheel" then return listWheels
+            elseif catKey == "boost" then return listBoosts
+            elseif catKey == "trail" then return listTrails
+            elseif catKey == "goal" then return listGoals
+            elseif catKey == "demo" then return listDemos
+            elseif catKey == "ball" then return listBalls
+            elseif catKey == "hat" then return listHats
+            end
+            return {}
+        end
+
+        local function equippedIdFor(catKey)
+            if not initTurboSkinSystem() then return "" end
+            local src = desiredBlue or (LoadoutMod and (LoadoutMod.blueIds or LoadoutMod.ids)) or {}
+            local tm = currentEditTeam()
+            if catKey == "paint" then
+                return tostring(src[tm == "orange" and "paintOrange" or "paintBlue"] or "")
+            elseif catKey == "accent" then
+                return tostring(src[tm == "orange" and "accentOrange" or "accentBlue"] or "")
+            end
+            return tostring(src[catKey] or "")
+        end
+
+        local function readableLabelForId(catKey, id)
+            if id == nil or id == "" then
+                if catKey == "decal" then return "SEM ADESIVO (LIMPO)"
+                elseif catKey == "hat" then return "SEM CHAPEU (LIMPO)"
+                else return "NENHUM" end
+            end
+            local it = getItemObj(id)
+            if it and it.name then
+                local suffix = id:find("_branco_titanio") and " [TW]"
+                    or (id:find("_preto") and " [BLK]" or "")
+                return cleanText(it.name) .. suffix
+            end
+            for _, entry in catalogFor(catKey) do
+                if entry.id == id then return entry.label end
+            end
+            return cleanText(tostring(id))
+        end
+
+        local function equipByCategory(catKey, itemId)
+            if not initTurboSkinSystem() then return false end
+            populateAllOwnedSets(false)
+            local tm = currentEditTeam()
+            local needFull = (catKey == "car" or catKey == "wheel" or catKey == "hat")
+            if catKey == "car" then
+                rebuildDecalList(itemId)
+                applyLoadoutInstant(function(b, o)
+                    b.car, o.car = itemId, itemId
+                    local curDecal = b.decal and getItemObj(b.decal)
+                    if curDecal and ItemsMod then
+                        local okFit, fits = pcall(ItemsMod.fits, curDecal, "decal", b)
+                        if okFit and not fits then
+                            b.decal, o.decal = "", ""
+                        end
+                    end
+                end, true)
+            elseif catKey == "paint" then
+                local slotName = tm == "orange" and "paintOrange" or "paintBlue"
+                applyLoadoutInstant(function(b, o)
+                    b[slotName], o[slotName] = itemId, itemId
+                end, false)
+            elseif catKey == "accent" then
+                local slotName = tm == "orange" and "accentOrange" or "accentBlue"
+                applyLoadoutInstant(function(b, o)
+                    b[slotName], o[slotName] = itemId, itemId
+                end, false)
+            elseif catKey == "finish" then
+                applyLoadoutInstant(function(b, o)
+                    b.finish, o.finish = itemId, itemId
+                    b.finishAccent, o.finishAccent = itemId, itemId
+                end, false)
+            else
+                applyLoadoutInstant(function(b, o)
+                    b[catKey], o[catKey] = itemId, itemId
+                end, needFull)
+            end
+            syncIndicesFromCurrentLoadout()
+            return true
+        end
+
+        env.PrimeSkinAPI = {
+            isReady = function()
+                return alive and initTurboSkinSystem() == true
+            end,
+            getCategories = function()
+                return CATEGORIES_DEF
+            end,
+            getCatalog = function(catKey)
+                return catalogFor(catKey)
+            end,
+            getEquippedId = function(catKey)
+                return equippedIdFor(catKey)
+            end,
+            getEquippedLabel = function(catKey)
+                return readableLabelForId(catKey, equippedIdFor(catKey))
+            end,
+            equipItem = function(catKey, itemId)
+                return equipByCategory(catKey, itemId)
+            end,
+            stepCategory = function(catKey, dir)
+                local list = catalogFor(catKey)
+                if #list == 0 then return false end
+                local curId = equippedIdFor(catKey)
+                local curIdx = 1
+                for i, entry in ipairs(list) do
+                    if entry.id == curId then curIdx = i; break end
+                end
+                local nextIdx = cycleIndex(curIdx, #list, dir or 1)
+                return equipByCategory(catKey, list[nextIdx].id)
+            end,
+            getTeam = function()
+                return currentEditTeam()
+            end,
+            setTeam = function(nextTeam)
+                local t = (nextTeam == "orange") and "orange" or "blue"
+                apiEditingTeam = t
+                if LoadoutMod then
+                    runAsGameScript(function()
+                        if type(LoadoutMod.setTeam) == "function" then
+                            pcall(LoadoutMod.setTeam, t)
+                        else
+                            LoadoutMod.team = t
+                        end
+                        if GarageMod and type(GarageMod.live) == "table" and GarageMod.live.isOpen == true then
+                            local g = GarageMod.live
+                            if type(g._sync) == "function" then g:_sync() end
+                        end
+                    end)
+                end
+                notifySkinListeners()
+                return t
+            end,
+            isRandomGoal = function()
+                initTurboSkinSystem()
+                return randomGoalEnabled == true
+            end,
+            getHeartedCount = function()
+                initTurboSkinSystem()
+                return #getHeartedGoalItems()
+            end,
+            setRandomGoal = function(onFlag)
+                if not initTurboSkinSystem() then return false end
+                randomGoalEnabled = (onFlag == true)
+                if randomGoalEnabled then
+                    rollNextRandomGoalStyle()
+                end
+                updateRandomGoalBtnVisual()
+                if type(saveCurrentPresetToFile) == "function" then
+                    pcall(saveCurrentPresetToFile, true)
+                end
+                notifySkinListeners()
+                if type(broadcastMyState) == "function" then
+                    broadcastMyState(true)
+                end
+                return randomGoalEnabled
+            end,
+            refreshCar = function()
+                if not initTurboSkinSystem() then return false end
+                populateAllOwnedSets(true)
+                lastAppliedLookByView = setmetatable({}, { __mode = "k" })
+                lastAppliedPeerLookByView = setmetatable({}, { __mode = "k" })
+                applyLoadoutInstant(function() end, true)
+                refreshLiveMatchCars(true, true)
+                if type(broadcastMyState) == "function" then
+                    broadcastMyState(true)
+                end
+                return true
+            end,
+            subscribe = function(fn)
+                if type(fn) == "function" then
+                    table.insert(skinListeners, fn)
+                end
+            end,
+        }
+    end
 
     task.spawn(function()
         for _ = 1, 15 do
