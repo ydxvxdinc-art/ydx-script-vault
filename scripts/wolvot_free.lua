@@ -454,7 +454,7 @@ local isHeadless = env.WolvotHeadless == true
 if not isHeadless and type(env.ExperimentalBotUnload) == "function" then pcall(env.ExperimentalBotUnload) end
 if type(env.WolvotFreeUnload) == "function" then pcall(env.WolvotFreeUnload) end
 
-local alive, enabled, ready = true, not isHeadless, true
+local alive, enabled, ready = true, not isHeadless, false
 local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local connections = {}
 local sslConfig = {
@@ -1280,7 +1280,9 @@ local function flipToggle()
     toggle.Text = enabled and "BOT ON" or "BOT OFF"
     tween(toggle, { BackgroundColor3 = enabled and ON_COLOR or OFF_COLOR }, .2)
     tween(dot, { BackgroundColor3 = enabled and ON_COLOR or ACCENT }, .2)
-    status(enabled and "ON | Waiting for live match" or "OFF | Ready")
+    if ready then
+        status(enabled and "ON | Waiting for live match" or "OFF | Ready")
+    end
 end
 
 do
@@ -6541,6 +6543,11 @@ task.spawn(function()
                 return SSL
             end)()
 
+            local rawParts = {
+                { url = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/assets/Wolvot_model_part1.bin", bytes = 10091299 },
+                { url = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/assets/Wolvot_model_part2.bin", bytes = 10091299 },
+                { url = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/assets/Wolvot_model_part3.bin", bytes = 10091298 },
+            }
             local encoded = {
                 { url = "https://vanta-lua.brahlamapringles.workers.dev/wolvot-free/66b5599996325f73-01.b64", bytes = 8388608, encoded_bytes = 11184812, sha256 = "e321e34cd37b3d372c55969539960a66e80afe41852b142e55a3e87d5c740673" },
                 { url = "https://vanta-lua.brahlamapringles.workers.dev/wolvot-free/66b5599996325f73-02.b64", bytes = 8388608, encoded_bytes = 11184812, sha256 = "50a1bee396bbb8b8ea8de1e1412144275c6d07ba8e446ba3b08b1c990090a6e7" },
@@ -6548,31 +6555,79 @@ task.spawn(function()
                 { url = "https://vanta-lua.brahlamapringles.workers.dev/wolvot-free/66b5599996325f73-04.b64", bytes = 5108072, encoded_bytes = 6810764, sha256 = "1db22e7663a1eaf0048b59f40128f2bdd958fb13a5f7bc7d6395ae176cd3da3f" },
             }
 
-            -- Local model cache (needs executor file functions).
+            -- Local model cache & auto-installer (needs executor file functions).
             local CACHE_DIR = "WolvotFree"
             local CACHE_FILE = CACHE_DIR .. "/model_66b5599996325f73.bin"
-            local canCache = type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
+            local FALLBACK_FILE = "model_66b5599996325f73.bin"
+            local CACHE_CANDIDATES = {
+                CACHE_FILE,
+                FALLBACK_FILE,
+                "VantaExperimental_Wolvot30M.bin",
+                "C:/Users/ydxvxd/AppData/Local/Potassium/workspace/WolvotFree/model_66b5599996325f73.bin",
+                "C:/Users/ydxvxd/AppData/Local/Potassium/workspace/VantaExperimental_Wolvot30M.bin",
+            }
+            local canReadCache = type(isfile) == "function" and type(readfile) == "function"
+            local canWriteCache = canReadCache and type(writefile) == "function"
+
+            local function writeCacheString(rawStr)
+                if not canWriteCache or type(rawStr) ~= "string" or #rawStr ~= Policy.bytes then return end
+                local wrotePrimary = false
+                pcall(function()
+                    if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(CACHE_DIR) then
+                        makefolder(CACHE_DIR)
+                    end
+                    writefile(CACHE_FILE, rawStr)
+                    wrotePrimary = isfile(CACHE_FILE)
+                end)
+                if not wrotePrimary then
+                    pcall(writefile, FALLBACK_FILE, rawStr)
+                end
+            end
 
             local function readCache()
-                if not canCache then return nil end
-                local good, data = pcall(function()
-                    if isfile(CACHE_FILE) then return readfile(CACHE_FILE) end
-                    return nil
-                end)
-                if good and type(data) == "string" and #data == Policy.bytes then
-                    return buffer.fromstring(data)
+                if not canReadCache then return nil end
+                for idx, path in ipairs(CACHE_CANDIDATES) do
+                    local good, data = pcall(function()
+                        if isfile(path) then return readfile(path) end
+                        return nil
+                    end)
+                    if good and type(data) == "string" and #data == Policy.bytes then
+                        if idx > 1 and canWriteCache then
+                            local okPrimary, hasPrimary = pcall(isfile, CACHE_FILE)
+                            if not (okPrimary and hasPrimary) then
+                                writeCacheString(data)
+                            end
+                        end
+                        return buffer.fromstring(data)
+                    end
                 end
                 return nil
             end
 
             local function writeCache(bytes)
-                if not canCache then return end
-                pcall(function()
-                    if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(CACHE_DIR) then
-                        makefolder(CACHE_DIR)
+                if not canWriteCache then return end
+                writeCacheString(buffer.tostring(bytes))
+            end
+
+            local function fetchBodyWithRetry(url, expectedLen)
+                local reqFn = (type(request) == "function" and request)
+                    or (type(http_request) == "function" and http_request)
+                    or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+                for attempt = 1, 2 do
+                    if not alive then error("Unloaded", 0) end
+                    local okH, resH = pcall(function() return game:HttpGet(url) end)
+                    if okH and type(resH) == "string" and (#resH == expectedLen or (not expectedLen and #resH > 0)) then
+                        return resH
                     end
-                    writefile(CACHE_FILE, buffer.tostring(bytes))
-                end)
+                    if reqFn then
+                        local okR, r = pcall(reqFn, { Url = url, Method = "GET" })
+                        if okR and type(r) == "table" and type(r.Body) == "string" and (#r.Body == expectedLen or (not expectedLen and #r.Body > 0)) then
+                            return r.Body
+                        end
+                    end
+                    if attempt < 2 then task.wait(0.4) end
+                end
+                return nil
             end
 
             status("Checking local model cache")
@@ -6580,9 +6635,39 @@ task.spawn(function()
             local fromCache = bytes ~= nil
 
             if not fromCache then
+                -- Fast raw binary auto-install from ydx-script-vault (zero Base64 decode overhead)
+                local partBuffers = {}
+                local rawOk = true
+                for i, part in ipairs(rawParts) do
+                    status("Installing Wolvot model " .. i .. "/" .. #rawParts)
+                    local body = fetchBodyWithRetry(part.url, part.bytes)
+                    if not body then
+                        rawOk = false
+                        break
+                    end
+                    partBuffers[i] = body
+                    task.wait()
+                end
+                if rawOk then
+                    local joined = table.concat(partBuffers)
+                    table.clear(partBuffers)
+                    if #joined == Policy.bytes then
+                        status("Saving Wolvot model to workspace")
+                        task.wait()
+                        writeCacheString(joined)
+                        bytes = buffer.fromstring(joined)
+                        joined = nil
+                        fromCache = true
+                    end
+                else
+                    table.clear(partBuffers)
+                end
+            end
+
+            if not fromCache then
                 for i, chunk in encoded do
                     status("Downloading Wolvot model " .. i .. "/" .. #encoded)
-                    local body = game:HttpGet(chunk.url)
+                    local body = fetchBodyWithRetry(chunk.url, chunk.encoded_bytes)
                     assert(alive, "Unloaded")
                     assert(type(body) == "string" and #body == chunk.encoded_bytes, "Incomplete Wolvot model download")
                     chunk.encoded = body
