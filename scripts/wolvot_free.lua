@@ -498,6 +498,12 @@ gui.IgnoreGuiInset = true
 gui.DisplayOrder = 80
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = LP:WaitForChild("PlayerGui")
+do
+    local wEnv = (type(getgenv) == "function" and getgenv()) or _G
+    if wEnv.WolvotHeadless then
+        gui.Enabled = false
+    end
+end
 
 local PANEL_W, PANEL_H = 304, 344
 local initYScale = isMobile and .06 or .24
@@ -1248,6 +1254,19 @@ local function flipToggle()
     tween(toggle, { BackgroundColor3 = enabled and ON_COLOR or OFF_COLOR }, .2)
     tween(dot, { BackgroundColor3 = enabled and ON_COLOR or ACCENT }, .2)
     status(enabled and "ON | Waiting for live match" or "OFF | Ready")
+end
+
+do
+    local wEnv = (type(getgenv) == "function" and getgenv()) or _G
+    wEnv.WolvotSetEnabled = function(on)
+        local want = (on == true)
+        if enabled ~= want then
+            flipToggle()
+        end
+    end
+    wEnv.WolvotIsEnabled = function()
+        return enabled == true
+    end
 end
 
 connect(toggle.Activated, flipToggle)
