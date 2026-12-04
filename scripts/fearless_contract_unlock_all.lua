@@ -1405,11 +1405,45 @@ local rpTP = RaycastParams.new()
 rpTP.FilterType = Enum.RaycastFilterType.Exclude
 rpTP.RespectCanCollide = true
 
+local function IsLocalAliveForTP(char, cam)
+    if not char or not char.Parent then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
+        return false
+    end
+    if LocalPlayer:GetAttribute("Alive") == false
+        or LocalPlayer:GetAttribute("IsAlive") == false
+        or LocalPlayer:GetAttribute("Dead") == true
+        or LocalPlayer:GetAttribute("IsDead") == true
+        or LocalPlayer:GetAttribute("Spectating") == true
+        or LocalPlayer:GetAttribute("IsSpectating") == true
+        or LocalPlayer:GetAttribute("SpectatingUserId") ~= nil
+        or LocalPlayer:GetAttribute("SpectateTarget") ~= nil then
+        return false
+    end
+    if char:GetAttribute("Alive") == false
+        or char:GetAttribute("IsAlive") == false
+        or char:GetAttribute("Dead") == true
+        or char:GetAttribute("IsDead") == true then
+        return false
+    end
+    local subj = cam and cam.CameraSubject
+    if subj and typeof(subj) == "Instance" and not subj:IsDescendantOf(char) then
+        return false
+    end
+    return true
+end
+
 local function ApplyThirdPersonStep()
     local cam = workspace.CurrentCamera
     if not ThirdPersonEnabled or not cam then return end
     local char = LocalPlayer.Character
-    if not char then return end
+    if not IsLocalAliveForTP(char, cam) then
+        if next(HiddenViewmodelParts) ~= nil or next(SavedCharParts) ~= nil then
+            RestoreViewmodelParts()
+        end
+        return
+    end
 
     SetCharacterVisibleForTP(char, true)
 
