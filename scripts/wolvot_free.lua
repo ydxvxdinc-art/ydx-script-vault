@@ -4,6 +4,9 @@
 -- [YDX Execution Telemetry - Non-Duplicating when loaded via Universal Loader]
 do
     local env = (type(getgenv) == "function" and getgenv()) or _G
+    if env.WolvotHeadless then
+        -- Headless mode under Prime Hybrid: skip standalone banners and update popups
+    else
     env.__YDX_EXEC_LOCKS = env.__YDX_EXEC_LOCKS or {}
     local sid = "wolvot-3d"
     local now = os.clock()
@@ -440,6 +443,7 @@ do
             end
         end)
     end
+    end
 end
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -447,11 +451,12 @@ local UIS = game:GetService("UserInputService")
 local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local env = type(getgenv) == "function" and getgenv() or _G
+local isHeadless = env.WolvotHeadless == true
 
-if type(env.ExperimentalBotUnload) == "function" then pcall(env.ExperimentalBotUnload) end
+if not isHeadless and type(env.ExperimentalBotUnload) == "function" then pcall(env.ExperimentalBotUnload) end
 if type(env.WolvotFreeUnload) == "function" then pcall(env.WolvotFreeUnload) end
 
-local alive, enabled, ready = true, true, true
+local alive, enabled, ready = true, not isHeadless, false
 local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
 local connections = {}
 local sslConfig = {
@@ -1212,6 +1217,27 @@ local function reset()
     for i = 1, 8 do previous[i] = 0 end
 end
 
+local liveTelemetry = {
+    hasMatch = false,
+    trainActive = false,
+    isFreeplay = false,
+    matchMode = "WAITING",
+    role = "WAITING FOR MATCH",
+    isOnGround = true,
+    carZ = 17,
+    carVelZ = 0,
+    carBoost = 0,
+    hasJumped = false,
+    isFlipping = false,
+    ballZ = 93,
+    ballVelZ = 0,
+    ballDist2D = 9999,
+    facingDot2D = 0,
+    isKickoff = false,
+    isEmergencySave = false,
+    autoMatchHint = nil,
+}
+
 local unload
 unload = function()
     if not alive then return end
@@ -1224,6 +1250,11 @@ unload = function()
     end
     table.clear(hooked)
     if env.WolvotFreeUnload == unload then env.WolvotFreeUnload = nil end
+    env.WolvotSetEnabled = nil
+    env.WolvotIsEnabled = nil
+    env.WolvotIsReady = nil
+    env.WolvotGetStatus = nil
+    env.WolvotGetLiveTelemetry = nil
     gui:Destroy()
 end
 env.WolvotFreeUnload = unload
@@ -1259,13 +1290,24 @@ end
 do
     local wEnv = (type(getgenv) == "function" and getgenv()) or _G
     wEnv.WolvotSetEnabled = function(on)
+        if not alive then return false end
         local want = (on == true)
         if enabled ~= want then
             flipToggle()
         end
+        return true
     end
     wEnv.WolvotIsEnabled = function()
-        return enabled == true
+        return alive and enabled == true
+    end
+    wEnv.WolvotIsReady = function()
+        return alive and ready == true
+    end
+    wEnv.WolvotGetStatus = function()
+        return message
+    end
+    wEnv.WolvotGetLiveTelemetry = function()
+        return liveTelemetry
     end
 end
 
@@ -1395,7 +1437,8 @@ do
         if pollAccum < 0.25 then return end
         pollAccum = 0
 
-        if not enabled or not sslConfig.autoMatch then
+        local queueAllowed = enabled or (isHeadless and env.PrimeHybridBotDesired == true)
+        if not queueAllowed or not sslConfig.autoMatch then
             autoMatchHint = nil
             resultOpenedAt = nil
             trackedOpenToken = nil
@@ -5139,6 +5182,7 @@ local cyclePresetByKey
 end)()
 
 connect(UIS.InputBegan, function(input, gpe)
+    if isHeadless then return end
     if UIS:GetFocusedTextBox() then return end
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
     local code = input.KeyCode
@@ -6706,6 +6750,10 @@ task.spawn(function()
                 end
 
                 local function selectControls(controls)
+                    if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then
+                        SSL.reset()
+                        return controls
+                    end
                     local own = P and P:LocalCar()
                     if enabled and ready and not blocked and action and own and controls
                         and own == carIdentity and P == identity and P.arena == arenaIdentity
@@ -6894,6 +6942,7 @@ task.spawn(function()
                 install(input, "Read", function(original)
                     return function(...)
                         local controls = original(...)
+                        if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then return controls end
                         if not alive or not enabled or not ready or blocked or not P or not P.localCarId then return controls end
                         local own = P:LocalCar()
                         local arena = P.arena
@@ -7112,6 +7161,10 @@ task.spawn(function()
 
             -- Live 120 Hz SSL step hook for Training / Freeplay ("treino")
             trainStepSSL = function(controls)
+                if env.PrimeHybridSuppressWolvot or env.WolvotManualOverride then
+                    SSL.reset()
+                    return controls
+                end
                 local world = tw
                 if not (world and trainActive and enabled and ready and not blocked and action) then
                     return controls
@@ -7252,6 +7305,8 @@ task.spawn(function()
                 averageFrame = averageFrame * .9 + math.min(dt, .1) * .1
                 acquire()
                 if not enabled then
+                    liveTelemetry.hasMatch = false
+                    liveTelemetry.autoMatchHint = autoMatchHint
                     updateModeBadgeUI(false, false, 0, nil, false)
                     return
                 end
@@ -7300,6 +7355,11 @@ task.spawn(function()
                         frameData, waiting = snapshot()
                     end
                     if not frameData then
+                        liveTelemetry.hasMatch = false
+                        liveTelemetry.trainActive = false
+                        liveTelemetry.matchMode = "WAITING"
+                        liveTelemetry.role = autoMatchHint or tostring(waiting or "WAITING FOR MATCH"):upper()
+                        liveTelemetry.autoMatchHint = autoMatchHint
                         updateModeBadgeUI(false, false, 0, nil, false)
                         if job or action or pending then
                             lastObsBallVel = nil
@@ -7340,6 +7400,51 @@ task.spawn(function()
                         lastMatchFormatTag = "1s SSL"
                     end
                     updateModeBadgeUI(isFreeplayNow, true, totalAllies, role2s, (not isFreeplayNow) and (isShotOnGoal or isBoxDanger or isAerialThreatNow))
+                    do
+                        local ownSt = frameData.own
+                        local bSt = frameData.ball
+                        local dx = bSt.pos.x - ownSt.pos.x
+                        local dy = bSt.pos.y - ownSt.pos.y
+                        local dist2d = math.sqrt(dx * dx + dy * dy)
+                        local fwd = ownSt.rot.forward
+                        local fLen2d = math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y)
+                        local dot2d = (dist2d > 1e-3 and fLen2d > 1e-3) and ((dx * fwd.x + dy * fwd.y) / (dist2d * fLen2d)) or 0
+                        liveTelemetry.hasMatch = true
+                        liveTelemetry.trainActive = trainActive == true
+                        liveTelemetry.isFreeplay = isFreeplayNow == true
+                        liveTelemetry.matchMode = isFreeplayNow and "FREEPLAY"
+                            or (totalAllies == 0 and totalEnemies <= 1 and "1V1")
+                            or (totalAllies == 1 and "2V2")
+                            or (totalAllies >= 2 and "3V3")
+                            or "CUSTOM"
+                        if isFreeplayNow then
+                            liveTelemetry.role = sslConfig.freeplayFreestyle and "FREESTYLE" or "FREEPLAY"
+                        elseif totalAllies >= 1 then
+                            if role2s == "SHOOT_PASS" then liveTelemetry.role = "SHOOTING PASS"
+                            elseif role2s == "PASSING" then liveTelemetry.role = "PASSING TO TEAM"
+                            elseif role2s == "2ND_MAN" then liveTelemetry.role = "2ND MAN"
+                            elseif role2s == "DEFENDING" then liveTelemetry.role = "DEFENDING [SAVE]"
+                            elseif role2s == "KICKOFF_2ND" then liveTelemetry.role = "KICKOFF [2ND]"
+                            else liveTelemetry.role = "1ST MAN [ATTACK]" end
+                        elseif isShotOnGoal or isBoxDanger or isAerialThreatNow then
+                            liveTelemetry.role = "DEFENDING [SAVE]"
+                        else
+                            liveTelemetry.role = "SSL SOLO"
+                        end
+                        liveTelemetry.isOnGround = ownSt.isOnGround == true
+                        liveTelemetry.carZ = ownSt.pos.z
+                        liveTelemetry.carVelZ = ownSt.vel.z
+                        liveTelemetry.carBoost = ownSt.boost or 0
+                        liveTelemetry.hasJumped = ownSt.hasJumped == true
+                        liveTelemetry.isFlipping = ownSt.isFlipping == true
+                        liveTelemetry.ballZ = bSt.pos.z
+                        liveTelemetry.ballVelZ = bSt.vel.z
+                        liveTelemetry.ballDist2D = dist2d
+                        liveTelemetry.facingDot2D = dot2d
+                        liveTelemetry.isKickoff = (not isFreeplayNow) and math.abs(bSt.pos.x) < 8 and math.abs(bSt.pos.y) < 8 and bSt.pos.z < 120
+                        liveTelemetry.isEmergencySave = (not isFreeplayNow) and (isShotOnGoal == true or isBoxDanger == true)
+                        liveTelemetry.autoMatchHint = autoMatchHint
+                    end
 
                     if isFreeplayNow and sslConfig.freeplayFreestyle then
                         -- Non-Goal Freeplay Redirection: when grounded and ball enters either low goal box,
