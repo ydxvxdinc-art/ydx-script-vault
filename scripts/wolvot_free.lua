@@ -5353,7 +5353,9 @@ task.spawn(function()
                     localVec(o, ball.vel - st.vel, st.rot, 1 / 2300)
                     o[#o + 1] = st.boost / 100
                     o[#o + 1] = (st.isOnGround or airborneTicks <= 6) and 1 or 0
-                    o[#o + 1] = (not (st.hasDoubleJumped or st.hasFlipped) or not st.hasJumped) and 1 or 0
+                    local jumpElapsed = st.airTimeSinceJump or (airborneTicks / 120)
+                    local canFlipNow = st.isOnGround or ((not (st.hasDoubleJumped or st.hasFlipped)) and ((not st.hasJumped) or jumpElapsed < 1.25))
+                    o[#o + 1] = canFlipNow and 1 or 0
                     o[#o + 1] = st.isDemoed and 1 or 0
                     o[#o + 1] = st.hasJumped and 1 or 0
                 end
@@ -5466,6 +5468,65 @@ task.spawn(function()
                     return fx or 0, fy or 1, 0
                 end
 
+                -- 1.60s ballistic trajectory check (catches direct shots, bounce shots, and corner/backboard crosses)
+                function SSL.predictGoalThreat(ball, team)
+                    if not ball then return false, false, 0, 0, 99 end
+                    local attackSign = (team == 1) and -1 or 1
+                    local depthNow = ball.pos.y * (-attackSign)
+                    local velTowardsOwn = ball.vel.y * (-attackSign)
+                    if depthNow < -900 and velTowardsOwn < 240 then
+                        return false, false, 0, 0, 99
+                    end
+
+                    local px, py, pz = ball.pos.x, ball.pos.y, ball.pos.z
+                    local vx, vy, vz = ball.vel.x, ball.vel.y, ball.vel.z
+                    local dt = 1 / 30
+                    local boxDanger = (depthNow >= 3450 and math.abs(px) < 1800 and pz < 1150)
+
+                    for step = 1, 48 do
+                        vz -= 650 * dt
+                        vx *= 0.999
+                        vy *= 0.999
+                        vz *= 0.999
+                        px += vx * dt
+                        py += vy * dt
+                        pz += vz * dt
+
+                        if pz < 93 then
+                            pz = 93
+                            if vz < 0 then
+                                vz = -vz * 0.6
+                                vx *= 0.97
+                                vy *= 0.97
+                            end
+                        elseif pz > 1950 then
+                            pz = 1950
+                            if vz > 0 then vz = -vz * 0.6 end
+                        end
+
+                        if px > 4004 then
+                            px = 4004
+                            if vx > 0 then vx = -vx * 0.6 end
+                        elseif px < -4004 then
+                            px = -4004
+                            if vx < 0 then vx = -vx * 0.6 end
+                        end
+
+                        local depth = py * (-attackSign)
+                        if depth >= 5010 and math.abs(px) < 1080 and pz < 780 then
+                            return true, true, px, pz, step * dt
+                        end
+                        if depth >= 3450 and math.abs(px) < 1800 and pz < 1150 then
+                            boxDanger = true
+                        end
+                        if depth > 5028 and (math.abs(px) >= 920 or pz >= 660) then
+                            py = -5028 * attackSign
+                            if (vy * (-attackSign)) > 0 then vy = -vy * 0.6 end
+                        end
+                    end
+                    return false, boxDanger, px, pz, 99
+                end
+
                 -- Evaluates 1s vs 2s/3s context, teammate intent, 2nd-man rotation & infield pass target
                 function SSL.evaluateTeamplay(st, ball, opp, ally, totalAllies, minEnemyDistToAlly, team)
                     if not st or not ball or (totalAllies or 0) < 1 or not sslConfig.teamplay2s then
@@ -5485,7 +5546,6 @@ task.spawn(function()
                     local now = os.clock()
                     local attackSign = (team == 1) and -1 or 1
                     local oppGoalY = 5120 * attackSign
-                    local ownGoalY = -5120 * attackSign
 
                     local ownToB = ball.pos - st.pos
                     local ownDist = vmag(ownToB)
@@ -5521,22 +5581,40 @@ task.spawn(function()
                         state.kickoffStillAt = nil
                     end
 
-                    -- 2. Emergency Save Check (never hold back if ball is shooting fast toward our own net!)
-                    local isEmergencyThreat = ((ball.vel.y * (-attackSign)) > 620)
-                        and (math.abs(ball.pos.y - ownGoalY) < 2600)
-                        and (math.abs(ball.pos.x) < 1450)
+                    -- 2. Ballistic Shot & Goal-Box Danger Check: NEVER hold back on any shot or goal-box threat!
+                    local isShotOnGoal, isBoxDanger = SSL.predictGoalThreat(ball, team)
+                    if isShotOnGoal or isBoxDanger then
+                        state.passShiftX = 0
+                        state.lastRole = "DEFENDING"
+                        return "DEFENDING", 0
+                    end
 
-                    -- 3. 2nd-Man Support & Anti-Double-Commit when Teammate owns the play
-                    if not isEmergencyThreat and st.isOnGround and ownDist > 720 then
-                        local tmOnSide = ((ally.pos.y - ball.pos.y) * attackSign) < 280
-                        local tmAirCarry = (not ally.isOnGround) and ally.pos.z > 110 and tmDist < 520 and (ownDist > tmDist + 200)
-                        local tmDribble = tmDist < 450 and tmFacing > 0.12 and (ownDist > tmDist + 240) and tmOnSide
-                        local tmClearlyFirst = tmDist < 1700 and tmFacing > 0.45
-                            and (tmDist + 320 < ownDist) and (tmETA + 0.24 < ownETA) and tmOnSide
-                        if tmAirCarry or tmDribble or tmClearlyFirst then
-                            state.passShiftX = 0
-                            state.lastRole = "2ND_MAN"
-                            return "2ND_MAN", 0
+                    -- 3. 2nd-Man Support & Anti-Double-Commit when Teammate genuinely owns the play
+                    local inOffensiveHalf = (ball.pos.y * attackSign) >= 200
+                    local minHoldDist = inOffensiveHalf and 720 or 1250
+                    if st.isOnGround and ownDist > minHoldDist then
+                        if inOffensiveHalf then
+                            local tmOnSide = ((ally.pos.y - ball.pos.y) * attackSign) < 280
+                            local tmAirCarry = (not ally.isOnGround) and ally.pos.z > 110 and tmDist < 520 and (ownDist > tmDist + 200)
+                            local tmDribble = tmDist < 450 and tmFacing > 0.12 and (ownDist > tmDist + 240) and tmOnSide
+                            local tmClearlyFirst = tmDist < 1700 and tmFacing > 0.45
+                                and (tmDist + 320 < ownDist) and (tmETA + 0.24 < ownETA) and tmOnSide
+                            if tmAirCarry or tmDribble or tmClearlyFirst then
+                                state.passShiftX = 0
+                                state.lastRole = "2ND_MAN"
+                                return "2ND_MAN", 0
+                            end
+                        else
+                            -- Defensive Half: ONLY hold 2nd man at back-post if teammate is GOAL-SIDE & clearing UPFIELD!
+                            local tmGoalSide = (ally.pos.y * (-attackSign)) >= (ball.pos.y * (-attackSign) - 180)
+                            local tmClearingUpfield = ally.rot ~= nil and ((ally.rot.forward.y * attackSign) > -0.12)
+                            local tmHasDefClear = tmGoalSide and tmClearingUpfield and tmFacing > 0.35
+                                and (tmDist < 650 or (tmDist < 1500 and (tmDist + 380 < ownDist) and (tmETA + 0.28 < ownETA)))
+                            if tmHasDefClear then
+                                state.passShiftX = 0
+                                state.lastRole = "2ND_MAN"
+                                return "2ND_MAN", 0
+                            end
                         end
                     end
 
@@ -5591,22 +5669,48 @@ task.spawn(function()
                     local hasFlip = (not st.isOnGround) and (not st.hasFlipped) and (not st.hasDoubleJumped)
                         and ((not st.hasJumped) or (st.airTimeSinceJump or 0) < 1.25)
 
+                    local attackSign = (team == 1) and -1 or 1
+                    local ownGoalY = -5120 * attackSign
+                    local isShotOnGoal, isBoxDanger = false, false
+                    if not isFreeplay then
+                        isShotOnGoal, isBoxDanger = SSL.predictGoalThreat(ball, team)
+                    end
+                    local depthOwn = ball.pos.y * (-attackSign)
+                    local velTowardsOwn = ball.vel.y * (-attackSign)
+                    local isDefensiveAlert = (not isFreeplay) and (
+                        isShotOnGoal
+                        or isBoxDanger
+                        or depthOwn > 1400
+                        or (depthOwn > -600 and velTowardsOwn > 300)
+                        or math.abs(st.pos.y - ownGoalY) < 2200
+                    )
+
                     local role2s = "SOLO"
                     if not isFreeplay and (totalAllies or 0) >= 1 and sslConfig.teamplay2s then
                         role2s = SSL.evaluateTeamplay(st, ball, opp, ally, totalAllies, minEnemyDistToAlly, team)
                         if role2s == "PASSING" and ballDist < 420 then
                             setTag("2s Pass -> Team!")
+                        elseif role2s == "DEFENDING" and isShotOnGoal and ballDist < 900 then
+                            setTag("SSL Save!")
                         end
+                    elseif isShotOnGoal and ballDist < 900 then
+                        setTag("SSL Save!")
                     end
+
+                    local minHold2ndDist = ((ball.pos.y * attackSign) >= 200) and 720 or 1250
                     local hold2ndMan = (role2s == "KICKOFF_2ND" or role2s == "2ND_MAN")
-                        and st.isOnGround and st.pos.z < 24 and st.rot.up.z > 0.94 and not st.isFlipping and ballDist > 720
+                        and (not isShotOnGoal) and (not isBoxDanger)
+                        and st.isOnGround and st.pos.z < 24 and st.rot.up.z > 0.94 and not st.isFlipping
+                        and ballDist > minHold2ndDist
 
                     -- Telemetry tag detection (purely visual HUD indicator, zero control interference!)
                     if not st.isOnGround then
                         if not state.hadFlipPrev and hasFlip and ballDist < 220 then
                             setTag(isFreestyleMode and "Freestyle Reset!" or "Flip Reset!")
                         elseif ballDist < 240 and ball.pos.z > 280 then
-                            if math.abs(policyAction[5]) > 0.5 then
+                            if isShotOnGoal or math.abs(st.pos.y - ownGoalY) < 1600 then
+                                setTag("Aerial Save!")
+                            elseif math.abs(policyAction[5]) > 0.5 then
                                 setTag(isFreestyleMode and "Air Roll Freestyle" or "Air Roll Dribble")
                             else
                                 setTag(isFreestyleMode and "Freestyle Air" or "Air Dribble")
@@ -5614,15 +5718,14 @@ task.spawn(function()
                         end
                     end
 
-                    -- Cancel any active dash immediately if holding 2nd man, turning, drifting, or within 850 UU of ball!
-                    if hold2ndMan or policyAction[2] ~= 0 or policyAction[8] ~= 0 or ballDist < 850 or not sslConfig.airMechanics then
+                    -- Cancel any active dash immediately during defensive alerts, 2nd-man hold, turning, drifting, or within 850 UU of ball!
+                    if isDefensiveAlert or hold2ndMan or policyAction[2] ~= 0 or policyAction[8] ~= 0 or ballDist < 850 or not sslConfig.airMechanics then
                         state.zapStage, state.zapSteps, state.zapOut = 0, 0, nil
                         state.wallDashStage = 0
                     end
 
-                    -- 2v2 / 3v3 Grounded 2nd-Man Rotation, Kickoff Cheat & Team Goalie Bump
+                    -- 2v2 / 3v3 Grounded 2nd-Man Rotation, Back-Post Goal Line, Kickoff Cheat & Team Goalie Bump
                     if hold2ndMan then
-                        local attackSign = (team == 1) and -1 or 1
                         local oppGoalY = 5120 * attackSign
                         local fux, fuy = safeUnit2D(st.rot.forward.x, st.rot.forward.y, 0, attackSign)
                         local rux, ruy = -fuy, fux
@@ -5674,11 +5777,12 @@ task.spawn(function()
                                     navY = math.clamp(ball.pos.y - attackSign * 1850, -3200, 3300)
                                     setTag("2s Ready Pass")
                                 else
-                                    navX = (ball.pos.x >= 0) and -640 or 640
-                                    navY = math.clamp(ball.pos.y - attackSign * 2100, -4550, 4550)
-                                    setTag("2s Shadow 2nd")
+                                    -- True SSL Back-Post Goal Line: stand on the goal line at back-post facing across goal mouth!
+                                    navX = (ball.pos.x >= 0) and -520 or 520
+                                    navY = ownGoalY + attackSign * 120
+                                    setTag("2s Back-Post")
                                 end
-                                if sslConfig.boostPathing and padsList and (st.boost or 0) < 48 then
+                                if sslConfig.boostPathing and padsList and (st.boost or 0) < 48 and (ball.pos.y * attackSign) > -1800 then
                                     local toSupX, toSupY, supDist = safeUnit2D(navX - st.pos.x, navY - st.pos.y, fux, fuy)
                                     if supDist > 420 then
                                         local bestPad, bestD = nil, 540
@@ -5701,26 +5805,28 @@ task.spawn(function()
                             local dxS, dyS = navX - st.pos.x, navY - st.pos.y
                             local distSup = math.sqrt(dxS * dxS + dyS * dyS)
                             local speedFwd = st.vel.x * fux + st.vel.y * fuy
-                            if distSup > 360 then
+                            if distSup > 340 then
                                 local ux, uy = dxS / distSup, dyS / distSup
                                 local angErr = math.atan2(ux * rux + uy * ruy, ux * fux + uy * fuy)
                                 res2.steer = math.clamp(angErr * 2.8, -1, 1)
                                 res2.yaw = res2.steer
                                 res2.throttle = 1
                                 res2.handbrake = (math.abs(angErr) > 1.35 and speedFwd > 500)
-                                res2.boost = (role2s == "2ND_MAN" and distSup > 1450 and (st.boost or 0) > 52 and math.abs(angErr) < 0.32)
+                                res2.boost = (role2s == "2ND_MAN" and distSup > 1350 and (st.boost or 0) > 45 and math.abs(angErr) < 0.32)
                             else
                                 local bx, by = safeUnit2D(ball.pos.x - st.pos.x, ball.pos.y - st.pos.y, fux, fuy)
                                 local angBall = math.atan2(bx * rux + by * ruy, bx * fux + by * fuy)
                                 res2.steer = math.clamp(angBall * 2.8, -1, 1)
                                 res2.yaw = res2.steer
                                 res2.handbrake = (math.abs(angBall) > 1.25 and speedFwd > 340)
-                                if math.abs(angBall) > 0.26 then
-                                    res2.throttle = 0.45
-                                elseif speedFwd > 300 then
-                                    res2.throttle = -0.35
+                                if math.abs(angBall) > 0.24 then
+                                    res2.throttle = 0.42
+                                elseif speedFwd > 180 then
+                                    res2.throttle = -0.45
+                                elseif speedFwd < -120 then
+                                    res2.throttle = 0.35
                                 else
-                                    res2.throttle = 0.15
+                                    res2.throttle = 0.05
                                 end
                             end
                         end
@@ -5755,7 +5861,7 @@ task.spawn(function()
                         local forwardOk = h2 > 90000 and f2 > .25 and dotp > 0 and dotp * dotp > .75 * h2 * f2
                         state.zapOut = nil
 
-                        if sslConfig.airMechanics and ballDist >= 850 and policyAction[1] == 1 and policyAction[2] == 0 and policyAction[8] == 0 then
+                        if (not isDefensiveAlert) and sslConfig.airMechanics and ballDist >= 850 and policyAction[1] == 1 and policyAction[2] == 0 and policyAction[8] == 0 then
                             -- 1. Active Side-Wall Walldash (strictly discrete Policy.actions vectors, > 850 UU from ball)
                             if state.wallDashStage > 0 then
                                 state.wallDashStage += 1
@@ -5848,6 +5954,57 @@ task.spawn(function()
                     result.throttle, result.steer, result.pitch, result.yaw, result.roll = chosen[1], chosen[2], chosen[3], chosen[4], chosen[5]
                     result.jump, result.boost, result.handbrake = chosen[6] > 0, chosen[7] > 0, chosen[8] > 0
 
+                    -- Physical Goal-Post Escape & Anti-Own-Goal Retreat Arc (flat ground only!)
+                    if (not isFreestyleMode) and st.isOnGround and st.pos.z < 210 and st.rot.up.z > 0.85 and not st.isFlipping then
+                        local carOwnDepth = st.pos.y * (-attackSign)
+                        -- 1. Inside-Own-Net Escape: exit cleanly through center goal mouth instead of slamming inside post!
+                        if carOwnDepth > 5145 and math.abs(ball.pos.x) > 820 and depthOwn < 5060 then
+                            local fux, fuy = safeUnit2D(st.rot.forward.x, st.rot.forward.y, 0, attackSign)
+                            local rux, ruy = -fuy, fux
+                            local exitX = math.clamp(ball.pos.x, -640, 640)
+                            local exitY = ownGoalY + attackSign * 220
+                            local ux, uy = safeUnit2D(exitX - st.pos.x, exitY - st.pos.y, fux, fuy)
+                            local angErr = math.atan2(ux * rux + uy * ruy, ux * fux + uy * fuy)
+                            result.steer = math.clamp(angErr * 3.0, -1, 1)
+                            result.yaw = result.steer
+                            result.throttle = 1
+                            result.jump = false
+                            result.handbrake = math.abs(angErr) > 1.25
+                            setTag("Goal Exit")
+                            return result
+                        end
+
+                        -- 2. Wrong-Side Anti-Own-Goal Inner-Arc Retreat (when chasing behind ball toward our own net!)
+                        if st.pos.z < 24 and st.rot.up.z > 0.94 and chosen[6] == 0
+                            and ballDist > 480 and ballDist < 2300
+                            and ((st.pos.y - ball.pos.y) * attackSign) > 420
+                            and math.abs(ball.pos.y - ownGoalY) > 950
+                            and velTowardsOwn > 150 then
+                            local fux, fuy = safeUnit2D(st.rot.forward.x, st.rot.forward.y, 0, -attackSign)
+                            local rux, ruy = -fuy, fux
+                            local toBx, toBy = safeUnit2D(ball.pos.x - st.pos.x, ball.pos.y - st.pos.y, fux, fuy)
+                            local bgx, bgy = safeUnit2D(-ball.pos.x, ownGoalY - ball.pos.y, 0, -attackSign)
+                            local ownGoalLineAlign = toBx * bgx + toBy * bgy
+                            local drivingAtBack = fux * toBx + fuy * toBy
+                            if ownGoalLineAlign > 0.88 and drivingAtBack > 0.91 then
+                                local arcX
+                                if math.abs(ball.pos.x) > 140 then
+                                    arcX = ball.pos.x - math.sign(ball.pos.x) * 310
+                                else
+                                    arcX = ball.pos.x + ((st.pos.x >= ball.pos.x) and 300 or -300)
+                                end
+                                local arcY = ball.pos.y - attackSign * 180
+                                local ux, uy = safeUnit2D(arcX - st.pos.x, arcY - st.pos.y, fux, fuy)
+                                local angErr = math.atan2(ux * rux + uy * ruy, ux * fux + uy * fuy)
+                                result.steer = math.clamp(angErr * 3.0, -1, 1)
+                                result.yaw = result.steer
+                                result.throttle = 1
+                                setTag("Shadow Arc")
+                                return result
+                            end
+                        end
+                    end
+
                     -- Gentle Flat-Ground Far-Field Assists (NEVER touches previous[1..8], NEVER runs near ball < 680 UU!)
                     if st.isOnGround and st.pos.z < 22 and st.rot.up.z > 0.95 and chosen == policyAction
                         and chosen[6] == 0 and chosen[8] == 0 and not st.isFlipping and ballDist > 680 then
@@ -5884,8 +6041,8 @@ task.spawn(function()
                             end
                         end
 
-                        -- B) Narrow Boost-Pad Center Magnetism (< 12 deg ahead so car never misses pad center by 10 studs)
-                        if not bumpHandled and sslConfig.boostPathing and padsList and st.boost < 88 and chosen[1] == 1 then
+                        -- B) Narrow Boost-Pad Center Magnetism (strictly OFF during defensive alerts so saves are never pulled off-line!)
+                        if (not bumpHandled) and (not isDefensiveAlert) and sslConfig.boostPathing and padsList and st.boost < 88 and chosen[1] == 1 then
                             local bestPad, bestDist = nil, 720
                             for idx = 1, #padsList do
                                 local pad = padsList[idx]
@@ -6073,7 +6230,17 @@ task.spawn(function()
                                 local u = dist > 1e-3 and (toB / dist) or vector.zero
                                 local closing = vector.dot(ost.vel, u)
                                 local facing = ost.rot and vector.dot(ost.rot.forward, u) or 0
-                                local score = dist - math.clamp(closing, -400, 1500) * 0.20 - (facing > 0.45 and 150 or 0)
+                                local attackSign = (ownCar.team == 1) and -1 or 1
+                                local inOurHalf = (ballPos.y * attackSign) < 500
+                                local score
+                                if inOurHalf then
+                                    local aimingOurNet = ost.rot and ((ost.rot.forward.y * (-attackSign)) > 0.25) or false
+                                    local shooterBonus = (facing > 0.50 and aimingOurNet and 280 or (facing > 0.45 and 150 or 0))
+                                    local awayPenalty = (facing < -0.15) and 320 or 0
+                                    score = dist - math.clamp(closing, -400, 1600) * 0.32 - shooterBonus + awayPenalty
+                                else
+                                    score = dist - math.clamp(closing, -400, 1500) * 0.20 - (facing > 0.45 and 150 or 0)
+                                end
                                 if score < bestOppScore then
                                     bestOppScore = score
                                     bestOpp = other
@@ -6660,7 +6827,7 @@ task.spawn(function()
             end
 
             -- Pure v1.0.1 inference loop + Automatic 1s / 2s / 3s Mode & Role HUD!
-            local function updateModeBadgeUI(isFreeplayNow, hasLiveArena, totalAllies, role2s)
+            local function updateModeBadgeUI(isFreeplayNow, hasLiveArena, totalAllies, role2s, isDefending1s)
                 if not modeBadge then return end
                 local text, col
                 if not enabled or not hasLiveArena then
@@ -6677,6 +6844,9 @@ task.spawn(function()
                     if not sslConfig.teamplay2s then
                         text = fmt .. "  |  SOLO MODE"
                         col = ON_COLOR
+                    elseif role2s == "DEFENDING" then
+                        text = fmt .. "  |  DEFENDING [SAVE]"
+                        col = Color3.fromRGB(255, 196, 68)
                     elseif role2s == "PASSING" then
                         text = fmt .. "  |  PASSING TO TEAM"
                         col = TEAM2S_COLOR
@@ -6690,6 +6860,9 @@ task.spawn(function()
                         text = fmt .. "  |  1ST MAN [ATTACK]"
                         col = ON_COLOR
                     end
+                elseif isDefending1s then
+                    text = "1s (1v1)  |  SSL DEFENDING"
+                    col = Color3.fromRGB(255, 196, 68)
                 else
                     text = "1s (1v1)  |  SSL SOLO"
                     col = ON_COLOR
@@ -6704,14 +6877,15 @@ task.spawn(function()
             local averageFrame = 1 / 60
             local lastActiveFreeplay = false
             local lastMatchFormatTag = "Playing"
+            local lastObsBallVel = nil
+            local activeSliceLimit = .0095
+
             local function publish()
                 if not pending then return end
                 local result = pending
                 pending = nil
                 if result.generation == generation then
                     local logits = result.logits
-                    -- In Freeplay Freestyle while high in the air, give a tiny +0.22 tie-breaker nudge to air-roll actions
-                    -- when two top actions are nearly tied, keeping 100% valid Wolvot neural actions!
                     if result.freestyleAir then
                         local best, value = 1, -math.huge
                         for i = 1, 90 do
@@ -6719,6 +6893,18 @@ task.spawn(function()
                             assert(v == v and math.abs(v) < math.huge, "Non-finite Wolvot output")
                             if i > 24 and Policy.actions[i][5] ~= 0 then
                                 v += 0.22
+                            end
+                            if v > value then best, value = i, v end
+                        end
+                        action = Policy.actions[best]
+                    elseif result.highSaveUrgent then
+                        -- Urgent high shot on our goal: tiny +0.28 tie-breaker on jump actions so Wolvot fast-aerials on Frame 1!
+                        local best, value = 1, -math.huge
+                        for i = 1, 90 do
+                            local v = logits[i]
+                            assert(v == v and math.abs(v) < math.huge, "Non-finite Wolvot output")
+                            if Policy.actions[i][6] == 1 then
+                                v += 0.28
                             end
                             if v > value then best, value = i, v end
                         end
@@ -6736,12 +6922,29 @@ task.spawn(function()
                 end
             end
 
+            -- Mid-frame slice resumer: finishes yielded forward passes in ~8-11 ms instead of waiting another Heartbeat!
+            connect(RunService.RenderStepped, function()
+                if not alive or not enabled or not job then return end
+                activeSliceLimit = .0045
+                local current = job
+                local success, result = coroutine.resume(current)
+                if not success then
+                    job = nil
+                    return
+                end
+                if coroutine.status(current) == "dead" then
+                    job = nil
+                    pending = result
+                    publish()
+                end
+            end)
+
             connect(RunService.Heartbeat, function(dt)
                 if not alive then return end
                 averageFrame = averageFrame * .9 + math.min(dt, .1) * .1
                 acquire()
                 if not enabled then
-                    updateModeBadgeUI(false, false, 0, nil)
+                    updateModeBadgeUI(false, false, 0, nil, false)
                     return
                 end
                 local worked, why = pcall(function()
@@ -6751,6 +6954,7 @@ task.spawn(function()
                         if not trainActive or trainWorldSeen ~= world then
                             trainActive, trainWorldSeen = true, world
                             freestyleTeam = 0
+                            lastObsBallVel = nil
                             reset()
                             Observation.reset()
                             SSL.reset()
@@ -6761,6 +6965,7 @@ task.spawn(function()
                         local ballState = { pos = v3(ballBody.pos), vel = v3(ballBody.vel), angVel = v3(ballBody.angVel) }
                         syncTrainPads(world)
                         if world.tick < nextTick - 16 then
+                            lastObsBallVel = nil
                             reset()
                             Observation.reset()
                             SSL.reset()
@@ -6780,14 +6985,16 @@ task.spawn(function()
                     else
                         if trainActive then
                             trainActive = false
+                            lastObsBallVel = nil
                             reset()
                             SSL.reset()
                         end
                         frameData, waiting = snapshot()
                     end
                     if not frameData then
-                        updateModeBadgeUI(false, false, 0, nil)
+                        updateModeBadgeUI(false, false, 0, nil, false)
                         if job or action or pending then
+                            lastObsBallVel = nil
                             reset()
                             SSL.reset()
                         end
@@ -6800,6 +7007,13 @@ task.spawn(function()
                     local totalEnemies = frameData.totalEnemies or 0
                     local isFreeplayNow = trainActive or (totalAllies == 0 and totalEnemies == 0)
                     lastActiveFreeplay = isFreeplayNow
+
+                    local obsTeam = frameData.team
+                    local attackSign = (obsTeam == 1) and -1 or 1
+                    local isShotOnGoal, isBoxDanger, entryX, entryZ, tGoal = false, false, 0, 0, 99
+                    if not isFreeplayNow then
+                        isShotOnGoal, isBoxDanger, entryX, entryZ, tGoal = SSL.predictGoalThreat(frameData.ball, obsTeam)
+                    end
 
                     local role2s, passShiftX = "SOLO", 0
                     if not isFreeplayNow and totalAllies >= 1 then
@@ -6816,9 +7030,8 @@ task.spawn(function()
                     else
                         lastMatchFormatTag = "1s SSL"
                     end
-                    updateModeBadgeUI(isFreeplayNow, true, totalAllies, role2s)
+                    updateModeBadgeUI(isFreeplayNow, true, totalAllies, role2s, (not isFreeplayNow) and (isShotOnGoal or isBoxDanger))
 
-                    local obsTeam = frameData.team
                     if isFreeplayNow and sslConfig.freeplayFreestyle then
                         -- Non-Goal Freeplay Redirection: when grounded and ball enters either low goal box,
                         -- flip target side so pure v1.0.1 Wolvot scoops the ball up the corner/side wall for Crossmap Freestyle
@@ -6839,7 +7052,18 @@ task.spawn(function()
 
                     Observation.track(frameData.own, frameData.opponent, frameData.tick)
                     publish()
+
+                    -- Instant 0-tick-delay Shot-Impulse Retrigger when opponent strikes/flicks ball toward our goal!
+                    if (not isFreeplayNow) and (not job) and lastObsBallVel and frameData.tick < nextTick then
+                        local dv = vector.magnitude(frameData.ball.vel - lastObsBallVel)
+                        local velTowardsOwn = frameData.ball.vel.y * (-attackSign)
+                        if dv > 340 and velTowardsOwn > 180 and (previous[6] == 0 or not frameData.own.isOnGround) then
+                            nextTick = frameData.tick
+                        end
+                    end
+
                     if not job and frameData.tick >= nextTick then
+                        lastObsBallVel = frameData.ball.vel
                         -- In 2s/3s wing-pass mode ONLY: rigid X-translation of (ball, own, opp) keeps (ball - own) 100.000% exact
                         -- while aiming Wolvot's neural strike directly onto our open teammate's lead vector!
                         local usePassShift = (not isFreeplayNow) and math.abs(passShiftX) >= 15 and role2s == "PASSING"
@@ -6849,6 +7073,20 @@ task.spawn(function()
                         local obs = Observation.build(bObs, oObs, eObs, pads, previous, obsTeam)
                         local isFreestyleAir = isFreeplayNow and sslConfig.freeplayFreestyle
                             and (not frameData.own.isOnGround) and frameData.own.pos.z > 160 and frameData.ball.pos.z > 200
+
+                        local isHighSaveUrgent = false
+                        if (not isFreeplayNow) and isShotOnGoal and entryZ >= 240 and tGoal >= 0.18 and tGoal <= 1.30 and frameData.own.isOnGround then
+                            local ownGoalY = -5120 * attackSign
+                            local dxE, dyE = entryX - frameData.own.pos.x, ownGoalY - frameData.own.pos.y
+                            local distE = math.sqrt(dxE * dxE + dyE * dyE)
+                            local tbx, tby = frameData.ball.pos.x - frameData.own.pos.x, frameData.ball.pos.y - frameData.own.pos.y
+                            local db2 = math.sqrt(tbx * tbx + tby * tby)
+                            local fwdDotB = db2 > 1 and ((tbx / db2) * frameData.own.rot.forward.x + (tby / db2) * frameData.own.rot.forward.y) or 0
+                            if math.abs(frameData.own.pos.y - ownGoalY) < 1450 and distE < 1300 and fwdDotB > 0.56 then
+                                isHighSaveUrgent = true
+                            end
+                        end
+
                         local requestedGeneration, requestedTick = generation, frameData.tick
                         local began = os.clock()
                         nextTick = frameData.tick + 8
@@ -6858,7 +7096,7 @@ task.spawn(function()
                             local function checkpoint()
                                 if not alive or not enabled or generation ~= requestedGeneration then error("cancelled", 0) end
                                 local duration = os.clock() - sliceStart
-                                if duration >= Controller.budget(averageFrame) then
+                                if duration >= activeSliceLimit then
                                     compute += duration
                                     coroutine.yield()
                                     sliceStart = os.clock()
@@ -6873,10 +7111,12 @@ task.spawn(function()
                                 logits = table.clone(logits),
                                 compute = compute,
                                 freestyleAir = isFreestyleAir,
+                                highSaveUrgent = isHighSaveUrgent,
                             }
                         end)
                     end
                     if job then
+                        activeSliceLimit = Controller.budget(averageFrame)
                         local current = job
                         local success, result = coroutine.resume(current)
                         if not success then
