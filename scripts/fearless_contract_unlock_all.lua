@@ -273,12 +273,14 @@ local HitboxConfig = SafeRequire(Logic and Logic:FindFirstChild("HitboxConfig"))
 local Spread = SafeRequire(Logic and Logic:FindFirstChild("Spread"))
 local Recoil = SafeRequire(Logic and Logic:FindFirstChild("Recoil"))
 local ShotDirection = SafeRequire(Logic and Logic:FindFirstChild("ShotDirection"))
+local CameraRecoil = SafeRequire(Logic and Logic:FindFirstChild("CameraRecoil"))
 local AbilityStatus = SafeRequire(Logic and Logic:FindFirstChild("AbilityStatus"))
 local WeaponModifiers = SafeRequire(Logic and Logic:FindFirstChild("WeaponModifiers"))
 
 local PlayerScripts = LocalPlayer:WaitForChild("PlayerScripts", 10)
 local ClientFolder = PlayerScripts and PlayerScripts:FindFirstChild("Client")
 local ControllersFolder = ClientFolder and ClientFolder:FindFirstChild("Controllers")
+local HudFolder = ClientFolder and ClientFolder:FindFirstChild("Hud")
 local TacticalUIFolder = PlayerScripts and PlayerScripts:FindFirstChild("TacticalUI")
 
 local SkinState = SafeRequire(ControllersFolder and ControllersFolder:FindFirstChild("SkinState"))
@@ -286,6 +288,20 @@ local BuddyView = SafeRequire(ControllersFolder and ControllersFolder:FindFirstC
 local SprayController = SafeRequire(ControllersFolder and ControllersFolder:FindFirstChild("SprayController"))
 local WeaponController = SafeRequire(ControllersFolder and ControllersFolder:FindFirstChild("Weapon"))
 local WeaponViewmodel = SafeRequire(ControllersFolder and ControllersFolder:FindFirstChild("WeaponViewmodel"))
+local CrosshairController = SafeRequire(HudFolder and HudFolder:FindFirstChild("Crosshair"))
+local CameraController = nil
+if ControllersFolder then
+    for _, child in ipairs(ControllersFolder:GetChildren()) do
+        if child:IsA("ModuleScript") then
+            local mod = SafeRequire(child)
+            if type(mod) == "table" and type(mod.addRecoil) == "function" and type(mod.aimCFrame) == "function" then
+                CameraController = mod
+                break
+            end
+        end
+    end
+end
+local OrigShotDirectionCompute = ShotDirection and GetOrigFn(ShotDirection, "compute") or nil
 local Bridge = SafeRequire(TacticalUIFolder and TacticalUIFolder:FindFirstChild("bridge"))
 local CardsModule = SafeRequire(TacticalUIFolder and TacticalUIFolder:FindFirstChild("cards"))
 local TitlesUIModule = SafeRequire(TacticalUIFolder and TacticalUIFolder:FindFirstChild("titles"))
@@ -795,6 +811,49 @@ local function PatchCatalogsAndRules()
                 end
                 return res
             end
+        end
+    end
+
+    -- H. Patch CameraRecoil / CameraController / Crosshair / ShotDirection for clean No-Recoil & No-Spread (controlled by CombatConfig.NoSpreadRecoil)
+    if CameraRecoil and type(CameraRecoil.kick) == "function" then
+        Unfreeze(CameraRecoil)
+        local origKick = GetOrigFn(CameraRecoil, "kick")
+        CameraRecoil.kick = function(...)
+            if PersistentState and PersistentState.Combat and PersistentState.Combat.NoSpreadRecoil then
+                return nil
+            end
+            return origKick(...)
+        end
+    end
+    if CameraController and type(CameraController.addRecoil) == "function" then
+        Unfreeze(CameraController)
+        local origAddRecoil = GetOrigFn(CameraController, "addRecoil")
+        CameraController.addRecoil = function(...)
+            if PersistentState and PersistentState.Combat and PersistentState.Combat.NoSpreadRecoil then
+                return nil
+            end
+            return origAddRecoil(...)
+        end
+    end
+    if CrosshairController and type(CrosshairController.setError) == "function" then
+        Unfreeze(CrosshairController)
+        local origSetError = GetOrigFn(CrosshairController, "setError")
+        CrosshairController.setError = function(moveErr, bloomErr, ...)
+            if PersistentState and PersistentState.Combat and PersistentState.Combat.NoSpreadRecoil then
+                return origSetError(0, 0, ...)
+            end
+            return origSetError(moveErr, bloomErr, ...)
+        end
+    end
+    if ShotDirection and type(ShotDirection.compute) == "function" then
+        Unfreeze(ShotDirection)
+        local origCompute = OrigShotDirectionCompute or GetOrigFn(ShotDirection, "compute")
+        OrigShotDirectionCompute = origCompute
+        ShotDirection.compute = function(lookVec, rPitch, rYaw, sx, sy, pellets, seed, shotIdx, ...)
+            if PersistentState and PersistentState.Combat and PersistentState.Combat.NoSpreadRecoil then
+                return origCompute(lookVec, 0, 0, 0, 0, pellets, seed, shotIdx, ...)
+            end
+            return origCompute(lookVec, rPitch, rYaw, sx, sy, pellets, seed, shotIdx, ...)
         end
     end
 end
@@ -1922,19 +1981,21 @@ local function SolveNoSpreadRecoilDir(desiredDir, payload)
         local altDef = isAlt and wDef.altFire or nil
         local moveSpeed = tonumber(payload.moveSpeed) or 0
         local grounded = payload.grounded ~= false
-        local walking = char:GetAttribute("Walking") == true
+        local walking = (moveSpeed > 0.05) and (char:GetAttribute("Walking") == true) or false
         local crouching = char:GetAttribute("Crouching") == true
         local sliding = false
-        if AbilityStatus and type(AbilityStatus.fromCharacter) == "function" and type(AbilityStatus.sliding) == "function" then
+        if moveSpeed > 0.05 and AbilityStatus and type(AbilityStatus.fromCharacter) == "function" and type(AbilityStatus.sliding) == "function" then
             local okS, sRes = pcall(function()
                 return AbilityStatus.sliding(AbilityStatus.fromCharacter(char), workspace:GetServerTimeNow())
             end)
             if okS then sliding = sRes == true end
         end
-        local ropeSpeed = (char:GetAttribute("OnRope") ~= nil) and moveSpeed or nil
+        local ropeSpeed = (moveSpeed > 0.05 and char:GetAttribute("OnRope") ~= nil) and moveSpeed or nil
 
         local bandName = "Still"
-        if not isAlt and type(Spread.band) == "function" then
+        if not isAlt and moveSpeed > 0.05 and type(Spread.band) == "function" then
+            bandName = Spread.band(moveSpeed, grounded, walking, sliding, ropeSpeed)
+        elseif not grounded and type(Spread.band) == "function" then
             bandName = Spread.band(moveSpeed, grounded, walking, sliding, ropeSpeed)
         end
         local stats = Spread.statsFor(wDef, altDef, isAiming)
@@ -1942,10 +2003,11 @@ local function SolveNoSpreadRecoilDir(desiredDir, payload)
         local rPitch, rYaw = Recoil.offset(wDef.recoil, pred.res.stability or 0, pred.seed or 0, pred.res.burstStart or 0)
         local pellets = (altDef and altDef.pellets) or wDef.pellets or 1
         local shotIdx = pred.res.shotIndex or 0
+        local computeFn = OrigShotDirectionCompute or ShotDirection.compute
 
         local cand = desiredDir.Unit
         for _ = 1, 3 do
-            local dirs = ShotDirection.compute(cand, rPitch, rYaw, sx, sy, pellets, pred.seed or 0, shotIdx)
+            local dirs = computeFn(cand, rPitch, rYaw, sx, sy, pellets, pred.seed or 0, shotIdx)
             local out = type(dirs) == "table" and dirs[1]
             if typeof(out) ~= "Vector3" then break end
             out = out.Unit
@@ -1977,7 +2039,7 @@ end
 
 RemoteHandlersByName["Fire"] = function(payload, ...)
     if type(payload) ~= "table" then return false end
-    if not CombatConfig.SilentAimEnabled and not ThirdPersonEnabled then
+    if not CombatConfig.SilentAimEnabled and not CombatConfig.NoSpreadRecoil and not ThirdPersonEnabled then
         return false
     end
 
@@ -1995,6 +2057,12 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
         payload.origin = headPos
     end
 
+    if CombatConfig.NoSpreadRecoil then
+        -- Tell server shot was fired completely still & grounded (eliminates walk/run/jump spread!)
+        payload.moveSpeed = 0
+        payload.grounded = true
+    end
+
     if CombatConfig.SilentAimEnabled then
         local aimPos = GetBestSilentAimTarget(shotOrigin)
         if aimPos and (aimPos - shotOrigin).Magnitude > 0.05 then
@@ -2007,8 +2075,13 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
     if ThirdPersonEnabled and headPos then
         local targetPt = GetCrosshairTargetPoint(cam, char, headPos)
         if (targetPt - headPos).Magnitude > 0.05 then
-            payload.aimDir = (targetPt - headPos).Unit
+            payload.aimDir = SolveNoSpreadRecoilDir((targetPt - headPos).Unit, payload)
+            return false
         end
+    end
+
+    if CombatConfig.NoSpreadRecoil and typeof(payload.aimDir) == "Vector3" and payload.aimDir.Magnitude > 0.05 then
+        payload.aimDir = SolveNoSpreadRecoilDir(payload.aimDir.Unit, payload)
     end
     return false
 end
