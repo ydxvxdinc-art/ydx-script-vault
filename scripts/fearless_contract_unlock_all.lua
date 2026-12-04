@@ -2370,9 +2370,40 @@ local function IsRayClear(originPos, targetPos, targetModel, ignoreList)
     return false
 end
 
+local function CountBlockingWalls(originPos, targetPos, targetModel, ignoreList)
+    local delta = targetPos - originPos
+    local totalDist = delta.Magnitude
+    if totalDist < 0.1 then return 0, nil end
+    local dir = delta / totalDist
+    local skip = table.clone(ignoreList)
+    local curStart = originPos
+    local wallCount = 0
+    local firstHit = nil
+
+    for _ = 1, 6 do
+        local rem = (targetPos - curStart)
+        if rem.Magnitude < 0.1 then break end
+        rpCombat.FilterDescendantsInstances = skip
+        local hit = workspace:Raycast(curStart, rem, rpCombat)
+        if not hit then break end
+        local inst = hit.Instance
+        if not inst then break end
+        if targetModel and inst:IsDescendantOf(targetModel) then break end
+        table.insert(skip, inst)
+        if inst.Transparency < 0.85 and inst.CanCollide ~= false then
+            wallCount = wallCount + 1
+            if not firstHit then
+                firstHit = hit
+            end
+        end
+        curStart = hit.Position + dir * 0.05
+    end
+    return wallCount, firstHit
+end
+
 local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
     if not CombatConfig.WallCheck and not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
-        return IsRayClear(originPos, targetPos, targetModel, ignoreList)
+        return true
     end
     return IsRayClear(originPos, targetPos, targetModel, ignoreList)
 end
@@ -2390,22 +2421,41 @@ local function FindClearRageOrigin(shotOrigin, aimPos, targetModel, ignoreList)
         right = right.Unit
     end
 
-    -- Try tight corner / head-height peek within safe server tolerance (never teleport origin across the map)
-    local peekOffsets = {
-        right * 4.2,
-        -right * 4.2,
-        Vector3.new(0, 2.5, 0),
-        right * 4.2 + Vector3.new(0, 2.0, 0),
-        -right * 4.2 + Vector3.new(0, 2.0, 0),
-    }
-    for _, off in ipairs(peekOffsets) do
-        local peekPos = shotOrigin + off
-        if IsRayClear(shotOrigin, peekPos, nil, ignoreList) and IsRayClear(peekPos, aimPos, targetModel, ignoreList) then
-            return peekPos
+    -- 1. Try clear corner / vertical peek (3.5 to 8.5 studs) with unobstructed LOS both ways
+    for _, reach in ipairs({ 3.5, 6.0, 8.5 }) do
+        local peekOffsets = {
+            right * reach,
+            -right * reach,
+            Vector3.new(0, math.min(reach, 5.5), 0),
+            right * reach + Vector3.new(0, 2.5, 0),
+            -right * reach + Vector3.new(0, 2.5, 0),
+        }
+        for _, off in ipairs(peekOffsets) do
+            local peekPos = shotOrigin + off
+            if IsRayClear(shotOrigin, peekPos, nil, ignoreList) and IsRayClear(peekPos, aimPos, targetModel, ignoreList) then
+                return peekPos
+            end
         end
     end
 
-    -- Keep genuine shotOrigin so server-supported wallbangs (crates/doors/thin walls) aren't dropped by origin distance anti-cheat
+    -- 2. If hugging a nearby solid wall (> 2.5 studs thick), probe stepping just past its exit face (<= 8.5 studs)
+    local walls, firstHit = CountBlockingWalls(shotOrigin, aimPos, targetModel, ignoreList)
+    if walls >= 1 and firstHit and (firstHit.Position - shotOrigin).Magnitude <= 6.5 then
+        rpCombat.FilterDescendantsInstances = ignoreList
+        local backHit = workspace:Raycast(
+            shotOrigin + dir * math.min(dist, 9.0),
+            -dir * math.min(dist, 9.0),
+            rpCombat
+        )
+        local exitPos = backHit and (backHit.Position + dir * 0.35) or nil
+        if exitPos and (exitPos - shotOrigin).Magnitude <= 8.5 and (exitPos - firstHit.Position).Magnitude > 2.5 then
+            if IsRayClear(exitPos, aimPos, targetModel, ignoreList) then
+                return exitPos
+            end
+        end
+    end
+
+    -- 3. Keep genuine shotOrigin so server-supported wallbangs (thin walls/doors/crates) connect without origin rejection
     return shotOrigin
 end
 
@@ -2444,6 +2494,7 @@ local function GetBestSilentAimTarget(originPos)
 
     local rageActive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
     local allowHidden = rageActive or (not CombatConfig.WallCheck)
+    local bestHiddenWalls = math.huge
     local bestHiddenDist = CombatConfig.FovRadius
     local bestHiddenPos, bestHiddenModel = nil, nil
 
@@ -2467,11 +2518,14 @@ local function GetBestSilentAimTarget(originPos)
                                 bestVisModel = model
                             end
                             break
-                        elseif allowHidden and screenDist < bestHiddenDist then
-                            bestHiddenDist = screenDist
-                            bestHiddenPos = aimPos
-                            bestHiddenModel = model
-                            break
+                        elseif allowHidden then
+                            local wc = CountBlockingWalls(visOrigin, aimPos, model, ignoreList)
+                            if wc < bestHiddenWalls or (wc == bestHiddenWalls and screenDist < bestHiddenDist) then
+                                bestHiddenWalls = wc
+                                bestHiddenDist = screenDist
+                                bestHiddenPos = aimPos
+                                bestHiddenModel = model
+                            end
                         end
                     end
                 end
