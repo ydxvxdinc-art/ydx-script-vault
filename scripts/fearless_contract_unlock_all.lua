@@ -126,7 +126,7 @@ if not _G.YDX_FC_TELEPORT_QUEUED then
 end
 
 -- ============================================================
--- 2. SAFE TABLE UNFREEZE HELPER
+-- 2. SAFE TABLE UNFREEZE & THREAD IDENTITY HELPERS
 -- ============================================================
 local function Unfreeze(tbl)
     if type(tbl) ~= "table" then return tbl end
@@ -138,6 +138,46 @@ local function Unfreeze(tbl)
         end
     end)
     return tbl
+end
+
+local getIdFn = (type(getthreadidentity) == "function" and getthreadidentity)
+    or (type(getidentity) == "function" and getidentity)
+    or (type(syn) == "table" and type(syn.get_thread_identity) == "function" and syn.get_thread_identity)
+local setIdFn = (type(setthreadidentity) == "function" and setthreadidentity)
+    or (type(setidentity) == "function" and setidentity)
+    or (type(syn) == "table" and type(syn.set_thread_identity) == "function" and syn.set_thread_identity)
+
+local function RunAsGame(fn, ...)
+    local prev = nil
+    if getIdFn and setIdFn then
+        local ok, cur = pcall(getIdFn)
+        if ok and type(cur) == "number" and cur > 2 then
+            prev = cur
+            pcall(setIdFn, 2)
+        end
+    end
+    local res = table.pack(pcall(fn, ...))
+    if prev and setIdFn then
+        pcall(setIdFn, prev)
+    end
+    if not res[1] then
+        return false, res[2]
+    end
+    return true, table.unpack(res, 2, res.n)
+end
+
+_G.YDX_FC_ORIG_FUNCS = _G.YDX_FC_ORIG_FUNCS or setmetatable({}, { __mode = "k" })
+local function GetOrigFn(obj, key)
+    if type(obj) ~= "table" then return nil end
+    local byObj = _G.YDX_FC_ORIG_FUNCS[obj]
+    if not byObj then
+        byObj = {}
+        _G.YDX_FC_ORIG_FUNCS[obj] = byObj
+    end
+    if byObj[key] == nil and type(obj[key]) == "function" then
+        byObj[key] = obj[key]
+    end
+    return byObj[key]
 end
 
 -- ============================================================
@@ -475,13 +515,13 @@ local function PatchCatalogsAndRules()
         end
     end
 
-    -- F. Patch SkinRules.selectedSkin so any fallback query uses our PersistentState.EquippedSkins
+    -- F. Patch SkinRules.selectedSkin cleanly using true original function
     if SkinRules then
         Unfreeze(SkinRules)
-        local origSelectedSkin = SkinRules.selectedSkin
+        local origSelectedSkin = GetOrigFn(SkinRules, "selectedSkin")
         SkinRules.selectedSkin = function(weaponId, equippedMap, standardMap)
             local custom = PersistentState.EquippedSkins[weaponId]
-            if type(custom) == "string" and SkinRules.isValidPair(weaponId, custom) then
+            if type(custom) == "string" and custom ~= StandardSkinByWeapon[weaponId] and SkinRules.isValidPair(weaponId, custom) then
                 return custom
             end
             if type(equippedMap) == "table" and type(equippedMap[weaponId]) == "string" and SkinRules.isValidPair(weaponId, equippedMap[weaponId]) then
@@ -495,33 +535,37 @@ local function PatchCatalogsAndRules()
         end
     end
 
-    -- G. Patch ClientWeaponState.equipped & applyServerState so in-match guns always have our equipped skinId!
+    -- G. Patch ClientWeaponState.equipped & applyServerState safely (ONLY rewrite custom non-standard skins; never break slot refs or freeze states)
     if ClientWeaponState then
         Unfreeze(ClientWeaponState)
-        local origEquipped = ClientWeaponState.equipped
+        local origEquipped = GetOrigFn(ClientWeaponState, "equipped")
         if type(origEquipped) == "function" then
             ClientWeaponState.equipped = function(stateTbl, ...)
                 local slotData = origEquipped(stateTbl, ...)
                 if type(slotData) == "table" and type(slotData.id) == "string" then
                     local customSkin = PersistentState.EquippedSkins[slotData.id]
-                    if type(customSkin) == "string" and customSkin ~= "" then
-                        Unfreeze(slotData)
-                        slotData.skinId = customSkin
+                    if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] and slotData.skinId ~= customSkin then
+                        pcall(function()
+                            Unfreeze(slotData)
+                            slotData.skinId = customSkin
+                        end)
                     end
                 end
                 return slotData
             end
         end
-        local origApplyServerState = ClientWeaponState.applyServerState
+        local origApplyServerState = GetOrigFn(ClientWeaponState, "applyServerState")
         if type(origApplyServerState) == "function" then
             ClientWeaponState.applyServerState = function(stateTbl, snapshot, ...)
                 if type(snapshot) == "table" and type(snapshot.slots) == "table" then
                     for _, slotEntry in pairs(snapshot.slots) do
                         if type(slotEntry) == "table" and type(slotEntry.id) == "string" then
                             local customSkin = PersistentState.EquippedSkins[slotEntry.id]
-                            if type(customSkin) == "string" and customSkin ~= "" then
-                                Unfreeze(slotEntry)
-                                slotEntry.skinId = customSkin
+                            if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotEntry.id] then
+                                pcall(function()
+                                    Unfreeze(slotEntry)
+                                    slotEntry.skinId = customSkin
+                                end)
                             end
                         end
                     end
@@ -531,9 +575,11 @@ local function PatchCatalogsAndRules()
                     for _, slotEntry in pairs(stateTbl.slots) do
                         if type(slotEntry) == "table" and type(slotEntry.id) == "string" then
                             local customSkin = PersistentState.EquippedSkins[slotEntry.id]
-                            if type(customSkin) == "string" and customSkin ~= "" then
-                                Unfreeze(slotEntry)
-                                slotEntry.skinId = customSkin
+                            if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotEntry.id] then
+                                pcall(function()
+                                    Unfreeze(slotEntry)
+                                    slotEntry.skinId = customSkin
+                                end)
                             end
                         end
                     end
@@ -780,7 +826,7 @@ local function ForceRefreshInMatchWeapons()
                 for _, slotData in pairs(st.slots) do
                     if type(slotData) == "table" and type(slotData.id) == "string" then
                         local customSkin = PersistentState.EquippedSkins[slotData.id]
-                        if type(customSkin) == "string" and customSkin ~= "" then
+                        if type(customSkin) == "string" and customSkin ~= "" and customSkin ~= StandardSkinByWeapon[slotData.id] then
                             Unfreeze(slotData)
                             slotData.skinId = customSkin
                         end
@@ -873,13 +919,13 @@ local function FireRemoteClientListeners(remoteName, payload)
 
         IsFiringSynthetic = true
         if type(firesignal) == "function" then
-            pcall(firesignal, rem.OnClientEvent, payload)
+            RunAsGame(firesignal, rem.OnClientEvent, payload)
         elseif type(getconnections) == "function" then
             for _, conn in ipairs(getconnections(rem.OnClientEvent)) do
                 if conn.Function then
-                    task.spawn(pcall, conn.Function, payload)
+                    RunAsGame(conn.Function, payload)
                 elseif type(conn.Fire) == "function" then
-                    task.spawn(pcall, conn.Fire, conn, payload)
+                    RunAsGame(conn.Fire, conn, payload)
                 end
             end
         end
@@ -952,7 +998,8 @@ local function CastLocal3DSpray(slotIndex)
 end
 
 -- ============================================================
--- 9. HOOK INCOMING SERVER EVENTS & OUTGOING ACTIONS (__namecall)
+-- 9. HOOK INCOMING COSMETIC UI STATES & INTERCEPT COSMETIC REMOTES ONLY
+--    (ZERO __namecall overhead, ZERO PlayerStateChanged interference!)
 -- ============================================================
 local RemoteTransformMap = {
     ShopState = BuildUnlockedShopState,
@@ -962,65 +1009,12 @@ local RemoteTransformMap = {
     SprayState = function() return BuildUnlockedSprayState() end,
     PlayerCardState = function() return BuildUnlockedCardState() end,
     ProgressionState = BuildUnlockedProgressionState,
-    PlayerStateChanged = function(snapshot)
-        if type(snapshot) == "table" and type(snapshot.slots) == "table" then
-            for _, slotData in pairs(snapshot.slots) do
-                if type(slotData) == "table" and type(slotData.id) == "string" then
-                    local customSkin = PersistentState.EquippedSkins[slotData.id]
-                    if type(customSkin) == "string" and customSkin ~= "" then
-                        Unfreeze(slotData)
-                        slotData.skinId = customSkin
-                    end
-                end
-            end
-        end
-        return snapshot
-    end
 }
 
--- Wrap existing OnClientEvent connections on our target remotes
-local WrappedConnections = setmetatable({}, { __mode = "k" })
-local function HookRemoteConnections(remoteName, transformFn)
-    pcall(function()
-        local rem = Remotes:FindFirstChild(remoteName)
-        if not rem or not rem:IsA("RemoteEvent") then return end
-        if type(getconnections) ~= "function" then return end
-
-        for _, conn in ipairs(getconnections(rem.OnClientEvent)) do
-            local fn = conn.Function
-            if fn and not WrappedConnections[fn] then
-                WrappedConnections[fn] = true
-                -- Rebind connection with transformed payload
-                pcall(function()
-                    conn:Disable()
-                    local newConn = rem.OnClientEvent:Connect(function(payload, ...)
-                        if IsFiringSynthetic then
-                            return fn(payload, ...)
-                        end
-                        local transformed = transformFn(payload)
-                        return fn(transformed, ...)
-                    end)
-                    if newConn and type(getconnections) == "function" then
-                        for _, c2 in ipairs(getconnections(rem.OnClientEvent)) do
-                            if c2.Function then
-                                WrappedConnections[c2.Function] = true
-                            end
-                        end
-                    end
-                end)
-            end
-        end
-    end)
-end
-
-for remName, transformFn in pairs(RemoteTransformMap) do
-    HookRemoteConnections(remName, transformFn)
-end
-
--- Also patch TacticalUI.bridge.onRemote so any newly mounted React screen gets transformed states
+-- Also patch TacticalUI.bridge.onRemote cleanly (using true original) so any newly mounted React UI gets unlocked states
 if Bridge and type(Bridge.onRemote) == "function" then
     Unfreeze(Bridge)
-    local origOnRemote = Bridge.onRemote
+    local origOnRemote = GetOrigFn(Bridge, "onRemote")
     Bridge.onRemote = function(remoteName, callback)
         local transformFn = RemoteTransformMap[remoteName]
         if transformFn and type(callback) == "function" then
@@ -1030,11 +1024,9 @@ if Bridge and type(Bridge.onRemote) == "function" then
                 end
                 return callback(payload, ...)
             end
-            WrappedConnections[wrapped] = true
             local conn = origOnRemote(remoteName, wrapped)
-            -- Immediately emit unlocked state on mount
             task.defer(function()
-                pcall(callback, transformFn(nil))
+                RunAsGame(callback, transformFn(nil))
             end)
             return conn
         end
@@ -1042,290 +1034,387 @@ if Bridge and type(Bridge.onRemote) == "function" then
     end
 end
 
--- Hook __namecall to intercept FireServer on SkinAction, BuddyAction, SprayAction, PlayerCardAction, TitleAction, AgentMasteryAction, ShopAction, AgentSelect
-if not _G.YDX_FC_NAMECALL_HOOKED and type(hookmetamethod) == "function" then
-    _G.YDX_FC_NAMECALL_HOOKED = true
-    local oldNamecall
-    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-        local method = getnamecallmethod()
+-- Helper to bind RemoteEvent handlers ONLY on cosmetic UI remotes via hookfunction(RemoteEvent.FireServer)
+-- Movement, shooting, weapon switching, abilities & replication remotes bypass with 1 O(1) lookup (zero allocation, zero IsA, zero rollback!)
+_G.YDX_FC_REMOTE_HANDLERS = _G.YDX_FC_REMOTE_HANDLERS or {}
+table.clear(_G.YDX_FC_REMOTE_HANDLERS)
+local RemoteHandlers = _G.YDX_FC_REMOTE_HANDLERS
 
-        if method == "FireServer" and typeof(self) == "Instance" and self:IsA("RemoteEvent") then
-            local name = self.Name
-            local args = { ... }
+local function RegisterCosmeticHandler(remoteName, fn)
+    local rem = Remotes:FindFirstChild(remoteName)
+    if rem and rem:IsA("RemoteEvent") then
+        RemoteHandlers[rem] = fn
+    end
+end
 
-            -- 1. SkinAction: ("Equip" | "Retry" | "Sync", weaponId, skinId)
-            if name == "SkinAction" then
-                local action = args[1]
-                local weaponId = args[2]
-                local skinId = args[3]
-                if (action == "Equip" or action == "Retry") and type(weaponId) == "string" and type(skinId) == "string" then
-                    PersistentState.EquippedSkins[weaponId] = skinId
-                    SavePersistentState()
-                    task.defer(function()
-                        FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
-                        ForceRefreshInMatchWeapons()
-                    end)
-                    -- Still allow standard skins to sync if server owns them, or swallow if locked to prevent error toast
-                    return nil
-                elseif action == "Sync" then
-                    task.defer(function()
-                        FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
-                        ForceRefreshInMatchWeapons()
-                    end)
+RegisterCosmeticHandler("SkinAction", function(action, weaponId, skinId)
+    if (action == "Equip" or action == "Retry") and type(weaponId) == "string" and type(skinId) == "string" then
+        PersistentState.EquippedSkins[weaponId] = skinId
+        SavePersistentState()
+        task.defer(function()
+            FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
+            ForceRefreshInMatchWeapons()
+        end)
+        return true -- consume
+    elseif action == "Sync" then
+        task.defer(function()
+            FireRemoteClientListeners("SkinState", BuildUnlockedSkinState())
+            ForceRefreshInMatchWeapons()
+        end)
+    end
+    return false
+end)
+
+RegisterCosmeticHandler("BuddyAction", function(data)
+    if type(data) == "table" then
+        if data.op == "equip" and type(data.weaponId) == "string" and type(data.buddyId) == "string" then
+            PersistentState.EquippedBuddies[data.weaponId] = data.buddyId
+            SavePersistentState()
+            task.defer(function()
+                SyncPlayerAndCharacterAttributes()
+                FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
+                if BuddyView and BuddyView.Changed then
+                    BuddyView.Changed:Fire(BuildUnlockedBuddyState())
                 end
-
-            -- 2. BuddyAction: ({ op = "equip" | "unequip", weaponId = ..., buddyId = ... })
-            elseif name == "BuddyAction" then
-                local data = args[1]
-                if type(data) == "table" then
-                    if data.op == "equip" and type(data.weaponId) == "string" and type(data.buddyId) == "string" then
-                        PersistentState.EquippedBuddies[data.weaponId] = data.buddyId
-                        SavePersistentState()
-                        task.defer(function()
-                            SyncPlayerAndCharacterAttributes()
-                            FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
-                            if BuddyView and BuddyView.Changed then
-                                BuddyView.Changed:Fire(BuildUnlockedBuddyState())
-                            end
-                        end)
-                        return nil
-                    elseif data.op == "unequip" and type(data.weaponId) == "string" then
-                        PersistentState.EquippedBuddies[data.weaponId] = nil
-                        SavePersistentState()
-                        task.defer(function()
-                            SyncPlayerAndCharacterAttributes()
-                            FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
-                            if BuddyView and BuddyView.Changed then
-                                BuddyView.Changed:Fire(BuildUnlockedBuddyState())
-                            end
-                        end)
-                        return nil
-                    end
+            end)
+            return true
+        elseif data.op == "unequip" and type(data.weaponId) == "string" then
+            PersistentState.EquippedBuddies[data.weaponId] = nil
+            SavePersistentState()
+            task.defer(function()
+                SyncPlayerAndCharacterAttributes()
+                FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
+                if BuddyView and BuddyView.Changed then
+                    BuddyView.Changed:Fire(BuildUnlockedBuddyState())
                 end
+            end)
+            return true
+        end
+    end
+    return false
+end)
 
-            -- 3. SprayAction: ({ op = "equip" | "cast", slot = ..., sprayId = ..., aim = ... })
-            elseif name == "SprayAction" then
-                local data = args[1]
-                if type(data) == "table" then
-                    if data.op == "equip" and tonumber(data.slot) and type(data.sprayId) == "string" then
-                        local s = math.clamp(math.floor(tonumber(data.slot)), 1, 4)
-                        PersistentState.SprayWheel[s] = data.sprayId
-                        SavePersistentState()
-                        task.defer(function()
-                            FireRemoteClientListeners("SprayState", BuildUnlockedSprayState())
-                            if SprayController and SprayController.Changed then
-                                SprayController.Changed:Fire(BuildUnlockedSprayState())
-                            end
-                        end)
-                        return nil
-                    elseif data.op == "cast" then
-                        task.defer(CastLocal3DSpray, data.slot)
-                        -- Also pass through to server in case it's a starter spray
-                    end
+RegisterCosmeticHandler("SprayAction", function(data)
+    if type(data) == "table" then
+        if data.op == "equip" and tonumber(data.slot) and type(data.sprayId) == "string" then
+            local s = math.clamp(math.floor(tonumber(data.slot)), 1, 4)
+            PersistentState.SprayWheel[s] = data.sprayId
+            SavePersistentState()
+            task.defer(function()
+                FireRemoteClientListeners("SprayState", BuildUnlockedSprayState())
+                if SprayController and SprayController.Changed then
+                    SprayController.Changed:Fire(BuildUnlockedSprayState())
                 end
+            end)
+            return true
+        elseif data.op == "cast" then
+            task.defer(CastLocal3DSpray, data.slot)
+        end
+    end
+    return false
+end)
 
-            -- 4. PlayerCardAction: ("Equip" | "Retry" | "Sync", cardId)
-            elseif name == "PlayerCardAction" then
-                local action = args[1]
-                local cardId = args[2]
-                if (action == "Equip" or action == "Retry") and type(cardId) == "string" then
-                    PersistentState.EquippedCardId = cardId
-                    SavePersistentState()
-                    task.defer(function()
-                        LocalPlayer:SetAttribute("PlayerCardId", cardId)
-                        FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
-                    end)
-                    return nil
-                elseif action == "Sync" then
-                    task.defer(function()
-                        FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
-                    end)
-                end
+RegisterCosmeticHandler("PlayerCardAction", function(action, cardId)
+    if (action == "Equip" or action == "Retry") and type(cardId) == "string" then
+        PersistentState.EquippedCardId = cardId
+        SavePersistentState()
+        task.defer(function()
+            LocalPlayer:SetAttribute("PlayerCardId", cardId)
+            FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
+        end)
+        return true
+    elseif action == "Sync" then
+        task.defer(function()
+            FireRemoteClientListeners("PlayerCardState", BuildUnlockedCardState())
+        end)
+    end
+    return false
+end)
 
-            -- 5. TitleAction: ("Equip", titleId)
-            elseif name == "TitleAction" then
-                local action = args[1]
-                local titleId = args[2]
-                if action == "Equip" and type(titleId) == "string" then
-                    PersistentState.EquippedTitleId = titleId
-                    SavePersistentState()
-                    task.defer(function()
-                        LocalPlayer:SetAttribute("TitleId", titleId)
-                        FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
-                    end)
-                    return nil
-                end
+RegisterCosmeticHandler("TitleAction", function(action, titleId)
+    if action == "Equip" and type(titleId) == "string" then
+        PersistentState.EquippedTitleId = titleId
+        SavePersistentState()
+        task.defer(function()
+            LocalPlayer:SetAttribute("TitleId", titleId)
+            FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
+        end)
+        return true
+    end
+    return false
+end)
 
-            -- 6. AgentMasteryAction: ({ op = "equipId" | "sync" | "buyStage" | "buyContractTier", agentId = ..., kind = ..., value = ..., slot = ... })
-            elseif name == "AgentMasteryAction" then
-                local data = args[1]
-                if type(data) == "table" then
-                    if data.op == "equipId" and type(data.agentId) == "string" and type(data.kind) == "string" then
-                        local pref = GetAgentPref(data.agentId)
-                        if data.kind == "background" then
-                            pref.background = tostring(data.value or "lore")
-                        elseif data.kind == "pose" then
-                            pref.pose = tostring(data.value or "mastery1")
-                        elseif data.kind == "border" then
-                            pref.border = tonumber(data.value) or 4
-                        elseif data.kind == "title" then
-                            pref.title = tostring(data.value or "")
-                            if pref.title ~= "" then
-                                PersistentState.EquippedTitleId = pref.title
-                                LocalPlayer:SetAttribute("TitleId", pref.title)
-                            end
-                        elseif data.kind == "tracker" then
-                            local slot = tonumber(data.slot) or 1
-                            if type(pref.trackers) ~= "table" then
-                                pref.trackers = { "kills", "acs", "hsRate" }
-                            end
-                            pref.trackers[slot] = tostring(data.value or "")
-                        end
-                        SavePersistentState()
-                        task.defer(function()
-                            FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
-                            FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
-                        end)
-                        return nil
-                    elseif data.op == "sync" or data.op == "buyStage" or data.op == "buyContractTier" or data.op == "markRead" then
-                        task.defer(function()
-                            FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
-                        end)
-                        if data.op ~= "sync" then
-                            return nil
-                        end
-                    end
+RegisterCosmeticHandler("AgentMasteryAction", function(data)
+    if type(data) == "table" then
+        if data.op == "equipId" and type(data.agentId) == "string" and type(data.kind) == "string" then
+            local pref = GetAgentPref(data.agentId)
+            if data.kind == "background" then
+                pref.background = tostring(data.value or "lore")
+            elseif data.kind == "pose" then
+                pref.pose = tostring(data.value or "mastery1")
+            elseif data.kind == "border" then
+                pref.border = tonumber(data.value) or 4
+            elseif data.kind == "title" then
+                pref.title = tostring(data.value or "")
+                if pref.title ~= "" then
+                    PersistentState.EquippedTitleId = pref.title
+                    LocalPlayer:SetAttribute("TitleId", pref.title)
                 end
-
-            -- 7. ShopAction: ("EquipBundle" | "Sync" | "Retry" | "BuyBundleGems" | "UnlockAgent" | "RentAgent" | "BuyDailySkin" | "BuyDailyCard", id)
-            elseif name == "ShopAction" then
-                local action = args[1]
-                local targetId = args[2]
-                if action == "EquipBundle" and type(targetId) == "string" then
-                    -- Equip all skins, card, and title in that bundle!
-                    if ShopCatalog and type(ShopCatalog.bundleById) == "function" then
-                        local bundle = ShopCatalog.bundleById(targetId)
-                        if type(bundle) == "table" then
-                            if type(bundle.skinIds) == "table" then
-                                for _, sId in ipairs(bundle.skinIds) do
-                                    local skinDef = AllSkinById[sId]
-                                    if skinDef and type(skinDef.weaponId) == "string" then
-                                        PersistentState.EquippedSkins[skinDef.weaponId] = sId
-                                    end
-                                end
-                            end
-                            if type(bundle.cardId) == "string" then
-                                PersistentState.EquippedCardId = bundle.cardId
-                                LocalPlayer:SetAttribute("PlayerCardId", bundle.cardId)
-                            end
-                            if type(bundle.titleId) == "string" then
-                                PersistentState.EquippedTitleId = bundle.titleId
-                                LocalPlayer:SetAttribute("TitleId", bundle.titleId)
-                            end
-                            SavePersistentState()
-                        end
-                    end
-                    task.defer(BroadcastAllUnlockedStates)
-                    return nil
-                elseif action == "Sync" or action == "Retry" then
-                    task.defer(BroadcastAllUnlockedStates)
-                elseif action == "UnlockAgent" or action == "RentAgent" or action == "BuyBundleGems" or action == "BuyDailySkin" or action == "BuyDailyCard" then
-                    task.defer(BroadcastAllUnlockedStates)
-                    return nil
+            elseif data.kind == "tracker" then
+                local slot = tonumber(data.slot) or 1
+                if type(pref.trackers) ~= "table" then
+                    pref.trackers = { "kills", "acs", "hsRate" }
                 end
-
-            -- 8. AgentSelect: ({ action = "Hover" | "Lock", agent = agentId })
-            elseif name == "AgentSelect" then
-                local data = args[1]
-                if type(data) == "table" and type(data.agent) == "string" then
-                    PersistentState.SelectedAgent = data.agent
-                    SavePersistentState()
-                    task.defer(function()
-                        LocalPlayer:SetAttribute("Agent", data.agent)
-                        if data.action == "Lock" then
-                            LocalPlayer:SetAttribute("AgentLocked", true)
-                        end
-                    end)
-                end
+                pref.trackers[slot] = tostring(data.value or "")
+            end
+            SavePersistentState()
+            task.defer(function()
+                FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
+                FireRemoteClientListeners("ProgressionState", BuildUnlockedProgressionState())
+            end)
+            return true
+        elseif data.op == "sync" or data.op == "buyStage" or data.op == "buyContractTier" or data.op == "markRead" then
+            task.defer(function()
+                FireRemoteClientListeners("AgentMasteryState", BuildUnlockedMasteryState())
+            end)
+            if data.op ~= "sync" then
+                return true
             end
         end
+    end
+    return false
+end)
 
-        return oldNamecall(self, ...)
-    end)
+RegisterCosmeticHandler("ShopAction", function(action, targetId)
+    if action == "EquipBundle" and type(targetId) == "string" then
+        if ShopCatalog and type(ShopCatalog.bundleById) == "function" then
+            local bundle = ShopCatalog.bundleById(targetId)
+            if type(bundle) == "table" then
+                if type(bundle.skinIds) == "table" then
+                    for _, sId in ipairs(bundle.skinIds) do
+                        local skinDef = AllSkinById[sId]
+                        if skinDef and type(skinDef.weaponId) == "string" then
+                            PersistentState.EquippedSkins[skinDef.weaponId] = sId
+                        end
+                    end
+                end
+                if type(bundle.cardId) == "string" then
+                    PersistentState.EquippedCardId = bundle.cardId
+                    LocalPlayer:SetAttribute("PlayerCardId", bundle.cardId)
+                end
+                if type(bundle.titleId) == "string" then
+                    PersistentState.EquippedTitleId = bundle.titleId
+                    LocalPlayer:SetAttribute("TitleId", bundle.titleId)
+                end
+                SavePersistentState()
+            end
+        end
+        task.defer(BroadcastAllUnlockedStates)
+        return true
+    elseif action == "Sync" or action == "Retry" then
+        task.defer(BroadcastAllUnlockedStates)
+    elseif action == "UnlockAgent" or action == "RentAgent" or action == "BuyBundleGems" or action == "BuyDailySkin" or action == "BuyDailyCard" then
+        task.defer(BroadcastAllUnlockedStates)
+        return true
+    end
+    return false
+end)
+
+if not _G.YDX_FC_FIRESERVER_HOOKED and type(hookfunction) == "function" then
+    local dummyRemote = Instance.new("RemoteEvent")
+    local origFireServer = nil
+    local wrapFn = function(self, ...)
+        local handlers = _G.YDX_FC_REMOTE_HANDLERS
+        local fn = handlers and handlers[self]
+        if fn then
+            local okConsume, consumed = pcall(fn, ...)
+            if okConsume and consumed == true then
+                return nil
+            end
+        end
+        return origFireServer(self, ...)
+    end
+    if type(newcclosure) == "function" then
+        wrapFn = newcclosure(wrapFn)
+    end
+    origFireServer = hookfunction(dummyRemote.FireServer, wrapFn)
+    dummyRemote:Destroy()
+    _G.YDX_FC_FIRESERVER_HOOKED = true
 end
 
 -- ============================================================
--- 10. CONTINUOUS IN-MATCH VIEWMODEL & CHARM ENFORCEMENT LOOP
+-- 10. EVENT-DRIVEN SYNC & THIRD PERSON [B] TOGGLE (ZERO ROLLBACK / DESYNC)
 -- ============================================================
 local Connections = {}
 
--- Maintain First-Person Gun Buddy attachment on the active viewmodel in workspace.CurrentCamera
-local function StepFirstPersonViewmodelAndBuddy()
-    local char = LocalPlayer.Character
-    local wepId = GetCurrentWieldedWeaponId()
-    local desiredSkinId = PersistentState.EquippedSkins[wepId]
-    local desiredBuddyId = PersistentState.EquippedBuddies[wepId]
-
-    if char then
-        if type(desiredSkinId) == "string" and desiredSkinId ~= "" and char:GetAttribute("EquippedSkinId") ~= desiredSkinId then
-            char:SetAttribute("EquippedSkinId", desiredSkinId)
-        end
-        local bAttr = type(desiredBuddyId) == "string" and desiredBuddyId or ""
-        if char:GetAttribute("EquippedBuddyId") ~= bAttr then
-            char:SetAttribute("EquippedBuddyId", bAttr)
-        end
-        if char:GetAttribute("TeamChampion") ~= true then
-            char:SetAttribute("TeamChampion", true)
-        end
-    end
-
-    -- Enforce slots skinId in WeaponController.state()
-    if WeaponController and type(WeaponController.state) == "function" then
-        local ok, st = pcall(WeaponController.state)
-        if ok and type(st) == "table" and type(st.slots) == "table" then
-            local changedSlotSkin = false
-            for _, slotData in pairs(st.slots) do
-                if type(slotData) == "table" and type(slotData.id) == "string" then
-                    local customSkin = PersistentState.EquippedSkins[slotData.id]
-                    if type(customSkin) == "string" and customSkin ~= "" and slotData.skinId ~= customSkin then
-                        Unfreeze(slotData)
-                        slotData.skinId = customSkin
-                        changedSlotSkin = true
-                    end
-                end
-            end
-            if changedSlotSkin and SkinState and SkinState.changed then
-                pcall(function()
-                    SkinState.changed:Fire(BuildUnlockedSkinState())
-                end)
-            end
-        end
-    end
-end
-
-table.insert(Connections, RunService.RenderStepped:Connect(StepFirstPersonViewmodelAndBuddy))
-
+-- Sync skins/attributes cleanly ONLY on spawn (never spam RenderStepped or block weapon switching!)
 table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
-    task.wait(0.2)
+    task.wait(0.25)
     SyncPlayerAndCharacterAttributes()
     ForceRefreshInMatchWeapons()
 end))
 
--- Periodically ensure newly created React listeners are hooked & synced
+-- Third Person Camera Controller (Toggle with [B])
+local ThirdPersonEnabled = false
+local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
+local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
+local SavedCharParts = setmetatable({}, { __mode = "k" })
+
+local function RestoreViewmodelParts()
+    for part, origTrans in pairs(HiddenViewmodelParts) do
+        if typeof(part) == "Instance" and part.Parent then
+            pcall(function()
+                part.LocalTransparencyModifier = origTrans
+            end)
+        end
+        HiddenViewmodelParts[part] = nil
+    end
+    for part, origTrans in pairs(SavedCharParts) do
+        if typeof(part) == "Instance" and part.Parent then
+            pcall(function()
+                part.LocalTransparencyModifier = origTrans
+            end)
+        end
+        SavedCharParts[part] = nil
+    end
+end
+
+local function SetCharacterVisibleForTP(char, show)
+    if not char then return end
+    for _, inst in ipairs(char:GetDescendants()) do
+        if inst:IsA("BasePart") then
+            pcall(function()
+                if show then
+                    if SavedCharParts[inst] == nil then
+                        SavedCharParts[inst] = inst.LocalTransparencyModifier
+                    end
+                    inst.LocalTransparencyModifier = 0
+                end
+            end)
+        end
+    end
+end
+
+local function UpdateThirdPersonToast(state)
+    pcall(function()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return end
+        local old = pg:FindFirstChild("YDX_FC_TP_Indicator")
+        if old then old:Destroy() end
+
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "YDX_FC_TP_Indicator"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.DisplayOrder = 999
+        sg.Parent = pg
+
+        local lbl = Instance.new("TextLabel")
+        lbl.AnchorPoint = Vector2.new(0.5, 0)
+        lbl.Position = UDim2.new(0.5, 0, 0, 16)
+        lbl.Size = UDim2.fromOffset(230, 32)
+        lbl.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
+        lbl.BackgroundTransparency = 0.15
+        lbl.BorderSizePixel = 0
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 13
+        lbl.TextColor3 = state and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
+        lbl.Text = state and "THIRD PERSON [B]: ON" or "THIRD PERSON [B]: OFF"
+        lbl.Parent = sg
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
+        local st = Instance.new("UIStroke", lbl)
+        st.Thickness = 1.4
+        st.Color = state and Color3.fromRGB(70, 225, 140) or Color3.fromRGB(110, 120, 145)
+        task.delay(1.8, function()
+            if sg and sg.Parent then sg:Destroy() end
+        end)
+    end)
+end
+
+local rpTP = RaycastParams.new()
+rpTP.FilterType = Enum.RaycastFilterType.Exclude
+rpTP.RespectCanCollide = true
+
+local function ApplyThirdPersonStep()
+    local cam = workspace.CurrentCamera
+    if not ThirdPersonEnabled or not cam then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    SetCharacterVisibleForTP(char, true)
+
+    -- Hide floating 1st-person viewmodel arms/weapon in CurrentCamera so they don't block the screen
+    for _, child in ipairs(cam:GetChildren()) do
+        if child:IsA("Model") then
+            for _, d in ipairs(child:GetDescendants()) do
+                if d:IsA("BasePart") then
+                    if HiddenViewmodelParts[d] == nil then
+                        HiddenViewmodelParts[d] = d.LocalTransparencyModifier
+                    end
+                    d.LocalTransparencyModifier = 1
+                end
+            end
+        end
+    end
+
+    local head = char:FindFirstChild("Head")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local pivotPos = (head and head.Position) or (hrp and (hrp.Position + Vector3.new(0, 1.5, 0))) or cam.CFrame.Position
+    local rot = cam.CFrame.Rotation
+    local look = rot.LookVector
+    local right = rot.RightVector
+    local up = rot.UpVector
+
+    -- Over-the-shoulder tactical FPS Third Person offset (preserves exact camera aim rotation!)
+    local desiredOffset = (-look * 7.2) + (right * 1.45) + (up * 1.15)
+    rpTP.FilterDescendantsInstances = { char, cam }
+    local hit = workspace:Raycast(pivotPos, desiredOffset, rpTP)
+    local finalPos
+    if hit then
+        local safeDist = math.max(0.8, hit.Distance - 0.5)
+        finalPos = pivotPos + desiredOffset.Unit * safeDist
+    else
+        finalPos = pivotPos + desiredOffset
+    end
+    cam.CFrame = CFrame.new(finalPos) * rot
+end
+
+local function SetThirdPerson(on)
+    ThirdPersonEnabled = on == true
+    pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
+    if ThirdPersonEnabled then
+        RunService:BindToRenderStep(ThirdPersonBindName, Enum.RenderPriority.Camera.Value + 50, ApplyThirdPersonStep)
+    else
+        RestoreViewmodelParts()
+    end
+    UpdateThirdPersonToast(ThirdPersonEnabled)
+end
+
+table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed or UserInputService:GetFocusedTextBox() then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.B then
+        SetThirdPerson(not ThirdPersonEnabled)
+    end
+end))
+
+-- Periodically refresh React cosmetic UI stores cleanly (NO destructive getconnections:Disable or PlayerState hooks!)
 local SyncThread = task.spawn(function()
     task.wait(0.3)
     BroadcastAllUnlockedStates()
     while true do
-        task.wait(2.5)
-        for remName, transformFn in pairs(RemoteTransformMap) do
-            HookRemoteConnections(remName, transformFn)
-        end
+        task.wait(4.0)
         SyncPlayerAndCharacterAttributes()
     end
 end)
 
 _G.YDX_FC_UNLOCK_CLEANUP = function()
     pcall(task.cancel, SyncThread)
+    SetThirdPerson(false)
+    pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
+    RestoreViewmodelParts()
+    if _G.YDX_FC_REMOTE_HANDLERS then
+        table.clear(_G.YDX_FC_REMOTE_HANDLERS)
+    end
     for _, c in ipairs(Connections) do
         pcall(function() c:Disconnect() end)
     end
@@ -1334,4 +1423,4 @@ end
 
 -- Initial broadcast
 BroadcastAllUnlockedStates()
-print("[FEARLESS CONTRACT UNLOCK ALL] Loaded! All Skins, Gun Buddies, Agents, Mastery Stages, Cards, Sprays & Titles Unlocked!")
+print("[FEARLESS CONTRACT UNLOCK ALL] Loaded (Zero-Desync Fix + Third Person [B])!")
