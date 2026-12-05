@@ -2569,11 +2569,12 @@ do
     local RageTargetHrp = nil
     local RageTargetHum = nil
     local RageLastFireAt = 0
+    local RageLastStepAt = os.clock()
     local rpRage = RaycastParams.new()
     rpRage.FilterType = Enum.RaycastFilterType.Exclude
     rpRage.RespectCanCollide = true
 
-    local function ComputeBehindEnemyCFrame(targetModel, targetHrp, myChar, cam)
+    local function ComputeBehindEnemyCFrame(targetModel, targetHrp, myChar, myHum, cam)
         local enemyPos = targetHrp.Position
         local rawLook = targetHrp.CFrame.LookVector
         local flatLook = Vector3.new(rawLook.X, 0, rawLook.Z)
@@ -2583,21 +2584,48 @@ do
             flatLook = flatLook.Unit
         end
 
-        local backDir = -flatLook
-        local desiredDist = 3.5
+        local desiredDist = 3.6
         rpRage.FilterDescendantsInstances = { myChar, targetModel, cam }
-        local hit = workspace:Raycast(enemyPos, backDir * (desiredDist + 0.8), rpRage)
-        local pos
-        if hit and hit.Distance < 1.8 then
-            pos = enemyPos + backDir * 1.6 + Vector3.new(0, 2.4, 0)
-        else
-            local safeDist = hit and math.max(1.6, hit.Distance - 0.7) or desiredDist
-            pos = enemyPos + backDir * safeDist + Vector3.new(0, 0.35, 0)
+
+        -- Try direct behind first, then slight shoulder-arc angles if wall is immediately behind target
+        local angleOffsets = { 0, 0.55, -0.55, 1.1, -1.1 }
+        local chosenPos = nil
+        for _, ang in ipairs(angleOffsets) do
+            local dir = (CFrame.Angles(0, ang, 0):VectorToWorldSpace(-flatLook)).Unit
+            local wallHit = workspace:Raycast(enemyPos, dir * (desiredDist + 0.9), rpRage)
+            if not wallHit or wallHit.Distance >= 2.1 then
+                local dist = wallHit and math.max(1.8, wallHit.Distance - 0.85) or desiredDist
+                chosenPos = enemyPos + dir * dist
+                break
+            end
         end
-        return CFrame.lookAt(pos, Vector3.new(enemyPos.X, pos.Y, enemyPos.Z))
+
+        local isGroundedPos = false
+        if not chosenPos then
+            -- Boxed tightly against walls on all back arcs: hover cleanly just above & behind shoulders
+            local backDir = -flatLook
+            chosenPos = enemyPos + backDir * 1.45 + Vector3.new(0, 2.2, 0)
+        else
+            -- Snap cleanly onto real floor below target when within normal height so FloorMaterial stays grounded
+            local floorHit = workspace:Raycast(chosenPos + Vector3.new(0, 1.5, 0), Vector3.new(0, -6.5, 0), rpRage)
+            if floorHit and floorHit.Normal.Y > 0.5 then
+                local standHeight = math.clamp((myHum and myHum.HipHeight or 2.0) + 1.0, 2.2, 3.6)
+                local headClear = workspace:Raycast(floorHit.Position + Vector3.new(0, 0.4, 0), Vector3.new(0, 4.6, 0), rpRage)
+                if not headClear or headClear.Distance >= 4.2 then
+                    chosenPos = Vector3.new(chosenPos.X, floorHit.Position.Y + standHeight, chosenPos.Z)
+                    isGroundedPos = true
+                end
+            end
+            if not isGroundedPos then
+                chosenPos = chosenPos + Vector3.new(0, 0.35, 0)
+            end
+        end
+
+        local lookAtPt = Vector3.new(enemyPos.X, chosenPos.Y, enemyPos.Z)
+        return CFrame.lookAt(chosenPos, lookAtPt), isGroundedPos
     end
 
-    local function ApplyRageHoverBehind()
+    local function ApplyRageHoverBehind(dt)
         if not RageActive or not RageTargetModel or not RageTargetHrp or not RageTargetHrp.Parent then return false end
         local myChar = LocalPlayer.Character
         local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
@@ -2605,10 +2633,42 @@ do
         local cam = workspace.CurrentCamera
         if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not cam then return false end
 
-        local behindCF = ComputeBehindEnemyCFrame(RageTargetModel, RageTargetHrp, myChar, cam)
-        myHrp.AssemblyLinearVelocity = Vector3.zero
+        local behindCF, isGroundedPos = ComputeBehindEnemyCFrame(RageTargetModel, RageTargetHrp, myChar, myHum, cam)
+        local curPos = myHrp.Position
+        local targetPos = behindCF.Position
+        local deltaVec = targetPos - curPos
+        local deltaDist = deltaVec.Magnitude
+
+        -- Smooth orbital curve when tracking close-range enemy turns without clipping through enemy torso
+        local finalCF = behindCF
+        if dt and deltaDist > 0.15 and deltaDist <= 10.5 then
+            local enemyPos = RageTargetHrp.Position
+            local alpha = 1 - math.exp(-dt * 28)
+            local lerpedPos = curPos:Lerp(targetPos, alpha)
+            local toEnemy = Vector3.new(lerpedPos.X - enemyPos.X, 0, lerpedPos.Z - enemyPos.Z)
+            if toEnemy.Magnitude < 2.2 and toEnemy.Magnitude > 1e-3 then
+                local pushOut = toEnemy.Unit * 2.4
+                lerpedPos = Vector3.new(enemyPos.X + pushOut.X, lerpedPos.Y, enemyPos.Z + pushOut.Z)
+            end
+            rpRage.FilterDescendantsInstances = { myChar, RageTargetModel, cam }
+            local clipCheck = workspace:Raycast(curPos, lerpedPos - curPos, rpRage)
+            if not clipCheck then
+                finalCF = CFrame.lookAt(lerpedPos, Vector3.new(enemyPos.X, lerpedPos.Y, enemyPos.Z))
+            end
+        end
+
+        -- Match target horizontal momentum and avoid suspicious frozen (0,0,0) air velocity
+        local tVel = RageTargetHrp.AssemblyLinearVelocity
+        local matchHoriz = Vector3.new(tVel.X, 0, tVel.Z)
+        local maxMatch = math.max(16, myHum.WalkSpeed * 1.15)
+        if matchHoriz.Magnitude > maxMatch then
+            matchHoriz = matchHoriz.Unit * maxMatch
+        end
+        local velY = isGroundedPos and math.clamp(tVel.Y, -2, 2) or (-1.6 - math.abs(math.sin(os.clock() * 8)) * 1.6)
+
+        myHrp.AssemblyLinearVelocity = Vector3.new(matchHoriz.X, velY, matchHoriz.Z)
         myHrp.AssemblyAngularVelocity = Vector3.zero
-        myChar:PivotTo(behindCF)
+        myChar:PivotTo(finalCF)
         return true
     end
 
@@ -2625,9 +2685,18 @@ do
             local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
             local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
             if myChar and myHrp and myHum and myHum.Health > 0 then
-                myHrp.AssemblyLinearVelocity = Vector3.zero
+                pcall(function()
+                    myHum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+                    myHum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+                end)
+                myHrp.AssemblyLinearVelocity = Vector3.new(0, -0.5, 0)
                 myHrp.AssemblyAngularVelocity = Vector3.zero
                 myChar:PivotTo(retCF)
+                pcall(function()
+                    if myHum:GetState() == Enum.HumanoidStateType.Freefall then
+                        myHum:ChangeState(Enum.HumanoidStateType.Running)
+                    end
+                end)
             end
         end
     end
@@ -2652,7 +2721,8 @@ do
         RageTargetHrp = tHrp
         RageTargetHum = tHum
         RageLastFireAt = os.clock()
-        ApplyRageHoverBehind()
+        RageLastStepAt = os.clock()
+        ApplyRageHoverBehind(nil)
         return true
     end
 
@@ -2664,8 +2734,12 @@ do
         return nil, nil
     end
 
-    function RageCtrl.Step()
+    function RageCtrl.Step(dt)
         if not RageActive then return end
+        local nowT = os.clock()
+        local stepDt = math.clamp(dt or (nowT - RageLastStepAt), 0.004, 0.05)
+        RageLastStepAt = nowT
+
         if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
             RageCtrl.End(true)
             return
@@ -2684,13 +2758,13 @@ do
         end
 
         local mouseHeld = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-        local tapGrace = (os.clock() - RageLastFireAt) < 0.16
+        local tapGrace = (nowT - RageLastFireAt) < 0.16
         if not mouseHeld and not tapGrace then
             RageCtrl.End(true)
             return
         end
 
-        ApplyRageHoverBehind()
+        ApplyRageHoverBehind(stepDt)
     end
 end
 
@@ -4145,14 +4219,13 @@ local function StepCombatFovCircle()
         if FovDrawing then FovDrawing.Visible = false end
         if FovGuiCircle then FovGuiCircle.Visible = false end
     end
-    RageCtrl.Step()
     EspCtrl.Step(cam, LocalPlayer.Character)
     StepFirstPersonBuddy(cam, LocalPlayer.Character)
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
-table.insert(Connections, RunService.Heartbeat:Connect(function()
-    RageCtrl.Step()
+table.insert(Connections, RunService.Heartbeat:Connect(function(dt)
+    RageCtrl.Step(dt)
     BhopCtrl.Step()
 end))
 
