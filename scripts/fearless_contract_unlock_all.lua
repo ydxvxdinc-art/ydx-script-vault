@@ -1213,40 +1213,14 @@ end
 -- 7. SYNC ATTRIBUTES, CONTROLLERS & FIRST-PERSON VIEWMODEL
 -- ============================================================
 local ThirdPersonEnabled = false
+local DestroyActiveFirstPersonBuddy, StepFirstPersonBuddy
+do
 local ActiveFirstPersonBuddy = nil
 local ActiveFirstPersonBuddyModel = nil
 local ActiveFirstPersonBuddyKey = nil
 local LastBuddyStepAt = os.clock()
 
-local function GetCurrentWieldedWeaponId()
-    if WeaponController and type(WeaponController.state) == "function" then
-        local ok, st = pcall(WeaponController.state)
-        if ok and type(st) == "table" then
-            if st.equippedSlot == (WeaponConfig and WeaponConfig.KNIFE_SLOT or 3) then
-                return (WeaponConfig and WeaponConfig.KNIFE) or "Knife"
-            end
-            if ClientWeaponState and type(ClientWeaponState.equipped) == "function" then
-                local eq = ClientWeaponState.equipped(st)
-                if type(eq) == "table" and type(eq.id) == "string" then
-                    return eq.id
-                end
-            end
-            if type(st.slots) == "table" and st.equippedSlot and type(st.slots[st.equippedSlot]) == "table" then
-                return st.slots[st.equippedSlot].id
-            end
-        end
-    end
-    local char = LocalPlayer.Character
-    if char then
-        local attrWep = char:GetAttribute("EquippedWeaponId")
-        if type(attrWep) == "string" and attrWep ~= "" then
-            return attrWep
-        end
-    end
-    return "Knife"
-end
-
-local function DestroyActiveFirstPersonBuddy()
+DestroyActiveFirstPersonBuddy = function()
     if ActiveFirstPersonBuddy then
         if type(ActiveFirstPersonBuddy.destroy) == "function" then
             pcall(ActiveFirstPersonBuddy.destroy)
@@ -1462,7 +1436,7 @@ local function ResolveGunPivotForBuddy(vmObj, cam, wepId)
     return CFrame.new(finalPos) * gunRot
 end
 
-local function StepFirstPersonBuddy(cam, myChar)
+StepFirstPersonBuddy = function(cam, myChar)
     local nowClock = os.clock()
     local dt = math.clamp(nowClock - LastBuddyStepAt, 0.004, 0.05)
     LastBuddyStepAt = nowClock
@@ -1547,6 +1521,85 @@ local function StepFirstPersonBuddy(cam, myChar)
         pcall(ActiveFirstPersonBuddy.step, dt, gunPivot, vel)
     end
 end
+end
+
+local function GetCurrentWieldedWeaponId()
+    if WeaponController and type(WeaponController.state) == "function" then
+        local ok, st = pcall(WeaponController.state)
+        if ok and type(st) == "table" then
+            if st.equippedSlot == (WeaponConfig and WeaponConfig.KNIFE_SLOT or 3) then
+                return (WeaponConfig and WeaponConfig.KNIFE) or "Knife"
+            end
+            if ClientWeaponState and type(ClientWeaponState.equipped) == "function" then
+                local eq = ClientWeaponState.equipped(st)
+                if type(eq) == "table" and type(eq.id) == "string" then
+                    return eq.id
+                end
+            end
+            if type(st.slots) == "table" and st.equippedSlot and type(st.slots[st.equippedSlot]) == "table" then
+                return st.slots[st.equippedSlot].id
+            end
+        end
+    end
+    local char = LocalPlayer.Character
+    if char then
+        local attrWep = char:GetAttribute("EquippedWeaponId")
+        if type(attrWep) == "string" and attrWep ~= "" then
+            return attrWep
+        end
+    end
+    return "Knife"
+end
+
+local PreloadAllEquippedSkins
+do
+local PreloadedSkinsCache = {}
+
+local function PreloadSkinAnimations(weaponId, skinId)
+    if not SkinModels or type(SkinModels.forWeapon) ~= "function" then return end
+    if type(weaponId) ~= "string" or type(skinId) ~= "string" or PreloadedSkinsCache[skinId] then return end
+    PreloadedSkinsCache[skinId] = true
+    task.spawn(function()
+        pcall(function()
+            local ok, entry = pcall(SkinModels.forWeapon, weaponId, skinId)
+            if not ok or type(entry) ~= "table" then return end
+            local anims = {}
+            local function collectClipTable(tbl)
+                if type(tbl) ~= "table" then return end
+                for _, clip in pairs(tbl) do
+                    if type(clip) == "table" and tonumber(clip.id) then
+                        local a = Instance.new("Animation")
+                        a.AnimationId = "rbxassetid://" .. tostring(clip.id)
+                        table.insert(anims, a)
+                    end
+                end
+            end
+            collectClipTable(entry.arms)
+            collectClipTable(entry.gun)
+            if type(entry.offhand) == "table" then
+                collectClipTable(entry.offhand.arms)
+                collectClipTable(entry.offhand.gun)
+            end
+            if #anims > 0 then
+                pcall(function()
+                    ContentProvider:PreloadAsync(anims)
+                end)
+                for _, a in ipairs(anims) do
+                    pcall(function() a:Destroy() end)
+                end
+            end
+        end)
+    end)
+end
+
+PreloadAllEquippedSkins = function()
+    for wId, sId in pairs(PersistentState.EquippedSkins) do
+        if type(sId) == "string" and sId ~= "" and sId ~= StandardSkinByWeapon[wId] then
+            PreloadSkinAnimations(wId, sId)
+        end
+    end
+end
+end
 
 local PROFILE_ATTR_DEFAULTS = {
     AccountLevel = 500,
@@ -1619,53 +1672,6 @@ local function SyncPlayerAndCharacterAttributes()
     end)
 end
 
-local PreloadedSkinsCache = {}
-
-local function PreloadSkinAnimations(weaponId, skinId)
-    if not SkinModels or type(SkinModels.forWeapon) ~= "function" then return end
-    if type(weaponId) ~= "string" or type(skinId) ~= "string" or PreloadedSkinsCache[skinId] then return end
-    PreloadedSkinsCache[skinId] = true
-    task.spawn(function()
-        pcall(function()
-            local ok, entry = pcall(SkinModels.forWeapon, weaponId, skinId)
-            if not ok or type(entry) ~= "table" then return end
-            local anims = {}
-            local function collectClipTable(tbl)
-                if type(tbl) ~= "table" then return end
-                for _, clip in pairs(tbl) do
-                    if type(clip) == "table" and tonumber(clip.id) then
-                        local a = Instance.new("Animation")
-                        a.AnimationId = "rbxassetid://" .. tostring(clip.id)
-                        table.insert(anims, a)
-                    end
-                end
-            end
-            collectClipTable(entry.arms)
-            collectClipTable(entry.gun)
-            if type(entry.offhand) == "table" then
-                collectClipTable(entry.offhand.arms)
-                collectClipTable(entry.offhand.gun)
-            end
-            if #anims > 0 then
-                pcall(function()
-                    ContentProvider:PreloadAsync(anims)
-                end)
-                for _, a in ipairs(anims) do
-                    pcall(function() a:Destroy() end)
-                end
-            end
-        end)
-    end)
-end
-
-local function PreloadAllEquippedSkins()
-    for wId, sId in pairs(PersistentState.EquippedSkins) do
-        if type(sId) == "string" and sId ~= "" and sId ~= StandardSkinByWeapon[wId] then
-            PreloadSkinAnimations(wId, sId)
-        end
-    end
-end
-
 local function ForceRefreshInMatchWeapons()
     pcall(function()
         SyncPlayerAndCharacterAttributes()
@@ -1701,7 +1707,7 @@ local function PatchClientControllers()
             if type(weaponId) == "string" and type(buddyId) == "string" then
                 PersistentState.EquippedBuddies[weaponId] = buddyId
                 SavePersistentState()
-                ActiveFirstPersonBuddyKey = nil
+                DestroyActiveFirstPersonBuddy()
                 SyncPlayerAndCharacterAttributes()
                 if BuddyView.Changed and type(BuddyView.Changed.Fire) == "function" then
                     BuddyView.Changed:Fire(BuildUnlockedBuddyState())
@@ -1712,7 +1718,7 @@ local function PatchClientControllers()
             if type(weaponId) == "string" then
                 PersistentState.EquippedBuddies[weaponId] = nil
                 SavePersistentState()
-                ActiveFirstPersonBuddyKey = nil
+                DestroyActiveFirstPersonBuddy()
                 SyncPlayerAndCharacterAttributes()
                 if BuddyView.Changed and type(BuddyView.Changed.Fire) == "function" then
                     BuddyView.Changed:Fire(BuildUnlockedBuddyState())
@@ -2092,7 +2098,7 @@ RegisterCosmeticHandler("BuddyAction", function(data)
         if data.op == "equip" and type(data.weaponId) == "string" and type(data.buddyId) == "string" then
             PersistentState.EquippedBuddies[data.weaponId] = data.buddyId
             SavePersistentState()
-            ActiveFirstPersonBuddyKey = nil
+            DestroyActiveFirstPersonBuddy()
             task.defer(function()
                 SyncPlayerAndCharacterAttributes()
                 FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
@@ -2104,7 +2110,7 @@ RegisterCosmeticHandler("BuddyAction", function(data)
         elseif data.op == "unequip" and type(data.weaponId) == "string" then
             PersistentState.EquippedBuddies[data.weaponId] = nil
             SavePersistentState()
-            ActiveFirstPersonBuddyKey = nil
+            DestroyActiveFirstPersonBuddy()
             task.defer(function()
                 SyncPlayerAndCharacterAttributes()
                 FireRemoteClientListeners("BuddyState", BuildUnlockedBuddyState())
@@ -2286,6 +2292,8 @@ end))
 local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
 local CombatConfig = PersistentState.Combat
 local SetThirdPerson
+local CollectTargetPoints, IsTargetVisible, GetEnemyModels, GetBestSilentAimTarget, SolveNoSpreadRecoilDir, GetCrosshairTargetPoint
+do
 local rpCombat = RaycastParams.new()
 rpCombat.FilterType = Enum.RaycastFilterType.Exclude
 rpCombat.RespectCanCollide = true
@@ -2306,7 +2314,7 @@ local function ExtractBoxCenter(box)
     return nil
 end
 
-local function CollectTargetPoints(model, hrp, wantBone)
+CollectTargetPoints = function(model, hrp, wantBone)
     local headPos, chestPos, bodyPos = nil, nil, hrp.Position
     if Hitbox and type(Hitbox.boxes) == "function" and HitboxConfig then
         local ok, boxes = pcall(function()
@@ -2370,14 +2378,14 @@ local function IsRayClear(originPos, targetPos, targetModel, ignoreList)
     return false
 end
 
-local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
+IsTargetVisible = function(originPos, targetPos, targetModel, ignoreList)
     if not CombatConfig.WallCheck and not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
         return IsRayClear(originPos, targetPos, targetModel, ignoreList)
     end
     return IsRayClear(originPos, targetPos, targetModel, ignoreList)
 end
 
-local function GetEnemyModels()
+GetEnemyModels = function()
     local myChar = LocalPlayer.Character
     local myTeam = LocalPlayer.Team
     local myTeamName = GetEnemyTeamName()
@@ -2398,7 +2406,7 @@ local function GetEnemyModels()
     return candidates
 end
 
-local function GetBestSilentAimTarget(originPos)
+GetBestSilentAimTarget = function(originPos)
     local cam = workspace.CurrentCamera
     if not cam then return nil, nil, false end
     local vp = cam.ViewportSize
@@ -2470,7 +2478,7 @@ local function RotateVectorToward(vec, fromDir, toDir)
     return CFrame.fromAxisAngle(axis / sinA, angle):VectorToWorldSpace(vec)
 end
 
-local function SolveNoSpreadRecoilDir(desiredDir, payload)
+SolveNoSpreadRecoilDir = function(desiredDir, payload)
     if not CombatConfig.NoSpreadRecoil then return desiredDir end
     if not (Spread and Recoil and ShotDirection and LastPredictInfo and (os.clock() - LastPredictInfo.at) < 0.2) then
         return desiredDir
@@ -2539,7 +2547,7 @@ local function SolveNoSpreadRecoilDir(desiredDir, payload)
     return desiredDir
 end
 
-local function GetCrosshairTargetPoint(cam, char, headPos)
+GetCrosshairTargetPoint = function(cam, char, headPos)
     local camPos = cam.CFrame.Position
     local camLook = cam.CFrame.LookVector
     local forwardStart = math.max(0, (headPos - camPos):Dot(camLook) + 0.5)
@@ -2551,128 +2559,139 @@ local function GetCrosshairTargetPoint(cam, char, headPos)
     end
     return camPos + camLook * 500
 end
-
-local RageActive = false
-local RageReturnCFrame = nil
-local RageTargetModel = nil
-local RageTargetHrp = nil
-local RageTargetHum = nil
-local RageLastFireAt = 0
-local rpRage = RaycastParams.new()
-rpRage.FilterType = Enum.RaycastFilterType.Exclude
-rpRage.RespectCanCollide = true
-
-local function ComputeBehindEnemyCFrame(targetModel, targetHrp, myChar, cam)
-    local enemyPos = targetHrp.Position
-    local rawLook = targetHrp.CFrame.LookVector
-    local flatLook = Vector3.new(rawLook.X, 0, rawLook.Z)
-    if flatLook.Magnitude < 1e-4 then
-        flatLook = Vector3.new(0, 0, -1)
-    else
-        flatLook = flatLook.Unit
-    end
-
-    local backDir = -flatLook
-    local desiredDist = 3.5
-    rpRage.FilterDescendantsInstances = { myChar, targetModel, cam }
-    local hit = workspace:Raycast(enemyPos, backDir * (desiredDist + 0.8), rpRage)
-    local pos
-    if hit and hit.Distance < 1.8 then
-        -- Enemy backed into a wall: hover cleanly above and slightly behind shoulders
-        pos = enemyPos + backDir * 1.6 + Vector3.new(0, 2.4, 0)
-    else
-        local safeDist = hit and math.max(1.6, hit.Distance - 0.7) or desiredDist
-        pos = enemyPos + backDir * safeDist + Vector3.new(0, 0.35, 0)
-    end
-    return CFrame.lookAt(pos, Vector3.new(enemyPos.X, pos.Y, enemyPos.Z))
 end
 
-local function ApplyRageHoverBehind()
-    if not RageActive or not RageTargetModel or not RageTargetHrp or not RageTargetHrp.Parent then return false end
-    local myChar = LocalPlayer.Character
-    local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
-    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-    local cam = workspace.CurrentCamera
-    if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not cam then return false end
+local RageCtrl = {}
+do
+    local RageActive = false
+    local RageReturnCFrame = nil
+    local RageTargetModel = nil
+    local RageTargetHrp = nil
+    local RageTargetHum = nil
+    local RageLastFireAt = 0
+    local rpRage = RaycastParams.new()
+    rpRage.FilterType = Enum.RaycastFilterType.Exclude
+    rpRage.RespectCanCollide = true
 
-    local behindCF = ComputeBehindEnemyCFrame(RageTargetModel, RageTargetHrp, myChar, cam)
-    myHrp.AssemblyLinearVelocity = Vector3.zero
-    myHrp.AssemblyAngularVelocity = Vector3.zero
-    myChar:PivotTo(behindCF)
-    return true
-end
+    local function ComputeBehindEnemyCFrame(targetModel, targetHrp, myChar, cam)
+        local enemyPos = targetHrp.Position
+        local rawLook = targetHrp.CFrame.LookVector
+        local flatLook = Vector3.new(rawLook.X, 0, rawLook.Z)
+        if flatLook.Magnitude < 1e-4 then
+            flatLook = Vector3.new(0, 0, -1)
+        else
+            flatLook = flatLook.Unit
+        end
 
-local function EndRageLockAndReturn(shouldTeleportBack)
-    local retCF = RageReturnCFrame
-    RageActive = false
-    RageTargetModel = nil
-    RageTargetHrp = nil
-    RageTargetHum = nil
-    RageReturnCFrame = nil
+        local backDir = -flatLook
+        local desiredDist = 3.5
+        rpRage.FilterDescendantsInstances = { myChar, targetModel, cam }
+        local hit = workspace:Raycast(enemyPos, backDir * (desiredDist + 0.8), rpRage)
+        local pos
+        if hit and hit.Distance < 1.8 then
+            pos = enemyPos + backDir * 1.6 + Vector3.new(0, 2.4, 0)
+        else
+            local safeDist = hit and math.max(1.6, hit.Distance - 0.7) or desiredDist
+            pos = enemyPos + backDir * safeDist + Vector3.new(0, 0.35, 0)
+        end
+        return CFrame.lookAt(pos, Vector3.new(enemyPos.X, pos.Y, enemyPos.Z))
+    end
 
-    if shouldTeleportBack and retCF then
+    local function ApplyRageHoverBehind()
+        if not RageActive or not RageTargetModel or not RageTargetHrp or not RageTargetHrp.Parent then return false end
         local myChar = LocalPlayer.Character
         local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
         local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-        if myChar and myHrp and myHum and myHum.Health > 0 then
-            myHrp.AssemblyLinearVelocity = Vector3.zero
-            myHrp.AssemblyAngularVelocity = Vector3.zero
-            myChar:PivotTo(retCF)
+        local cam = workspace.CurrentCamera
+        if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not cam then return false end
+
+        local behindCF = ComputeBehindEnemyCFrame(RageTargetModel, RageTargetHrp, myChar, cam)
+        myHrp.AssemblyLinearVelocity = Vector3.zero
+        myHrp.AssemblyAngularVelocity = Vector3.zero
+        myChar:PivotTo(behindCF)
+        return true
+    end
+
+    function RageCtrl.End(shouldTeleportBack)
+        local retCF = RageReturnCFrame
+        RageActive = false
+        RageTargetModel = nil
+        RageTargetHrp = nil
+        RageTargetHum = nil
+        RageReturnCFrame = nil
+
+        if shouldTeleportBack and retCF then
+            local myChar = LocalPlayer.Character
+            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+            if myChar and myHrp and myHum and myHum.Health > 0 then
+                myHrp.AssemblyLinearVelocity = Vector3.zero
+                myHrp.AssemblyAngularVelocity = Vector3.zero
+                myChar:PivotTo(retCF)
+            end
         end
     end
-end
 
-local function BeginOrKeepRageLock(targetModel)
-    if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then return false end
-    if not targetModel or not targetModel.Parent then return false end
-    local myChar = LocalPlayer.Character
-    local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
-    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-    local tHrp = targetModel:FindFirstChild("HumanoidRootPart")
-    local tHum = targetModel:FindFirstChildOfClass("Humanoid")
-    if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not tHrp or not tHum or tHum.Health <= 0 then
-        return false
-    end
+    function RageCtrl.BeginOrKeep(targetModel)
+        if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then return false end
+        if not targetModel or not targetModel.Parent then return false end
+        local myChar = LocalPlayer.Character
+        local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+        local tHrp = targetModel:FindFirstChild("HumanoidRootPart")
+        local tHum = targetModel:FindFirstChildOfClass("Humanoid")
+        if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not tHrp or not tHum or tHum.Health <= 0 then
+            return false
+        end
 
-    if not RageActive then
-        RageReturnCFrame = myHrp.CFrame
-    end
-    RageActive = true
-    RageTargetModel = targetModel
-    RageTargetHrp = tHrp
-    RageTargetHum = tHum
-    RageLastFireAt = os.clock()
-    ApplyRageHoverBehind()
-    return true
-end
-
-local function StepRageBehindOrbit()
-    if not RageActive then return end
-    if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
-        EndRageLockAndReturn(true)
-        return
-    end
-    local myChar = LocalPlayer.Character
-    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-    if not myChar or not myHum or myHum.Health <= 0 then
-        EndRageLockAndReturn(false)
-        return
-    end
-    if not RageTargetModel or not RageTargetModel.Parent
-        or not RageTargetHrp or not RageTargetHrp.Parent
-        or not RageTargetHum or RageTargetHum.Health <= 0 then
-        EndRageLockAndReturn(true)
-        return
+        if not RageActive then
+            RageReturnCFrame = myHrp.CFrame
+        end
+        RageActive = true
+        RageTargetModel = targetModel
+        RageTargetHrp = tHrp
+        RageTargetHum = tHum
+        RageLastFireAt = os.clock()
+        ApplyRageHoverBehind()
+        return true
     end
 
-    local mouseHeld = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-    local tapGrace = (os.clock() - RageLastFireAt) < 0.16
-    if not mouseHeld and not tapGrace then
-        EndRageLockAndReturn(true)
-        return
+    function RageCtrl.GetLockedTarget()
+        if RageActive and RageTargetModel and RageTargetModel.Parent
+            and RageTargetHum and RageTargetHum.Health > 0 and RageTargetHrp and RageTargetHrp.Parent then
+            return RageTargetModel, RageTargetHrp
+        end
+        return nil, nil
     end
 
-    ApplyRageHoverBehind()
+    function RageCtrl.Step()
+        if not RageActive then return end
+        if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
+            RageCtrl.End(true)
+            return
+        end
+        local myChar = LocalPlayer.Character
+        local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+        if not myChar or not myHum or myHum.Health <= 0 then
+            RageCtrl.End(false)
+            return
+        end
+        if not RageTargetModel or not RageTargetModel.Parent
+            or not RageTargetHrp or not RageTargetHrp.Parent
+            or not RageTargetHum or RageTargetHum.Health <= 0 then
+            RageCtrl.End(true)
+            return
+        end
+
+        local mouseHeld = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+        local tapGrace = (os.clock() - RageLastFireAt) < 0.16
+        if not mouseHeld and not tapGrace then
+            RageCtrl.End(true)
+            return
+        end
+
+        ApplyRageHoverBehind()
+    end
 end
 
 RemoteHandlersByName["Fire"] = function(payload, ...)
@@ -2697,25 +2716,27 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
 
     local rageActiveCfg = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
     if CombatConfig.NoSpreadRecoil or rageActiveCfg then
-        -- Tell server shot was fired completely still & grounded (eliminates walk/run/jump spread!)
         payload.moveSpeed = 0
         payload.grounded = true
     end
 
     if CombatConfig.SilentAimEnabled then
         local aimPos, aimModel = nil, nil
-        if rageActiveCfg and RageActive and RageTargetModel and RageTargetModel.Parent
-            and RageTargetHum and RageTargetHum.Health > 0 and RageTargetHrp and RageTargetHrp.Parent then
-            aimModel = RageTargetModel
-            local pts = CollectTargetPoints(RageTargetModel, RageTargetHrp, CombatConfig.AimBone)
-            aimPos = pts[1] or RageTargetHrp.Position
+        local lockedModel, lockedHrp = nil, nil
+        if rageActiveCfg then
+            lockedModel, lockedHrp = RageCtrl.GetLockedTarget()
+        end
+        if lockedModel and lockedHrp then
+            aimModel = lockedModel
+            local pts = CollectTargetPoints(lockedModel, lockedHrp, CombatConfig.AimBone)
+            aimPos = pts[1] or lockedHrp.Position
         else
             aimPos, aimModel = GetBestSilentAimTarget(shotOrigin)
         end
 
         if aimPos then
             local activeOrigin = shotOrigin
-            if rageActiveCfg and aimModel and BeginOrKeepRageLock(aimModel) then
+            if rageActiveCfg and aimModel and RageCtrl.BeginOrKeep(aimModel) then
                 local newHead = char:FindFirstChild("Head")
                 local newHrp = char:FindFirstChild("HumanoidRootPart")
                 local warpedHead = (newHead and newHead.Position) or (newHrp and (newHrp.Position + Vector3.new(0, 1.5, 0)))
@@ -2860,160 +2881,160 @@ end
 HookRemoteAccessor(Net, "event", "Net.event")
 HookRemoteAccessor(Bridge, "remote", "Bridge.remote")
 HookRemoteAccessor(Bridge, "optionalRemote", "Bridge.optionalRemote")
-local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
-local SavedCharParts = setmetatable({}, { __mode = "k" })
+local TpCtrl = {}
+do
+    local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
+    local SavedCharParts = setmetatable({}, { __mode = "k" })
+    local rpTP = RaycastParams.new()
+    rpTP.FilterType = Enum.RaycastFilterType.Exclude
+    rpTP.RespectCanCollide = true
 
-local function RestoreViewmodelParts()
-    for part, origTrans in pairs(HiddenViewmodelParts) do
-        if typeof(part) == "Instance" and part.Parent then
-            pcall(function()
-                part.LocalTransparencyModifier = origTrans
-            end)
+    function TpCtrl.Restore()
+        for part, origTrans in pairs(HiddenViewmodelParts) do
+            if typeof(part) == "Instance" and part.Parent then
+                pcall(function()
+                    part.LocalTransparencyModifier = origTrans
+                end)
+            end
+            HiddenViewmodelParts[part] = nil
         end
-        HiddenViewmodelParts[part] = nil
-    end
-    for part, origTrans in pairs(SavedCharParts) do
-        if typeof(part) == "Instance" and part.Parent then
-            pcall(function()
-                part.LocalTransparencyModifier = origTrans
-            end)
+        for part, origTrans in pairs(SavedCharParts) do
+            if typeof(part) == "Instance" and part.Parent then
+                pcall(function()
+                    part.LocalTransparencyModifier = origTrans
+                end)
+            end
+            SavedCharParts[part] = nil
         end
-        SavedCharParts[part] = nil
     end
-end
 
-local function SetCharacterVisibleForTP(char, show)
-    if not char then return end
-    for _, inst in ipairs(char:GetDescendants()) do
-        if inst:IsA("BasePart") then
-            pcall(function()
-                if show then
-                    if SavedCharParts[inst] == nil then
-                        SavedCharParts[inst] = inst.LocalTransparencyModifier
+    local function SetCharacterVisibleForTP(char, show)
+        if not char then return end
+        for _, inst in ipairs(char:GetDescendants()) do
+            if inst:IsA("BasePart") then
+                pcall(function()
+                    if show then
+                        if SavedCharParts[inst] == nil then
+                            SavedCharParts[inst] = inst.LocalTransparencyModifier
+                        end
+                        inst.LocalTransparencyModifier = 0
                     end
-                    inst.LocalTransparencyModifier = 0
-                end
-            end)
-        end
-    end
-end
-
-local function UpdateThirdPersonToast(state)
-    pcall(function()
-        local pg = LocalPlayer:FindFirstChild("PlayerGui")
-        if not pg then return end
-        local old = pg:FindFirstChild("YDX_FC_TP_Indicator")
-        if old then old:Destroy() end
-
-        local sg = Instance.new("ScreenGui")
-        sg.Name = "YDX_FC_TP_Indicator"
-        sg.ResetOnSpawn = false
-        sg.IgnoreGuiInset = true
-        sg.DisplayOrder = 999
-        sg.Parent = pg
-
-        local lbl = Instance.new("TextLabel")
-        lbl.AnchorPoint = Vector2.new(0.5, 0)
-        lbl.Position = UDim2.new(0.5, 0, 0, 16)
-        lbl.Size = UDim2.fromOffset(230, 32)
-        lbl.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
-        lbl.BackgroundTransparency = 0.15
-        lbl.BorderSizePixel = 0
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 13
-        lbl.TextColor3 = state and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
-        lbl.Text = state and "THIRD PERSON [V]: ON" or "THIRD PERSON [V]: OFF"
-        lbl.Parent = sg
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
-        local st = Instance.new("UIStroke", lbl)
-        st.Thickness = 1.4
-        st.Color = state and Color3.fromRGB(70, 225, 140) or Color3.fromRGB(110, 120, 145)
-        task.delay(1.8, function()
-            if sg and sg.Parent then sg:Destroy() end
-        end)
-    end)
-end
-
-local rpTP = RaycastParams.new()
-rpTP.FilterType = Enum.RaycastFilterType.Exclude
-rpTP.RespectCanCollide = true
-
-local function IsLocalAliveForTP(char, cam)
-    if not char or not char.Parent then return false end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
-        return false
-    end
-    if LocalPlayer:GetAttribute("Alive") == false
-        or LocalPlayer:GetAttribute("IsAlive") == false
-        or LocalPlayer:GetAttribute("Dead") == true
-        or LocalPlayer:GetAttribute("IsDead") == true
-        or LocalPlayer:GetAttribute("Spectating") == true
-        or LocalPlayer:GetAttribute("IsSpectating") == true
-        or LocalPlayer:GetAttribute("SpectatingUserId") ~= nil
-        or LocalPlayer:GetAttribute("SpectateTarget") ~= nil then
-        return false
-    end
-    if char:GetAttribute("Alive") == false
-        or char:GetAttribute("IsAlive") == false
-        or char:GetAttribute("Dead") == true
-        or char:GetAttribute("IsDead") == true then
-        return false
-    end
-    local subj = cam and cam.CameraSubject
-    if subj and typeof(subj) == "Instance" and not subj:IsDescendantOf(char) then
-        return false
-    end
-    return true
-end
-
-local function ApplyThirdPersonStep()
-    local cam = workspace.CurrentCamera
-    if not ThirdPersonEnabled or not cam then return end
-    local char = LocalPlayer.Character
-    if not IsLocalAliveForTP(char, cam) then
-        if next(HiddenViewmodelParts) ~= nil or next(SavedCharParts) ~= nil then
-            RestoreViewmodelParts()
-        end
-        return
-    end
-
-    SetCharacterVisibleForTP(char, true)
-
-    -- Hide floating 1st-person viewmodel arms/weapon in CurrentCamera so they don't block the screen
-    for _, child in ipairs(cam:GetChildren()) do
-        if child:IsA("Model") then
-            for _, d in ipairs(child:GetDescendants()) do
-                if d:IsA("BasePart") then
-                    if HiddenViewmodelParts[d] == nil then
-                        HiddenViewmodelParts[d] = d.LocalTransparencyModifier
-                    end
-                    d.LocalTransparencyModifier = 1
-                end
+                end)
             end
         end
     end
 
-    local head = char:FindFirstChild("Head")
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    local pivotPos = (head and head.Position) or (hrp and (hrp.Position + Vector3.new(0, 1.5, 0))) or cam.CFrame.Position
-    local rot = cam.CFrame.Rotation
-    local look = rot.LookVector
-    local right = rot.RightVector
-    local up = rot.UpVector
+    function TpCtrl.Toast(state)
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            if not pg then return end
+            local old = pg:FindFirstChild("YDX_FC_TP_Indicator")
+            if old then old:Destroy() end
 
-    -- Over-the-shoulder tactical FPS Third Person offset (preserves exact camera aim rotation!)
-    local desiredOffset = (-look * 6.0) + (right * 1.25) + (up * 0.95)
-    rpTP.FilterDescendantsInstances = { char, cam }
-    local hit = workspace:Raycast(pivotPos, desiredOffset, rpTP)
-    local finalPos
-    if hit then
-        local safeDist = math.max(0.8, hit.Distance - 0.5)
-        finalPos = pivotPos + desiredOffset.Unit * safeDist
-    else
-        finalPos = pivotPos + desiredOffset
+            local sg = Instance.new("ScreenGui")
+            sg.Name = "YDX_FC_TP_Indicator"
+            sg.ResetOnSpawn = false
+            sg.IgnoreGuiInset = true
+            sg.DisplayOrder = 999
+            sg.Parent = pg
+
+            local lbl = Instance.new("TextLabel")
+            lbl.AnchorPoint = Vector2.new(0.5, 0)
+            lbl.Position = UDim2.new(0.5, 0, 0, 16)
+            lbl.Size = UDim2.fromOffset(230, 32)
+            lbl.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
+            lbl.BackgroundTransparency = 0.15
+            lbl.BorderSizePixel = 0
+            lbl.Font = Enum.Font.GothamBold
+            lbl.TextSize = 13
+            lbl.TextColor3 = state and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
+            lbl.Text = state and "THIRD PERSON [V]: ON" or "THIRD PERSON [V]: OFF"
+            lbl.Parent = sg
+            Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
+            local st = Instance.new("UIStroke", lbl)
+            st.Thickness = 1.4
+            st.Color = state and Color3.fromRGB(70, 225, 140) or Color3.fromRGB(110, 120, 145)
+            task.delay(1.8, function()
+                if sg and sg.Parent then sg:Destroy() end
+            end)
+        end)
     end
-    cam.CFrame = CFrame.new(finalPos) * rot
+
+    local function IsLocalAliveForTP(char, cam)
+        if not char or not char.Parent then return false end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
+            return false
+        end
+        if LocalPlayer:GetAttribute("Alive") == false
+            or LocalPlayer:GetAttribute("IsAlive") == false
+            or LocalPlayer:GetAttribute("Dead") == true
+            or LocalPlayer:GetAttribute("IsDead") == true
+            or LocalPlayer:GetAttribute("Spectating") == true
+            or LocalPlayer:GetAttribute("IsSpectating") == true
+            or LocalPlayer:GetAttribute("SpectatingUserId") ~= nil
+            or LocalPlayer:GetAttribute("SpectateTarget") ~= nil then
+            return false
+        end
+        if char:GetAttribute("Alive") == false
+            or char:GetAttribute("IsAlive") == false
+            or char:GetAttribute("Dead") == true
+            or char:GetAttribute("IsDead") == true then
+            return false
+        end
+        local subj = cam and cam.CameraSubject
+        if subj and typeof(subj) == "Instance" and not subj:IsDescendantOf(char) then
+            return false
+        end
+        return true
+    end
+
+    function TpCtrl.Apply()
+        local cam = workspace.CurrentCamera
+        if not ThirdPersonEnabled or not cam then return end
+        local char = LocalPlayer.Character
+        if not IsLocalAliveForTP(char, cam) then
+            if next(HiddenViewmodelParts) ~= nil or next(SavedCharParts) ~= nil then
+                TpCtrl.Restore()
+            end
+            return
+        end
+
+        SetCharacterVisibleForTP(char, true)
+
+        for _, child in ipairs(cam:GetChildren()) do
+            if child:IsA("Model") then
+                for _, d in ipairs(child:GetDescendants()) do
+                    if d:IsA("BasePart") then
+                        if HiddenViewmodelParts[d] == nil then
+                            HiddenViewmodelParts[d] = d.LocalTransparencyModifier
+                        end
+                        d.LocalTransparencyModifier = 1
+                    end
+                end
+            end
+        end
+
+        local head = char:FindFirstChild("Head")
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local pivotPos = (head and head.Position) or (hrp and (hrp.Position + Vector3.new(0, 1.5, 0))) or cam.CFrame.Position
+        local rot = cam.CFrame.Rotation
+        local look = rot.LookVector
+        local right = rot.RightVector
+        local up = rot.UpVector
+
+        local desiredOffset = (-look * 6.0) + (right * 1.25) + (up * 0.95)
+        rpTP.FilterDescendantsInstances = { char, cam }
+        local hit = workspace:Raycast(pivotPos, desiredOffset, rpTP)
+        local finalPos
+        if hit then
+            local safeDist = math.max(0.8, hit.Distance - 0.5)
+            finalPos = pivotPos + desiredOffset.Unit * safeDist
+        else
+            finalPos = pivotPos + desiredOffset
+        end
+        cam.CFrame = CFrame.new(finalPos) * rot
+    end
 end
 
 -- FOV Circle + Modern Tactical Glass Hub ([R-SHIFT] Open/Close)
@@ -3735,7 +3756,9 @@ end
 InitCombatVisuals()
 
 -- Sleek, minimal Corner-Box + Slim HP + Name/Distance ESP (zero visual pollution!)
-local EspPool = {}
+local EspCtrl = { Pool = {} }
+do
+local EspPool = EspCtrl.Pool
 local CanDraw = (type(Drawing) == "table" or type(Drawing) == "function")
 
 local function NewDrawLine(thickness, col, zIndex)
@@ -3957,7 +3980,12 @@ local function StepEspVisuals(cam, myChar)
         end
     end
 end
+EspCtrl.Destroy = DestroyEspEntry
+EspCtrl.Step = StepEspVisuals
+end
 
+local BhopCtrl = {}
+do
 local LastBhopStepAt = os.clock()
 local LastBhopJumpAt = 0
 local PendingJumpAssistAt = 0
@@ -4085,6 +4113,8 @@ local function StepSmoothBhop()
     end
     hrp.AssemblyLinearVelocity = Vector3.new(newHoriz.X, hrp.AssemblyLinearVelocity.Y, newHoriz.Z)
 end
+BhopCtrl.Step = StepSmoothBhop
+end
 
 local function StepCombatFovCircle()
     local cam = workspace.CurrentCamera
@@ -4115,26 +4145,26 @@ local function StepCombatFovCircle()
         if FovDrawing then FovDrawing.Visible = false end
         if FovGuiCircle then FovGuiCircle.Visible = false end
     end
-    StepRageBehindOrbit()
-    StepEspVisuals(cam, LocalPlayer.Character)
+    RageCtrl.Step()
+    EspCtrl.Step(cam, LocalPlayer.Character)
     StepFirstPersonBuddy(cam, LocalPlayer.Character)
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
 table.insert(Connections, RunService.Heartbeat:Connect(function()
-    StepRageBehindOrbit()
-    StepSmoothBhop()
+    RageCtrl.Step()
+    BhopCtrl.Step()
 end))
 
 SetThirdPerson = function(on)
     ThirdPersonEnabled = on == true
     pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
     if ThirdPersonEnabled then
-        RunService:BindToRenderStep(ThirdPersonBindName, Enum.RenderPriority.Camera.Value + 50, ApplyThirdPersonStep)
+        RunService:BindToRenderStep(ThirdPersonBindName, Enum.RenderPriority.Camera.Value + 50, TpCtrl.Apply)
     else
-        RestoreViewmodelParts()
+        TpCtrl.Restore()
     end
-    UpdateThirdPersonToast(ThirdPersonEnabled)
+    TpCtrl.Toast(ThirdPersonEnabled)
     if CombatHudRefreshFn then CombatHudRefreshFn() end
 end
 
@@ -4149,7 +4179,7 @@ table.insert(Connections, UserInputService.InputBegan:Connect(function(input, ga
             if origin then
                 local _, aimModel = GetBestSilentAimTarget(origin)
                 if aimModel then
-                    BeginOrKeepRageLock(aimModel)
+                    RageCtrl.BeginOrKeep(aimModel)
                 end
             end
         end
@@ -4208,18 +4238,18 @@ local SyncThread = task.spawn(function()
 end)
 
 _G.YDX_FC_UNLOCK_CLEANUP = function()
-    EndRageLockAndReturn(false)
+    RageCtrl.End(false)
     pcall(task.cancel, SyncThread)
     DestroyActiveFirstPersonBuddy()
     SetThirdPerson(false)
     pcall(function() RunService:UnbindFromRenderStep(ThirdPersonBindName) end)
-    RestoreViewmodelParts()
+    TpCtrl.Restore()
     if FovDrawing then
         pcall(function() FovDrawing:Remove() end)
         FovDrawing = nil
     end
-    for model in pairs(EspPool) do
-        DestroyEspEntry(model)
+    for model in pairs(EspCtrl.Pool) do
+        EspCtrl.Destroy(model)
     end
     if CombatHudGui then
         pcall(function() CombatHudGui:Destroy() end)
