@@ -2370,67 +2370,11 @@ local function IsRayClear(originPos, targetPos, targetModel, ignoreList)
     return false
 end
 
-local function CountBlockingWalls(originPos, targetPos, targetModel, ignoreList)
-    local delta = targetPos - originPos
-    local totalDist = delta.Magnitude
-    if totalDist < 0.1 then return 0, nil end
-    local dir = delta / totalDist
-    local skip = table.clone(ignoreList)
-    local curStart = originPos
-    local wallCount = 0
-    local firstHit = nil
-
-    for _ = 1, 6 do
-        local rem = (targetPos - curStart)
-        if rem.Magnitude < 0.1 then break end
-        rpCombat.FilterDescendantsInstances = skip
-        local hit = workspace:Raycast(curStart, rem, rpCombat)
-        if not hit then break end
-        local inst = hit.Instance
-        if not inst then break end
-        if targetModel and inst:IsDescendantOf(targetModel) then break end
-        table.insert(skip, inst)
-        if inst.Transparency < 0.85 and inst.CanCollide ~= false then
-            wallCount = wallCount + 1
-            if not firstHit then
-                firstHit = hit
-            end
-        end
-        curStart = hit.Position + dir * 0.05
-    end
-    return wallCount, firstHit
-end
-
 local function IsTargetVisible(originPos, targetPos, targetModel, ignoreList)
     if not CombatConfig.WallCheck and not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
-        return true
+        return IsRayClear(originPos, targetPos, targetModel, ignoreList)
     end
     return IsRayClear(originPos, targetPos, targetModel, ignoreList)
-end
-
-local function FindClearRageOrigin(shotOrigin, aimPos, targetModel, ignoreList)
-    local delta = aimPos - shotOrigin
-    local dist = delta.Magnitude
-    if dist < 0.2 then return shotOrigin end
-    local dir = delta / dist
-
-    local right = dir:Cross(Vector3.new(0, 1, 0))
-    if right.Magnitude < 1e-3 then
-        right = Vector3.new(1, 0, 0)
-    else
-        right = right.Unit
-    end
-
-    -- Only use a tight micro-peek (<= 1.8 studs) if clear on both legs so tight edges clear without failing server origin checks
-    for _, off in ipairs({ right * 1.8, -right * 1.8, Vector3.new(0, 1.5, 0) }) do
-        local peekPos = shotOrigin + off
-        if IsRayClear(shotOrigin, peekPos, nil, ignoreList) and IsRayClear(peekPos, aimPos, targetModel, ignoreList) then
-            return peekPos
-        end
-    end
-
-    -- Keep genuine shotOrigin so server-supported wallbangs (crates/doors/thin penetrable walls) aren't rejected
-    return shotOrigin
 end
 
 local function GetEnemyModels()
@@ -2468,7 +2412,6 @@ local function GetBestSilentAimTarget(originPos)
 
     local rageActive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
     local allowHidden = rageActive or (not CombatConfig.WallCheck)
-    local bestHiddenWalls = math.huge
     local bestHiddenDist = CombatConfig.FovRadius
     local bestHiddenPos, bestHiddenModel = nil, nil
 
@@ -2492,14 +2435,11 @@ local function GetBestSilentAimTarget(originPos)
                                 bestVisModel = model
                             end
                             break
-                        elseif allowHidden then
-                            local wc = CountBlockingWalls(visOrigin, aimPos, model, ignoreList)
-                            if wc < bestHiddenWalls or (wc == bestHiddenWalls and screenDist < bestHiddenDist) then
-                                bestHiddenWalls = wc
-                                bestHiddenDist = screenDist
-                                bestHiddenPos = aimPos
-                                bestHiddenModel = model
-                            end
+                        elseif allowHidden and screenDist < bestHiddenDist then
+                            bestHiddenDist = screenDist
+                            bestHiddenPos = aimPos
+                            bestHiddenModel = model
+                            break
                         end
                     end
                 end
@@ -2531,7 +2471,7 @@ local function RotateVectorToward(vec, fromDir, toDir)
 end
 
 local function SolveNoSpreadRecoilDir(desiredDir, payload)
-    if not CombatConfig.NoSpreadRecoil and not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then return desiredDir end
+    if not CombatConfig.NoSpreadRecoil then return desiredDir end
     if not (Spread and Recoil and ShotDirection and LastPredictInfo and (os.clock() - LastPredictInfo.at) < 0.2) then
         return desiredDir
     end
@@ -2612,6 +2552,129 @@ local function GetCrosshairTargetPoint(cam, char, headPos)
     return camPos + camLook * 500
 end
 
+local RageActive = false
+local RageReturnCFrame = nil
+local RageTargetModel = nil
+local RageTargetHrp = nil
+local RageTargetHum = nil
+local RageLastFireAt = 0
+local rpRage = RaycastParams.new()
+rpRage.FilterType = Enum.RaycastFilterType.Exclude
+rpRage.RespectCanCollide = true
+
+local function ComputeBehindEnemyCFrame(targetModel, targetHrp, myChar, cam)
+    local enemyPos = targetHrp.Position
+    local rawLook = targetHrp.CFrame.LookVector
+    local flatLook = Vector3.new(rawLook.X, 0, rawLook.Z)
+    if flatLook.Magnitude < 1e-4 then
+        flatLook = Vector3.new(0, 0, -1)
+    else
+        flatLook = flatLook.Unit
+    end
+
+    local backDir = -flatLook
+    local desiredDist = 3.5
+    rpRage.FilterDescendantsInstances = { myChar, targetModel, cam }
+    local hit = workspace:Raycast(enemyPos, backDir * (desiredDist + 0.8), rpRage)
+    local pos
+    if hit and hit.Distance < 1.8 then
+        -- Enemy backed into a wall: hover cleanly above and slightly behind shoulders
+        pos = enemyPos + backDir * 1.6 + Vector3.new(0, 2.4, 0)
+    else
+        local safeDist = hit and math.max(1.6, hit.Distance - 0.7) or desiredDist
+        pos = enemyPos + backDir * safeDist + Vector3.new(0, 0.35, 0)
+    end
+    return CFrame.lookAt(pos, Vector3.new(enemyPos.X, pos.Y, enemyPos.Z))
+end
+
+local function ApplyRageHoverBehind()
+    if not RageActive or not RageTargetModel or not RageTargetHrp or not RageTargetHrp.Parent then return false end
+    local myChar = LocalPlayer.Character
+    local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+    local cam = workspace.CurrentCamera
+    if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not cam then return false end
+
+    local behindCF = ComputeBehindEnemyCFrame(RageTargetModel, RageTargetHrp, myChar, cam)
+    myHrp.AssemblyLinearVelocity = Vector3.zero
+    myHrp.AssemblyAngularVelocity = Vector3.zero
+    myChar:PivotTo(behindCF)
+    return true
+end
+
+local function EndRageLockAndReturn(shouldTeleportBack)
+    local retCF = RageReturnCFrame
+    RageActive = false
+    RageTargetModel = nil
+    RageTargetHrp = nil
+    RageTargetHum = nil
+    RageReturnCFrame = nil
+
+    if shouldTeleportBack and retCF then
+        local myChar = LocalPlayer.Character
+        local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+        if myChar and myHrp and myHum and myHum.Health > 0 then
+            myHrp.AssemblyLinearVelocity = Vector3.zero
+            myHrp.AssemblyAngularVelocity = Vector3.zero
+            myChar:PivotTo(retCF)
+        end
+    end
+end
+
+local function BeginOrKeepRageLock(targetModel)
+    if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then return false end
+    if not targetModel or not targetModel.Parent then return false end
+    local myChar = LocalPlayer.Character
+    local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+    local tHrp = targetModel:FindFirstChild("HumanoidRootPart")
+    local tHum = targetModel:FindFirstChildOfClass("Humanoid")
+    if not myChar or not myHrp or not myHum or myHum.Health <= 0 or not tHrp or not tHum or tHum.Health <= 0 then
+        return false
+    end
+
+    if not RageActive then
+        RageReturnCFrame = myHrp.CFrame
+    end
+    RageActive = true
+    RageTargetModel = targetModel
+    RageTargetHrp = tHrp
+    RageTargetHum = tHum
+    RageLastFireAt = os.clock()
+    ApplyRageHoverBehind()
+    return true
+end
+
+local function StepRageBehindOrbit()
+    if not RageActive then return end
+    if not (CombatConfig.SilentAimEnabled and CombatConfig.RageMode) then
+        EndRageLockAndReturn(true)
+        return
+    end
+    local myChar = LocalPlayer.Character
+    local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+    if not myChar or not myHum or myHum.Health <= 0 then
+        EndRageLockAndReturn(false)
+        return
+    end
+    if not RageTargetModel or not RageTargetModel.Parent
+        or not RageTargetHrp or not RageTargetHrp.Parent
+        or not RageTargetHum or RageTargetHum.Health <= 0 then
+        EndRageLockAndReturn(true)
+        return
+    end
+
+    local mouseHeld = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    local tapGrace = (os.clock() - RageLastFireAt) < 0.16
+    if not mouseHeld and not tapGrace then
+        EndRageLockAndReturn(true)
+        return
+    end
+
+    ApplyRageHoverBehind()
+end
+
 RemoteHandlersByName["Fire"] = function(payload, ...)
     if type(payload) ~= "table" then return false end
     if not CombatConfig.SilentAimEnabled and not CombatConfig.NoSpreadRecoil and not ThirdPersonEnabled then
@@ -2632,21 +2695,36 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
         payload.origin = headPos
     end
 
-    local rageActive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
-    if CombatConfig.NoSpreadRecoil or rageActive then
+    local rageActiveCfg = CombatConfig.SilentAimEnabled and CombatConfig.RageMode == true
+    if CombatConfig.NoSpreadRecoil or rageActiveCfg then
         -- Tell server shot was fired completely still & grounded (eliminates walk/run/jump spread!)
         payload.moveSpeed = 0
         payload.grounded = true
     end
 
     if CombatConfig.SilentAimEnabled then
-        local aimPos, aimModel, isVisible = GetBestSilentAimTarget(shotOrigin)
+        local aimPos, aimModel = nil, nil
+        if rageActiveCfg and RageActive and RageTargetModel and RageTargetModel.Parent
+            and RageTargetHum and RageTargetHum.Health > 0 and RageTargetHrp and RageTargetHrp.Parent then
+            aimModel = RageTargetModel
+            local pts = CollectTargetPoints(RageTargetModel, RageTargetHrp, CombatConfig.AimBone)
+            aimPos = pts[1] or RageTargetHrp.Position
+        else
+            aimPos, aimModel = GetBestSilentAimTarget(shotOrigin)
+        end
+
         if aimPos then
             local activeOrigin = shotOrigin
-            if rageActive and not isVisible then
-                local ignoreList = { cam, char }
-                activeOrigin = FindClearRageOrigin(shotOrigin, aimPos, aimModel, ignoreList)
-                payload.origin = activeOrigin
+            if rageActiveCfg and aimModel and BeginOrKeepRageLock(aimModel) then
+                local newHead = char:FindFirstChild("Head")
+                local newHrp = char:FindFirstChild("HumanoidRootPart")
+                local warpedHead = (newHead and newHead.Position) or (newHrp and (newHrp.Position + Vector3.new(0, 1.5, 0)))
+                if warpedHead then
+                    local pts = CollectTargetPoints(aimModel, aimModel:FindFirstChild("HumanoidRootPart") or hrp, CombatConfig.AimBone)
+                    aimPos = pts[1] or aimPos
+                    activeOrigin = warpedHead
+                    payload.origin = warpedHead
+                end
             end
             if (aimPos - activeOrigin).Magnitude > 0.05 then
                 local desiredDir = (aimPos - activeOrigin).Unit
@@ -2938,7 +3016,7 @@ local function ApplyThirdPersonStep()
     cam.CFrame = CFrame.new(finalPos) * rot
 end
 
--- FOV Circle + Compact Combat/TP HUD ([K] Silent Aim | [V] Third Person | [INS] Config)
+-- FOV Circle + Modern Tactical Glass Hub ([R-SHIFT] Open/Close)
 local FovDrawing = nil
 local FovGuiCircle = nil
 local FovGuiStroke = nil
@@ -2946,6 +3024,7 @@ local CombatHudGui = nil
 local CombatHudPillLabel = nil
 local CombatHudRefreshFn = nil
 local MenuExpanded = false
+local ActiveMenuTab = "Combat"
 
 local function InitCombatVisuals()
     if type(Drawing) == "table" or type(Drawing) == "function" then
@@ -2991,172 +3070,647 @@ local function InitCombatVisuals()
             FovGuiStroke = stroke
         end
 
+        -- Top Tactical Status Pill (positioned cleanly below top match timer)
         local pill = Instance.new("TextButton")
         pill.Name = "StatusPill"
         pill.AnchorPoint = Vector2.new(0.5, 0)
-        pill.Position = UDim2.new(0.5, 0, 0, 52)
-        pill.Size = UDim2.fromOffset(330, 26)
-        pill.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
-        pill.BackgroundTransparency = 0.18
+        pill.Position = UDim2.new(0.5, 0, 0, 50)
+        pill.Size = UDim2.fromOffset(630, 26)
+        pill.BackgroundColor3 = Color3.fromRGB(10, 14, 24)
+        pill.BackgroundTransparency = 0.1
         pill.BorderSizePixel = 0
-        pill.AutoButtonColor = true
+        pill.AutoButtonColor = false
         pill.Font = Enum.Font.GothamBold
         pill.TextSize = 11
-        pill.TextColor3 = Color3.fromRGB(235, 240, 250)
+        pill.TextColor3 = Color3.fromRGB(226, 232, 240)
         pill.Parent = sg
-        Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 7)
+        Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 9)
         local pillStroke = Instance.new("UIStroke", pill)
-        pillStroke.Thickness = 1.1
-        pillStroke.Color = Color3.fromRGB(80, 195, 255)
+        pillStroke.Thickness = 1.2
+        pillStroke.Color = Color3.fromRGB(56, 189, 248)
+        local pillGrad = Instance.new("UIGradient", pillStroke)
+        pillGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(56, 189, 248)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(168, 85, 247)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(244, 63, 94)),
+        })
         CombatHudPillLabel = pill
 
+        -- Main Draggable Glass Hub (540 x 404)
         local card = Instance.new("Frame")
         card.Name = "ConfigCard"
-        card.AnchorPoint = Vector2.new(0.5, 0)
-        card.Position = UDim2.new(0.5, 0, 0, 84)
-        card.Size = UDim2.fromOffset(260, 434)
-        card.BackgroundColor3 = Color3.fromRGB(16, 19, 28)
-        card.BackgroundTransparency = 0.08
+        card.AnchorPoint = Vector2.new(0.5, 0.5)
+        card.Position = UDim2.new(0.5, 0, 0.5, 0)
+        card.Size = UDim2.fromOffset(548, 404)
+        card.BackgroundColor3 = Color3.fromRGB(9, 13, 22)
+        card.BackgroundTransparency = 0.04
         card.BorderSizePixel = 0
-        card.Visible = false
+        card.Active = true
+        card.ClipsDescendants = true
+        card.Visible = MenuExpanded
         card.Parent = sg
-        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
-        local cardStroke = Instance.new("UIStroke", card)
-        cardStroke.Thickness = 1.2
-        cardStroke.Color = Color3.fromRGB(80, 195, 255)
 
-        local function MakeBtn(yPos, txt, onClick)
-            local b = Instance.new("TextButton")
-            b.Position = UDim2.fromOffset(12, yPos)
-            b.Size = UDim2.fromOffset(236, 26)
-            b.BackgroundColor3 = Color3.fromRGB(26, 31, 44)
-            b.BorderSizePixel = 0
-            b.Font = Enum.Font.GothamBold
-            b.TextSize = 11
-            b.TextColor3 = Color3.fromRGB(235, 240, 250)
-            b.Text = txt
-            b.Parent = card
-            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-            b.MouseButton1Click:Connect(onClick)
-            return b
+        -- Free mouse cursor automatically while menu is open in first-person
+        local modalUnlock = Instance.new("TextButton")
+        modalUnlock.Name = "ModalUnlocker"
+        modalUnlock.Size = UDim2.fromScale(1, 1)
+        modalUnlock.BackgroundTransparency = 1
+        modalUnlock.Text = ""
+        modalUnlock.AutoButtonColor = false
+        modalUnlock.Modal = true
+        modalUnlock.ZIndex = 0
+        modalUnlock.Parent = card
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+        local cardStroke = Instance.new("UIStroke", card)
+        cardStroke.Thickness = 1.4
+        cardStroke.Color = Color3.fromRGB(56, 189, 248)
+        local cardStrokeGrad = Instance.new("UIGradient", cardStroke)
+        cardStrokeGrad.Rotation = 35
+        cardStrokeGrad.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(56, 189, 248)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(139, 92, 246)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(244, 63, 94)),
+        })
+
+        -- Left Sidebar
+        local sidebar = Instance.new("Frame")
+        sidebar.Name = "Sidebar"
+        sidebar.Size = UDim2.new(0, 152, 1, 0)
+        sidebar.BackgroundColor3 = Color3.fromRGB(13, 19, 32)
+        sidebar.BorderSizePixel = 0
+        sidebar.Parent = card
+
+        local sideDivider = Instance.new("Frame")
+        sideDivider.AnchorPoint = Vector2.new(1, 0)
+        sideDivider.Position = UDim2.new(1, 0, 0, 0)
+        sideDivider.Size = UDim2.new(0, 1, 1, 0)
+        sideDivider.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        sideDivider.BorderSizePixel = 0
+        sideDivider.Parent = sidebar
+
+        local brandTitle = Instance.new("TextLabel")
+        brandTitle.Position = UDim2.fromOffset(16, 16)
+        brandTitle.Size = UDim2.fromOffset(122, 22)
+        brandTitle.BackgroundTransparency = 1
+        brandTitle.Font = Enum.Font.GothamBlack
+        brandTitle.TextSize = 18
+        brandTitle.TextXAlignment = Enum.TextXAlignment.Left
+        brandTitle.TextColor3 = Color3.fromRGB(248, 250, 252)
+        brandTitle.Text = "YDX // FC"
+        brandTitle.Parent = sidebar
+
+        local brandSub = Instance.new("TextLabel")
+        brandSub.Position = UDim2.fromOffset(16, 38)
+        brandSub.Size = UDim2.fromOffset(122, 14)
+        brandSub.BackgroundTransparency = 1
+        brandSub.Font = Enum.Font.GothamBold
+        brandSub.TextSize = 9
+        brandSub.TextXAlignment = Enum.TextXAlignment.Left
+        brandSub.TextColor3 = Color3.fromRGB(56, 189, 248)
+        brandSub.Text = "FEARLESS CONTRACT"
+        brandSub.Parent = sidebar
+
+        local unlockPill = Instance.new("Frame")
+        unlockPill.Position = UDim2.fromOffset(16, 62)
+        unlockPill.Size = UDim2.fromOffset(120, 22)
+        unlockPill.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
+        unlockPill.BackgroundTransparency = 0.85
+        unlockPill.BorderSizePixel = 0
+        unlockPill.Parent = sidebar
+        Instance.new("UICorner", unlockPill).CornerRadius = UDim.new(0, 6)
+        local unlockStroke = Instance.new("UIStroke", unlockPill)
+        unlockStroke.Thickness = 1
+        unlockStroke.Color = Color3.fromRGB(16, 185, 129)
+        local unlockTxt = Instance.new("TextLabel")
+        unlockTxt.Size = UDim2.fromScale(1, 1)
+        unlockTxt.BackgroundTransparency = 1
+        unlockTxt.Font = Enum.Font.GothamBold
+        unlockTxt.TextSize = 9
+        unlockTxt.TextColor3 = Color3.fromRGB(110, 245, 185)
+        unlockTxt.Text = "UNLOCK ALL · LVL 500"
+        unlockTxt.Parent = unlockPill
+
+        -- Content Area & Draggable Header
+        local mainArea = Instance.new("Frame")
+        mainArea.Name = "MainArea"
+        mainArea.Position = UDim2.fromOffset(152, 0)
+        mainArea.Size = UDim2.new(1, -152, 1, 0)
+        mainArea.BackgroundTransparency = 1
+        mainArea.Parent = card
+
+        local header = Instance.new("Frame")
+        header.Name = "DragHeader"
+        header.Size = UDim2.new(1, 0, 0, 48)
+        header.BackgroundColor3 = Color3.fromRGB(12, 17, 29)
+        header.BackgroundTransparency = 0.25
+        header.BorderSizePixel = 0
+        header.Active = true
+        header.Parent = mainArea
+
+        local headDivider = Instance.new("Frame")
+        headDivider.AnchorPoint = Vector2.new(0, 1)
+        headDivider.Position = UDim2.new(0, 0, 1, 0)
+        headDivider.Size = UDim2.new(1, 0, 0, 1)
+        headDivider.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        headDivider.BorderSizePixel = 0
+        headDivider.Parent = header
+
+        local pageTitle = Instance.new("TextLabel")
+        pageTitle.Position = UDim2.fromOffset(18, 8)
+        pageTitle.Size = UDim2.fromOffset(260, 18)
+        pageTitle.BackgroundTransparency = 1
+        pageTitle.Font = Enum.Font.GothamBlack
+        pageTitle.TextSize = 14
+        pageTitle.TextXAlignment = Enum.TextXAlignment.Left
+        pageTitle.TextColor3 = Color3.fromRGB(248, 250, 252)
+        pageTitle.Text = "COMBAT & RAGE"
+        pageTitle.Parent = header
+
+        local pageSub = Instance.new("TextLabel")
+        pageSub.Position = UDim2.fromOffset(18, 26)
+        pageSub.Size = UDim2.fromOffset(290, 14)
+        pageSub.BackgroundTransparency = 1
+        pageSub.Font = Enum.Font.Gotham
+        pageSub.TextSize = 10
+        pageSub.TextXAlignment = Enum.TextXAlignment.Left
+        pageSub.TextColor3 = Color3.fromRGB(148, 163, 184)
+        pageSub.Text = "Silent Aim, Rage Teleport, No-Recoil & FOV"
+        pageSub.Parent = header
+
+        local closeBtn = Instance.new("TextButton")
+        closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+        closeBtn.Position = UDim2.new(1, -14, 0.5, 0)
+        closeBtn.Size = UDim2.fromOffset(24, 24)
+        closeBtn.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        closeBtn.BorderSizePixel = 0
+        closeBtn.Font = Enum.Font.GothamBold
+        closeBtn.TextSize = 13
+        closeBtn.TextColor3 = Color3.fromRGB(203, 213, 225)
+        closeBtn.Text = "×"
+        closeBtn.Parent = header
+        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+        closeBtn.MouseButton1Click:Connect(function()
+            MenuExpanded = false
+            card.Visible = false
+        end)
+
+        -- Draggable header logic
+        local draggingCard, dragStartMouse, dragStartPos = false, nil, nil
+        header.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                draggingCard = true
+                dragStartMouse = inp.Position
+                dragStartPos = card.Position
+            end
+        end)
+        table.insert(Connections, UserInputService.InputChanged:Connect(function(inp)
+            if draggingCard and inp.UserInputType == Enum.UserInputType.MouseMovement and dragStartMouse and dragStartPos then
+                local delta = inp.Position - dragStartMouse
+                card.Position = UDim2.new(dragStartPos.X.Scale, dragStartPos.X.Offset + delta.X, dragStartPos.Y.Scale, dragStartPos.Y.Offset + delta.Y)
+            end
+        end))
+        table.insert(Connections, UserInputService.InputEnded:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                draggingCard = false
+            end
+        end))
+
+        local footerTxt = Instance.new("TextLabel")
+        footerTxt.Position = UDim2.new(0, 14, 1, -28)
+        footerTxt.Size = UDim2.new(1, -28, 0, 18)
+        footerTxt.BackgroundTransparency = 1
+        footerTxt.Font = Enum.Font.GothamBold
+        footerTxt.TextSize = 10
+        footerTxt.TextXAlignment = Enum.TextXAlignment.Left
+        footerTxt.TextColor3 = Color3.fromRGB(100, 116, 139)
+        footerTxt.Text = "[R-SHIFT] Menu"
+        footerTxt.Parent = sidebar
+
+        -- Tab Pages Container
+        local tabMeta = {
+            Combat = { title = "COMBAT & RAGE", sub = "Silent Aim, Rage Behind-TP, No-Spread & FOV" },
+            Visuals = { title = "ESP & CAMERA", sub = "Corner Boxes, Chams, Health Bar & Third Person" },
+            Movement = { title = "MOVEMENT & BINDS", sub = "Smooth Auto-Bhop & Quick Keybind Overview" },
+        }
+        local pages = {}
+        local tabButtons = {}
+        local refreshHooks = {}
+
+        local function CreatePage(name)
+            local p = Instance.new("ScrollingFrame")
+            p.Name = name .. "Page"
+            p.Position = UDim2.fromOffset(0, 48)
+            p.Size = UDim2.new(1, 0, 1, -48)
+            p.BackgroundTransparency = 1
+            p.BorderSizePixel = 0
+            p.ScrollBarThickness = 3
+            p.ScrollBarImageColor3 = Color3.fromRGB(56, 189, 248)
+            p.CanvasSize = UDim2.fromOffset(0, 0)
+            p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+            p.Visible = (name == ActiveMenuTab)
+            p.Parent = mainArea
+
+            local pad = Instance.new("UIPadding", p)
+            pad.PaddingTop = UDim.new(0, 12)
+            pad.PaddingBottom = UDim.new(0, 12)
+            pad.PaddingLeft = UDim.new(0, 14)
+            pad.PaddingRight = UDim.new(0, 14)
+
+            local list = Instance.new("UIListLayout", p)
+            list.Padding = UDim.new(0, 8)
+            list.SortOrder = Enum.SortOrder.LayoutOrder
+            pages[name] = p
+            return p
         end
 
-        local btnSilent = MakeBtn(10, "", function()
-            CombatConfig.SilentAimEnabled = not CombatConfig.SilentAimEnabled
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnRage = MakeBtn(40, "", function()
-            CombatConfig.RageMode = not CombatConfig.RageMode
-            if CombatConfig.RageMode then
-                CombatConfig.SilentAimEnabled = true
+        local pageCombat = CreatePage("Combat")
+        local pageVisuals = CreatePage("Visuals")
+        local pageMovement = CreatePage("Movement")
+
+        local function SwitchTab(tabName)
+            ActiveMenuTab = tabName
+            for k, p in pairs(pages) do
+                p.Visible = (k == tabName)
             end
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnBone = MakeBtn(70, "", function()
-            if CombatConfig.AimBone == "Smart" then
-                CombatConfig.AimBone = "Head"
-            elseif CombatConfig.AimBone == "Head" then
-                CombatConfig.AimBone = "Body"
-            else
-                CombatConfig.AimBone = "Smart"
+            for k, tData in pairs(tabButtons) do
+                local active = (k == tabName)
+                tData.btn.BackgroundColor3 = active and Color3.fromRGB(22, 31, 50) or Color3.fromRGB(13, 19, 32)
+                tData.lbl.TextColor3 = active and Color3.fromRGB(248, 250, 252) or Color3.fromRGB(148, 163, 184)
+                tData.bar.Visible = active
             end
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnNoSpread = MakeBtn(100, "", function()
-            CombatConfig.NoSpreadRecoil = not CombatConfig.NoSpreadRecoil
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnWall = MakeBtn(130, "", function()
-            CombatConfig.WallCheck = not CombatConfig.WallCheck
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnShowFov = MakeBtn(160, "", function()
-            CombatConfig.ShowFov = not CombatConfig.ShowFov
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
+            local m = tabMeta[tabName]
+            if m then
+                pageTitle.Text = m.title
+                pageSub.Text = m.sub
+            end
+        end
 
-        local fovRow = Instance.new("Frame")
-        fovRow.Position = UDim2.fromOffset(12, 190)
-        fovRow.Size = UDim2.fromOffset(236, 26)
-        fovRow.BackgroundTransparency = 1
-        fovRow.Parent = card
+        local function MakeTabButton(yPos, keyName, labelTxt)
+            local btn = Instance.new("TextButton")
+            btn.Position = UDim2.fromOffset(10, yPos)
+            btn.Size = UDim2.fromOffset(132, 34)
+            btn.BackgroundColor3 = Color3.fromRGB(13, 19, 32)
+            btn.BorderSizePixel = 0
+            btn.AutoButtonColor = false
+            btn.Text = ""
+            btn.Parent = sidebar
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
-        local lblFov = Instance.new("TextLabel")
-        lblFov.Size = UDim2.fromOffset(146, 26)
-        lblFov.BackgroundTransparency = 1
-        lblFov.Font = Enum.Font.GothamBold
-        lblFov.TextSize = 11
-        lblFov.TextXAlignment = Enum.TextXAlignment.Left
-        lblFov.TextColor3 = Color3.fromRGB(235, 240, 250)
-        lblFov.Parent = fovRow
+            local bar = Instance.new("Frame")
+            bar.Position = UDim2.fromOffset(0, 7)
+            bar.Size = UDim2.fromOffset(3, 20)
+            bar.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+            bar.BorderSizePixel = 0
+            bar.Visible = false
+            bar.Parent = btn
+            Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 
-        local function MakeSmall(xOff, txt, delta)
-            local sb = Instance.new("TextButton")
-            sb.Position = UDim2.fromOffset(xOff, 0)
-            sb.Size = UDim2.fromOffset(40, 26)
-            sb.BackgroundColor3 = Color3.fromRGB(38, 44, 60)
-            sb.BorderSizePixel = 0
-            sb.Font = Enum.Font.GothamBold
-            sb.TextSize = 14
-            sb.TextColor3 = Color3.fromRGB(255, 255, 255)
-            sb.Text = txt
-            sb.Parent = fovRow
-            Instance.new("UICorner", sb).CornerRadius = UDim.new(0, 6)
-            sb.MouseButton1Click:Connect(function()
-                CombatConfig.FovRadius = math.clamp((CombatConfig.FovRadius or 140) + delta, 40, 450)
+            local lbl = Instance.new("TextLabel")
+            lbl.Position = UDim2.fromOffset(12, 0)
+            lbl.Size = UDim2.new(1, -16, 1, 0)
+            lbl.BackgroundTransparency = 1
+            lbl.Font = Enum.Font.GothamBold
+            lbl.TextSize = 11
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.TextColor3 = Color3.fromRGB(148, 163, 184)
+            lbl.Text = labelTxt
+            lbl.Parent = btn
+
+            tabButtons[keyName] = { btn = btn, lbl = lbl, bar = bar }
+            btn.MouseButton1Click:Connect(function()
+                SwitchTab(keyName)
+            end)
+        end
+
+        MakeTabButton(100, "Combat", "COMBAT")
+        MakeTabButton(140, "Visuals", "VISUALS")
+        MakeTabButton(180, "Movement", "MOVEMENT")
+        SwitchTab(ActiveMenuTab)
+
+        -- Component Builders
+        local function MakeToggleRow(parentPage, order, title, desc, keyTag, accentCol, getState, onToggle)
+            local row = Instance.new("TextButton")
+            row.LayoutOrder = order
+            row.Size = UDim2.new(1, 0, 0, 46)
+            row.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
+            row.BorderSizePixel = 0
+            row.AutoButtonColor = false
+            row.Text = ""
+            row.Parent = parentPage
+            Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+            local rowStroke = Instance.new("UIStroke", row)
+            rowStroke.Thickness = 1
+            rowStroke.Color = Color3.fromRGB(28, 39, 58)
+
+            local lblTitle = Instance.new("TextLabel")
+            lblTitle.Position = UDim2.fromOffset(12, 6)
+            lblTitle.Size = UDim2.new(1, -120, 0, 17)
+            lblTitle.BackgroundTransparency = 1
+            lblTitle.Font = Enum.Font.GothamBold
+            lblTitle.TextSize = 12
+            lblTitle.TextXAlignment = Enum.TextXAlignment.Left
+            lblTitle.TextColor3 = Color3.fromRGB(241, 245, 249)
+            lblTitle.Text = title
+            lblTitle.Parent = row
+
+            local lblDesc = Instance.new("TextLabel")
+            lblDesc.Position = UDim2.fromOffset(12, 24)
+            lblDesc.Size = UDim2.new(1, -110, 0, 15)
+            lblDesc.BackgroundTransparency = 1
+            lblDesc.Font = Enum.Font.Gotham
+            lblDesc.TextSize = 10
+            lblDesc.TextXAlignment = Enum.TextXAlignment.Left
+            lblDesc.TextColor3 = Color3.fromRGB(148, 163, 184)
+            lblDesc.Text = desc
+            lblDesc.Parent = row
+
+            if keyTag and keyTag ~= "" then
+                local chip = Instance.new("TextLabel")
+                chip.AnchorPoint = Vector2.new(1, 0.5)
+                chip.Position = UDim2.new(1, -60, 0.5, 0)
+                chip.Size = UDim2.fromOffset(30, 18)
+                chip.BackgroundColor3 = Color3.fromRGB(26, 35, 54)
+                chip.BorderSizePixel = 0
+                chip.Font = Enum.Font.GothamBold
+                chip.TextSize = 9
+                chip.TextColor3 = Color3.fromRGB(148, 163, 184)
+                chip.Text = keyTag
+                chip.Parent = row
+                Instance.new("UICorner", chip).CornerRadius = UDim.new(0, 5)
+            end
+
+            local track = Instance.new("Frame")
+            track.AnchorPoint = Vector2.new(1, 0.5)
+            track.Position = UDim2.new(1, -12, 0.5, 0)
+            track.Size = UDim2.fromOffset(40, 20)
+            track.BackgroundColor3 = Color3.fromRGB(36, 46, 68)
+            track.BorderSizePixel = 0
+            track.Parent = row
+            Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+            local knob = Instance.new("Frame")
+            knob.AnchorPoint = Vector2.new(0, 0.5)
+            knob.Position = UDim2.new(0, 3, 0.5, 0)
+            knob.Size = UDim2.fromOffset(14, 14)
+            knob.BackgroundColor3 = Color3.fromRGB(248, 250, 252)
+            knob.BorderSizePixel = 0
+            knob.Parent = track
+            Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+            local function updateVisual()
+                local on, customSub = getState()
+                track.BackgroundColor3 = on and accentCol or Color3.fromRGB(36, 46, 68)
+                knob.Position = on and UDim2.new(0, 23, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+                rowStroke.Color = on and accentCol or Color3.fromRGB(28, 39, 58)
+                if customSub then
+                    lblDesc.Text = customSub
+                end
+            end
+            table.insert(refreshHooks, updateVisual)
+
+            row.MouseButton1Click:Connect(function()
+                onToggle()
                 SavePersistentState()
                 if CombatHudRefreshFn then CombatHudRefreshFn() end
             end)
         end
-        MakeSmall(150, "-", -15)
-        MakeSmall(196, "+", 15)
 
-        local btnEsp = MakeBtn(220, "", function()
-            CombatConfig.EspEnabled = not CombatConfig.EspEnabled
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnEspBoxes = MakeBtn(250, "", function()
-            CombatConfig.EspBoxes = not CombatConfig.EspBoxes
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnEspHealth = MakeBtn(280, "", function()
-            CombatConfig.EspHealth = not CombatConfig.EspHealth
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnEspNames = MakeBtn(310, "", function()
-            CombatConfig.EspNames = not CombatConfig.EspNames
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnEspChams = MakeBtn(340, "", function()
-            CombatConfig.EspChams = not CombatConfig.EspChams
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnBhop = MakeBtn(370, "", function()
-            CombatConfig.BhopEnabled = not CombatConfig.BhopEnabled
-            SavePersistentState()
-            if CombatHudRefreshFn then CombatHudRefreshFn() end
-        end)
-        local btnTP = MakeBtn(400, "", function()
-            SetThirdPerson(not ThirdPersonEnabled)
-        end)
+        local function MakeBoneSelector(parentPage, order)
+            local box = Instance.new("Frame")
+            box.LayoutOrder = order
+            box.Size = UDim2.new(1, 0, 0, 56)
+            box.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
+            box.BorderSizePixel = 0
+            box.Parent = parentPage
+            Instance.new("UICorner", box).CornerRadius = UDim.new(0, 9)
+            local bs = Instance.new("UIStroke", box)
+            bs.Thickness = 1
+            bs.Color = Color3.fromRGB(28, 39, 58)
+
+            local title = Instance.new("TextLabel")
+            title.Position = UDim2.fromOffset(12, 6)
+            title.Size = UDim2.fromOffset(140, 16)
+            title.BackgroundTransparency = 1
+            title.Font = Enum.Font.GothamBold
+            title.TextSize = 11
+            title.TextXAlignment = Enum.TextXAlignment.Left
+            title.TextColor3 = Color3.fromRGB(226, 232, 240)
+            title.Text = "Target Hitbox Priority"
+            title.Parent = box
+
+            local segRow = Instance.new("Frame")
+            segRow.Position = UDim2.fromOffset(12, 26)
+            segRow.Size = UDim2.new(1, -24, 0, 22)
+            segRow.BackgroundColor3 = Color3.fromRGB(11, 15, 25)
+            segRow.BorderSizePixel = 0
+            segRow.Parent = box
+            Instance.new("UICorner", segRow).CornerRadius = UDim.new(0, 6)
+
+            local boneBtns = {}
+            local opts = { "Smart", "Head", "Body" }
+            for idx, optName in ipairs(opts) do
+                local b = Instance.new("TextButton")
+                b.Position = UDim2.new((idx - 1) / 3, 2, 0, 2)
+                b.Size = UDim2.new(1 / 3, -4, 1, -4)
+                b.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+                b.BorderSizePixel = 0
+                b.Font = Enum.Font.GothamBold
+                b.TextSize = 10
+                b.Text = optName
+                b.Parent = segRow
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+                b.MouseButton1Click:Connect(function()
+                    CombatConfig.AimBone = optName
+                    SavePersistentState()
+                    if CombatHudRefreshFn then CombatHudRefreshFn() end
+                end)
+                boneBtns[optName] = b
+            end
+
+            table.insert(refreshHooks, function()
+                for optName, b in pairs(boneBtns) do
+                    local active = (CombatConfig.AimBone == optName)
+                    b.BackgroundTransparency = active and 0 or 1
+                    b.TextColor3 = active and Color3.fromRGB(9, 13, 22) or Color3.fromRGB(148, 163, 184)
+                end
+            end)
+        end
+
+        local function MakeFovSlider(parentPage, order)
+            local box = Instance.new("Frame")
+            box.LayoutOrder = order
+            box.Size = UDim2.new(1, 0, 0, 56)
+            box.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
+            box.BorderSizePixel = 0
+            box.Parent = parentPage
+            Instance.new("UICorner", box).CornerRadius = UDim.new(0, 9)
+            local bs = Instance.new("UIStroke", box)
+            bs.Thickness = 1
+            bs.Color = Color3.fromRGB(28, 39, 58)
+
+            local title = Instance.new("TextLabel")
+            title.Position = UDim2.fromOffset(12, 6)
+            title.Size = UDim2.fromOffset(180, 16)
+            title.BackgroundTransparency = 1
+            title.Font = Enum.Font.GothamBold
+            title.TextSize = 11
+            title.TextXAlignment = Enum.TextXAlignment.Left
+            title.TextColor3 = Color3.fromRGB(226, 232, 240)
+            title.Text = "FOV Capture Radius"
+            title.Parent = box
+
+            local valLbl = Instance.new("TextLabel")
+            valLbl.AnchorPoint = Vector2.new(1, 0)
+            valLbl.Position = UDim2.new(1, -12, 0, 6)
+            valLbl.Size = UDim2.fromOffset(80, 16)
+            valLbl.BackgroundTransparency = 1
+            valLbl.Font = Enum.Font.GothamBold
+            valLbl.TextSize = 11
+            valLbl.TextXAlignment = Enum.TextXAlignment.Right
+            valLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
+            valLbl.Parent = box
+
+            local track = Instance.new("TextButton")
+            track.Position = UDim2.fromOffset(12, 32)
+            track.Size = UDim2.new(1, -24, 0, 10)
+            track.BackgroundColor3 = Color3.fromRGB(28, 37, 56)
+            track.BorderSizePixel = 0
+            track.AutoButtonColor = false
+            track.Text = ""
+            track.Parent = box
+            Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+            local fill = Instance.new("Frame")
+            fill.Size = UDim2.fromScale(0.3, 1)
+            fill.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+            fill.BorderSizePixel = 0
+            fill.Parent = track
+            Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+            local knob = Instance.new("Frame")
+            knob.AnchorPoint = Vector2.new(0.5, 0.5)
+            knob.Position = UDim2.fromScale(0.3, 0.5)
+            knob.Size = UDim2.fromOffset(14, 14)
+            knob.BackgroundColor3 = Color3.fromRGB(248, 250, 252)
+            knob.BorderSizePixel = 0
+            knob.Parent = track
+            Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+            local slidingFov = false
+            local function setFovFromMouseX(mx)
+                local absX = track.AbsolutePosition.X
+                local absW = math.max(1, track.AbsoluteSize.X)
+                local pct = math.clamp((mx - absX) / absW, 0, 1)
+                CombatConfig.FovRadius = math.floor(40 + pct * (450 - 40) + 0.5)
+                SavePersistentState()
+                if CombatHudRefreshFn then CombatHudRefreshFn() end
+            end
+            track.InputBegan:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                    slidingFov = true
+                    setFovFromMouseX(inp.Position.X)
+                end
+            end)
+            table.insert(Connections, UserInputService.InputChanged:Connect(function(inp)
+                if slidingFov and inp.UserInputType == Enum.UserInputType.MouseMovement then
+                    setFovFromMouseX(inp.Position.X)
+                end
+            end))
+            table.insert(Connections, UserInputService.InputEnded:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                    slidingFov = false
+                end
+            end))
+
+            table.insert(refreshHooks, function()
+                local rad = math.clamp(CombatConfig.FovRadius or 140, 40, 450)
+                local pct = (rad - 40) / (450 - 40)
+                valLbl.Text = tostring(rad) .. " px"
+                fill.Size = UDim2.fromScale(pct, 1)
+                knob.Position = UDim2.fromScale(pct, 0.5)
+            end)
+        end
+
+        -- COMBAT PAGE
+        MakeToggleRow(pageCombat, 1, "Silent Aim", "Redirects bullets cleanly to FOV target", "K", Color3.fromRGB(16, 185, 129),
+            function() return CombatConfig.SilentAimEnabled end,
+            function() CombatConfig.SilentAimEnabled = not CombatConfig.SilentAimEnabled end)
+        MakeToggleRow(pageCombat, 2, "Rage Orbit Teleport", "Warp & stay glued behind enemy while firing", "P", Color3.fromRGB(236, 72, 153),
+            function()
+                local live = CombatConfig.SilentAimEnabled and CombatConfig.RageMode
+                local sub = CombatConfig.RageMode and not CombatConfig.SilentAimEnabled and "Requires Silent Aim [K] enabled!" or "Teleport behind FOV target & hover until kill/release"
+                return live, sub
+            end,
+            function()
+                CombatConfig.RageMode = not CombatConfig.RageMode
+                if CombatConfig.RageMode then CombatConfig.SilentAimEnabled = true end
+            end)
+        MakeToggleRow(pageCombat, 3, "No-Recoil & No-Spread", "Perfect shot accuracy while running or jumping", "N", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.NoSpreadRecoil end,
+            function() CombatConfig.NoSpreadRecoil = not CombatConfig.NoSpreadRecoil end)
+        MakeToggleRow(pageCombat, 4, "Wall Check", "Skip covered enemies when Rage Mode is OFF", "", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.WallCheck end,
+            function() CombatConfig.WallCheck = not CombatConfig.WallCheck end)
+        MakeToggleRow(pageCombat, 5, "Show FOV Circle", "Render center screen capture ring", "", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.ShowFov end,
+            function() CombatConfig.ShowFov = not CombatConfig.ShowFov end)
+        MakeBoneSelector(pageCombat, 6)
+        MakeFovSlider(pageCombat, 7)
+
+        -- VISUALS PAGE
+        MakeToggleRow(pageVisuals, 1, "Enemy ESP Master", "Clean tactical overlay with zero clutter", "L", Color3.fromRGB(16, 185, 129),
+            function() return CombatConfig.EspEnabled end,
+            function() CombatConfig.EspEnabled = not CombatConfig.EspEnabled end)
+        MakeToggleRow(pageVisuals, 2, "Corner Bounding Box", "Sharp tactical corner brackets", "", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.EspBoxes end,
+            function() CombatConfig.EspBoxes = not CombatConfig.EspBoxes end)
+        MakeToggleRow(pageVisuals, 3, "Health Bar", "Slim dynamic HP bar along left edge", "", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.EspHealth end,
+            function() CombatConfig.EspHealth = not CombatConfig.EspHealth end)
+        MakeToggleRow(pageVisuals, 4, "Name & Distance", "Player nameplate and meters readout", "", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.EspNames end,
+            function() CombatConfig.EspNames = not CombatConfig.EspNames end)
+        MakeToggleRow(pageVisuals, 5, "Chams Highlight", "Visible vs hidden body glow through cover", "", Color3.fromRGB(168, 85, 247),
+            function() return CombatConfig.EspChams end,
+            function() CombatConfig.EspChams = not CombatConfig.EspChams end)
+        MakeToggleRow(pageVisuals, 6, "Third Person Camera", "Over-the-shoulder view with aligned aim", "V", Color3.fromRGB(56, 189, 248),
+            function() return ThirdPersonEnabled end,
+            function() SetThirdPerson(not ThirdPersonEnabled) end)
+
+        -- MOVEMENT PAGE
+        MakeToggleRow(pageMovement, 1, "Smooth Auto Bhop", "Continuous multi-hop & camera air-strafe holding Space", "J", Color3.fromRGB(56, 189, 248),
+            function() return CombatConfig.BhopEnabled end,
+            function() CombatConfig.BhopEnabled = not CombatConfig.BhopEnabled end)
+
+        local guideCard = Instance.new("Frame")
+        guideCard.LayoutOrder = 2
+        guideCard.Size = UDim2.new(1, 0, 0, 126)
+        guideCard.BackgroundColor3 = Color3.fromRGB(13, 19, 32)
+        guideCard.BorderSizePixel = 0
+        guideCard.Parent = pageMovement
+        Instance.new("UICorner", guideCard).CornerRadius = UDim.new(0, 9)
+        local gStroke = Instance.new("UIStroke", guideCard)
+        gStroke.Thickness = 1
+        gStroke.Color = Color3.fromRGB(28, 39, 58)
+
+        local gText = Instance.new("TextLabel")
+        gText.Position = UDim2.fromOffset(12, 10)
+        gText.Size = UDim2.new(1, -24, 1, -20)
+        gText.BackgroundTransparency = 1
+        gText.Font = Enum.Font.Gotham
+        gText.TextSize = 11
+        gText.TextWrapped = true
+        gText.TextYAlignment = Enum.TextYAlignment.Top
+        gText.TextXAlignment = Enum.TextXAlignment.Left
+        gText.TextColor3 = Color3.fromRGB(148, 163, 184)
+        gText.Text = "Controls & Hotkeys:\n• Right Shift — Open / Close Menu (drag top bar to move)\n• [K] Silent Aim   • [P] Rage Behind-TP   • [N] No-Recoil\n• [L] ESP Overlay  • [J] Smooth Bhop      • [V] Third Person\n\nUnlock All, Skin Variants, Gun Buddy, Sprays & Level 500 run automatically."
+        gText.Parent = guideCard
 
         CombatHudRefreshFn = function()
             local rageLive = CombatConfig.SilentAimEnabled and CombatConfig.RageMode
             if CombatHudPillLabel then
-                CombatHudPillLabel.Size = UDim2.fromOffset(575, 26)
                 CombatHudPillLabel.Text = string.format(
-                    "[K] SILENT:%s | [P] RAGE:%s | [N] NO-REC:%s | [L] ESP:%s | [J] BHOP:%s | [V] TP:%s | [INS]",
+                    "YDX HUB  ·  [K] SILENT:%s  |  [P] RAGE:%s  |  [N] NO-REC:%s  |  [L] ESP:%s  |  [J] BHOP:%s  |  [V] TP:%s  ·  [R-SHIFT]",
                     CombatConfig.SilentAimEnabled and "ON" or "OFF",
                     rageLive and "ON" or "OFF",
                     CombatConfig.NoSpreadRecoil and "ON" or "OFF",
@@ -3165,27 +3719,9 @@ local function InitCombatVisuals()
                     ThirdPersonEnabled and "ON" or "OFF"
                 )
             end
-            btnSilent.Text = "Silent Aim [K]: " .. (CombatConfig.SilentAimEnabled and "ON" or "OFF")
-            btnSilent.TextColor3 = CombatConfig.SilentAimEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
-            btnRage.Text = "Rage Mode [P]: " .. (rageLive and "ON (WALLBANG)" or (CombatConfig.RageMode and "NEEDS SILENT" or "OFF"))
-            btnRage.TextColor3 = rageLive and Color3.fromRGB(255, 120, 220) or Color3.fromRGB(235, 240, 250)
-            btnBone.Text = "Target Bone: " .. tostring(CombatConfig.AimBone)
-            btnNoSpread.Text = "No-Spread / No-Recoil [N]: " .. (CombatConfig.NoSpreadRecoil and "ON" or "OFF")
-            btnNoSpread.TextColor3 = CombatConfig.NoSpreadRecoil and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
-            btnWall.Text = "Wall Check: " .. (CombatConfig.WallCheck and "ON" or "OFF")
-            btnShowFov.Text = "Show FOV Circle: " .. (CombatConfig.ShowFov and "ON" or "OFF")
-            lblFov.Text = "FOV Size: " .. tostring(CombatConfig.FovRadius) .. " px"
-            btnEsp.Text = "ESP [L]: " .. (CombatConfig.EspEnabled and "ON" or "OFF")
-            btnEsp.TextColor3 = CombatConfig.EspEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(255, 115, 130)
-            btnEspBoxes.Text = "ESP Corner Box: " .. (CombatConfig.EspBoxes and "ON" or "OFF")
-            btnEspHealth.Text = "ESP Health Bar: " .. (CombatConfig.EspHealth and "ON" or "OFF")
-            btnEspNames.Text = "ESP Name / Dist: " .. (CombatConfig.EspNames and "ON" or "OFF")
-            btnEspChams.Text = "ESP Chams: " .. (CombatConfig.EspChams and "ON" or "OFF")
-            btnEspChams.TextColor3 = CombatConfig.EspChams and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
-            btnBhop.Text = "Smooth Bhop [J]: " .. (CombatConfig.BhopEnabled and "ON" or "OFF")
-            btnBhop.TextColor3 = CombatConfig.BhopEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
-            btnTP.Text = "Third Person [V]: " .. (ThirdPersonEnabled and "ON" or "OFF")
-            btnTP.TextColor3 = ThirdPersonEnabled and Color3.fromRGB(110, 245, 165) or Color3.fromRGB(235, 240, 250)
+            for _, fn in ipairs(refreshHooks) do
+                fn()
+            end
         end
 
         pill.MouseButton1Click:Connect(function()
@@ -3579,12 +4115,16 @@ local function StepCombatFovCircle()
         if FovDrawing then FovDrawing.Visible = false end
         if FovGuiCircle then FovGuiCircle.Visible = false end
     end
+    StepRageBehindOrbit()
     StepEspVisuals(cam, LocalPlayer.Character)
     StepFirstPersonBuddy(cam, LocalPlayer.Character)
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
-table.insert(Connections, RunService.Heartbeat:Connect(StepSmoothBhop))
+table.insert(Connections, RunService.Heartbeat:Connect(function()
+    StepRageBehindOrbit()
+    StepSmoothBhop()
+end))
 
 SetThirdPerson = function(on)
     ThirdPersonEnabled = on == true
@@ -3600,8 +4140,21 @@ end
 
 table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if UserInputService:GetFocusedTextBox() then return end
-    if input.UserInputType == Enum.UserInputType.Keyboard then
-        if input.KeyCode == Enum.KeyCode.Insert then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 and not gameProcessed and not MenuExpanded then
+        if CombatConfig.SilentAimEnabled and CombatConfig.RageMode then
+            local cam = workspace.CurrentCamera
+            local char = LocalPlayer.Character
+            local head = char and char:FindFirstChild("Head")
+            local origin = (head and head.Position) or (cam and cam.CFrame.Position)
+            if origin then
+                local _, aimModel = GetBestSilentAimTarget(origin)
+                if aimModel then
+                    BeginOrKeepRageLock(aimModel)
+                end
+            end
+        end
+    elseif input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.RightShift then
             MenuExpanded = not MenuExpanded
             if CombatHudGui then
                 local c = CombatHudGui:FindFirstChild("ConfigCard")
@@ -3655,6 +4208,7 @@ local SyncThread = task.spawn(function()
 end)
 
 _G.YDX_FC_UNLOCK_CLEANUP = function()
+    EndRageLockAndReturn(false)
     pcall(task.cancel, SyncThread)
     DestroyActiveFirstPersonBuddy()
     SetThirdPerson(false)
@@ -3686,4 +4240,4 @@ end
 -- Initial broadcast
 PreloadAllEquippedSkins()
 BroadcastAllUnlockedStates()
-print("[FEARLESS CONTRACT] Unlock All + Silent Aim [K / INS] + Third Person [V] Loaded!")
+print("[FEARLESS CONTRACT] Unlock All + Silent Aim [K] + Rage [P] + Menu [RightShift] Loaded!")
