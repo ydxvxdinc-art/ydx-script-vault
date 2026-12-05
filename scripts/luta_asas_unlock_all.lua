@@ -22,6 +22,7 @@ local Balans = require(Moduli:WaitForChild("Balans"))
 local Oruzje = require(Moduli:WaitForChild("Oruzje"))
 local Progres = require(Moduli:WaitForChild("Progres"))
 local Kamuflaze = require(Moduli:WaitForChild("Kamuflaze"))
+local NivoiAviona = require(Moduli:WaitForChild("NivoiAviona"))
 
 local LetiRemote = Dogadjaji:WaitForChild("Leti")
 local AvionSpremanRemote = Dogadjaji:WaitForChild("AvionSpreman")
@@ -32,11 +33,13 @@ local PogodakRemote = Dogadjaji:WaitForChild("Pogodak")
 local Elise = nil
 local MeniMod = nil
 local HudMod = nil
+local PaljbaMod = nil
 pcall(function()
     local klijent = LocalPlayer:WaitForChild("PlayerScripts", 10):WaitForChild("Klijent", 10)
     Elise = require(klijent:WaitForChild("Elise", 5))
     MeniMod = require(klijent:WaitForChild("Meni", 5))
     HudMod = require(klijent:WaitForChild("HUD", 5))
+    PaljbaMod = require(klijent:WaitForChild("Paljba", 5))
 end)
 
 -- ============================================================
@@ -46,6 +49,8 @@ local Connections = {}
 local Config = {
     UnlockAllEnabled = true,
     UseMorphFallback = true,
+    NoOverheat = true,
+    InfiniteAmmo = true,
 }
 
 local AllPlaneIds = {}
@@ -311,6 +316,7 @@ end
 local PendingWantedPlane = nil
 local CurrentServerPlane = nil
 local CurrentActivePlane = nil
+local CurrentPlaneModel = nil
 local CurrentWeaponGroupMap = nil
 local CurrentSpawnToken = 0
 local ReceivedSpawnByToken = {}
@@ -340,6 +346,7 @@ local function HookAvionSpreman()
                 local wrapper = function(planeModel, serverPlaneId, ...)
                     ReceivedSpawnByToken[CurrentSpawnToken] = true
                     CurrentServerPlane = serverPlaneId
+                    CurrentPlaneModel = planeModel
 
                     local effectivePlane = serverPlaneId
                     if Config.UnlockAllEnabled and Config.UseMorphFallback and PendingWantedPlane and AvioniPodaci[PendingWantedPlane] then
@@ -427,6 +434,84 @@ if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" 
 end
 
 -- ============================================================
+-- 4B. NO OVERHEAT & INFINITE AMMO PATCHES (Paljba + NivoiAviona)
+-- ============================================================
+_G.YDX_LA_ORIG = _G.YDX_LA_ORIG or {}
+
+local function RefillAndCoolWeapons()
+    if not PaljbaMod then return end
+    if Config.NoOverheat then
+        PaljbaMod.toplota = 0
+        PaljbaMod.zaglavljen = false
+    end
+    if Config.InfiniteAmmo then
+        if type(PaljbaMod.Dopuni) == "function" then
+            pcall(PaljbaMod.Dopuni)
+        end
+        if CurrentPlaneModel and CurrentPlaneModel.Parent then
+            local oruzjeFolder = CurrentPlaneModel:FindFirstChild("Oruzje")
+            if oruzjeFolder then
+                for _, d in ipairs(oruzjeFolder:GetDescendants()) do
+                    if d:IsA("BasePart") and d.LocalTransparencyModifier > 0 then
+                        d.LocalTransparencyModifier = 0
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function InstallWeaponPatches()
+    if NivoiAviona and type(NivoiAviona.Def) == "function" then
+        local origDef = _G.YDX_LA_ORIG.NivoiDef or NivoiAviona.Def
+        _G.YDX_LA_ORIG.NivoiDef = origDef
+        NivoiAviona.Def = function(...)
+            local def = origDef(...)
+            if type(def) == "table" and Config.NoOverheat then
+                local cloned = table.clone(def)
+                cloned.toplota = 0
+                return cloned
+            end
+            return def
+        end
+    end
+
+    if PaljbaMod then
+        if type(PaljbaMod.Azuriraj) == "function" then
+            local origAzuriraj = _G.YDX_LA_ORIG.PaljbaAzuriraj or PaljbaMod.Azuriraj
+            _G.YDX_LA_ORIG.PaljbaAzuriraj = origAzuriraj
+            PaljbaMod.Azuriraj = function(...)
+                RefillAndCoolWeapons()
+                local r1, r2 = origAzuriraj(...)
+                RefillAndCoolWeapons()
+                return r1, r2
+            end
+        end
+        if type(PaljbaMod.Sekundarno) == "function" then
+            local origSek = _G.YDX_LA_ORIG.PaljbaSekundarno or PaljbaMod.Sekundarno
+            _G.YDX_LA_ORIG.PaljbaSekundarno = origSek
+            PaljbaMod.Sekundarno = function(...)
+                if Config.InfiniteAmmo and type(PaljbaMod.Dopuni) == "function" then
+                    pcall(PaljbaMod.Dopuni)
+                end
+                local res = origSek(...)
+                RefillAndCoolWeapons()
+                return res
+            end
+        end
+        if type(PaljbaMod.Info) == "function" then
+            local origInfo = _G.YDX_LA_ORIG.PaljbaInfo or PaljbaMod.Info
+            _G.YDX_LA_ORIG.PaljbaInfo = origInfo
+            PaljbaMod.Info = function(...)
+                RefillAndCoolWeapons()
+                return origInfo(...)
+            end
+        end
+    end
+end
+InstallWeaponPatches()
+
+-- ============================================================
 -- 5. MODERN PLANE UNLOCKER HUB UI ([RightShift] Open/Close)
 -- ============================================================
 local HudGui = nil
@@ -452,7 +537,7 @@ local function InitPlaneUnlockerHud()
     pill.Name = "StatusPill"
     pill.AnchorPoint = Vector2.new(0.5, 0)
     pill.Position = UDim2.new(0.5, 0, 0, 10)
-    pill.Size = UDim2.fromOffset(470, 26)
+    pill.Size = UDim2.fromOffset(590, 26)
     pill.BackgroundColor3 = Color3.fromRGB(10, 15, 25)
     pill.BackgroundTransparency = 0.12
     pill.BorderSizePixel = 0
@@ -471,7 +556,7 @@ local function InitPlaneUnlockerHud()
     win.Name = "MainWindow"
     win.AnchorPoint = Vector2.new(0.5, 0.5)
     win.Position = UDim2.new(0.5, 0, 0.5, 0)
-    win.Size = UDim2.fromOffset(560, 420)
+    win.Size = UDim2.fromOffset(600, 420)
     win.BackgroundColor3 = Color3.fromRGB(9, 13, 22)
     win.BackgroundTransparency = 0.04
     win.BorderSizePixel = 0
@@ -568,20 +653,31 @@ local function InitPlaneUnlockerHud()
     ctrlBar.Parent = win
 
     local btnUnlock = Instance.new("TextButton")
-    btnUnlock.Size = UDim2.fromOffset(166, 30)
+    btnUnlock.Size = UDim2.fromOffset(136, 30)
     btnUnlock.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
     btnUnlock.BorderSizePixel = 0
     btnUnlock.Font = Enum.Font.GothamBold
-    btnUnlock.TextSize = 11
+    btnUnlock.TextSize = 10
     btnUnlock.TextColor3 = Color3.fromRGB(9, 13, 22)
     btnUnlock.Parent = ctrlBar
     Instance.new("UICorner", btnUnlock).CornerRadius = UDim.new(0, 7)
 
+    local btnInfWeps = Instance.new("TextButton")
+    btnInfWeps.Position = UDim2.fromOffset(142, 0)
+    btnInfWeps.Size = UDim2.fromOffset(178, 30)
+    btnInfWeps.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+    btnInfWeps.BorderSizePixel = 0
+    btnInfWeps.Font = Enum.Font.GothamBold
+    btnInfWeps.TextSize = 10
+    btnInfWeps.TextColor3 = Color3.fromRGB(9, 13, 22)
+    btnInfWeps.Parent = ctrlBar
+    Instance.new("UICorner", btnInfWeps).CornerRadius = UDim.new(0, 7)
+
     local filterBtns = {}
     local filters = {
-        { id = "ALL", label = "ALL (" .. #AllPlaneIds .. ")", x = 176, w = 80 },
-        { id = "LVL", label = "LEVELS", x = 262, w = 78 },
-        { id = "SPEC", label = "SPECIAL", x = 346, w = 82 },
+        { id = "ALL", label = "ALL (" .. #AllPlaneIds .. ")", x = 326, w = 78 },
+        { id = "LVL", label = "LEVELS", x = 410, w = 78 },
+        { id = "SPEC", label = "SPECIAL", x = 494, w = 78 },
     }
     local listFrame -- forward declare
     local planeRows = {}
@@ -750,6 +846,14 @@ local function InitPlaneUnlockerHud()
         if StatusUpdateFn then StatusUpdateFn() end
     end)
 
+    btnInfWeps.MouseButton1Click:Connect(function()
+        local nxt = not (Config.NoOverheat and Config.InfiniteAmmo)
+        Config.NoOverheat = nxt
+        Config.InfiniteAmmo = nxt
+        RefillAndCoolWeapons()
+        if StatusUpdateFn then StatusUpdateFn() end
+    end)
+
     btnLaunch.MouseButton1Click:Connect(function()
         if SelectedPlaneId then
             RequestSpawnPlane(SelectedPlaneId)
@@ -762,9 +866,15 @@ local function InitPlaneUnlockerHud()
         btnUnlock.BackgroundColor3 = Config.UnlockAllEnabled and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(51, 65, 85)
         btnUnlock.TextColor3 = Config.UnlockAllEnabled and Color3.fromRGB(9, 13, 22) or Color3.fromRGB(226, 232, 240)
 
+        local wepCheatOn = Config.NoOverheat and Config.InfiniteAmmo
+        btnInfWeps.Text = "NO HEAT + INF AMMO: " .. (wepCheatOn and "ON" or "OFF")
+        btnInfWeps.BackgroundColor3 = wepCheatOn and Color3.fromRGB(56, 189, 248) or Color3.fromRGB(51, 65, 85)
+        btnInfWeps.TextColor3 = wepCheatOn and Color3.fromRGB(9, 13, 22) or Color3.fromRGB(226, 232, 240)
+
         local activeDisp = CurrentActivePlane or SelectedPlaneId or "None"
-        pill.Text = string.format("LUTA DE ASAS · UNLOCK:%s · TARGET:%s · [R-SHIFT]",
+        pill.Text = string.format("LUTA DE ASAS · UNLOCK:%s · INF-WEP:%s · TARGET:%s · [R-SHIFT]",
             Config.UnlockAllEnabled and "ON" or "OFF",
+            wepCheatOn and "ON" or "OFF",
             tostring(SelectedPlaneId or activeDisp))
         lblSel.Text = string.format("Selected: %s   |   Flying: %s", tostring(SelectedPlaneId or "-"), tostring(CurrentActivePlane or "Hangar"))
 
@@ -812,6 +922,14 @@ _G.YDX_LA_CLEANUP = function()
     pcall(task.cancel, WatchThread)
     if UnhookNamecall then
         UnhookNamecall()
+    end
+    if _G.YDX_LA_ORIG then
+        if NivoiAviona and _G.YDX_LA_ORIG.NivoiDef then NivoiAviona.Def = _G.YDX_LA_ORIG.NivoiDef end
+        if PaljbaMod then
+            if _G.YDX_LA_ORIG.PaljbaAzuriraj then PaljbaMod.Azuriraj = _G.YDX_LA_ORIG.PaljbaAzuriraj end
+            if _G.YDX_LA_ORIG.PaljbaSekundarno then PaljbaMod.Sekundarno = _G.YDX_LA_ORIG.PaljbaSekundarno end
+            if _G.YDX_LA_ORIG.PaljbaInfo then PaljbaMod.Info = _G.YDX_LA_ORIG.PaljbaInfo end
+        end
     end
     for _, c in ipairs(Connections) do
         pcall(function() c:Disconnect() end)
