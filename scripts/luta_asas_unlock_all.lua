@@ -1,0 +1,826 @@
+-- Luta de Asas: Unlock All Aircraft + Fly Any Plane
+-- Unlocks all 44 aircraft in the Hangar UI and lets you spawn & fly ANY locked/special/admin plane
+-- with its real 3D model, flight physics, stats, propellers, camo, and weapons.
+
+if _G.YDX_LA_CLEANUP then
+    pcall(_G.YDX_LA_CLEANUP)
+end
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 15)
+local Moduli = ReplicatedStorage:WaitForChild("Moduli", 15)
+local Dogadjaji = ReplicatedStorage:WaitForChild("Dogadjaji", 15)
+
+local AvioniPodaci = require(Moduli:WaitForChild("AvioniPodaci"))
+local Balans = require(Moduli:WaitForChild("Balans"))
+local Oruzje = require(Moduli:WaitForChild("Oruzje"))
+local Progres = require(Moduli:WaitForChild("Progres"))
+local Kamuflaze = require(Moduli:WaitForChild("Kamuflaze"))
+
+local LetiRemote = Dogadjaji:WaitForChild("Leti")
+local AvionSpremanRemote = Dogadjaji:WaitForChild("AvionSpreman")
+local PregledRemote = Dogadjaji:WaitForChild("Pregled")
+local IspaliRemote = Dogadjaji:WaitForChild("Ispali")
+local PogodakRemote = Dogadjaji:WaitForChild("Pogodak")
+
+local Elise = nil
+local MeniMod = nil
+local HudMod = nil
+pcall(function()
+    local klijent = LocalPlayer:WaitForChild("PlayerScripts", 10):WaitForChild("Klijent", 10)
+    Elise = require(klijent:WaitForChild("Elise", 5))
+    MeniMod = require(klijent:WaitForChild("Meni", 5))
+    HudMod = require(klijent:WaitForChild("HUD", 5))
+end)
+
+-- ============================================================
+-- 1. CATALOG, REAL OWNERSHIP & CAMO STATE
+-- ============================================================
+local Connections = {}
+local Config = {
+    UnlockAllEnabled = true,
+    UseMorphFallback = true,
+}
+
+local AllPlaneIds = {}
+for id, data in pairs(AvioniPodaci) do
+    if type(data) == "table" then
+        table.insert(AllPlaneIds, id)
+    end
+end
+table.sort(AllPlaneIds, function(a, b)
+    local da, db = AvioniPodaci[a], AvioniPodaci[b]
+    local ra = (da and da.Redosled) or 9999
+    local rb = (db and db.Redosled) or 9999
+    if ra ~= rb then
+        return ra < rb
+    end
+    return tostring(a) < tostring(b)
+end)
+
+local RealOwnedMap = {}
+local function RefreshRealOwnedMap()
+    table.clear(RealOwnedMap)
+    local raw = LocalPlayer:GetAttribute("Avioni")
+    if type(raw) == "string" then
+        for token in string.gmatch(raw, "[^,]+") do
+            if AvioniPodaci[token] then
+                RealOwnedMap[token] = true
+            end
+        end
+    end
+end
+RefreshRealOwnedMap()
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("Avioni"):Connect(RefreshRealOwnedMap))
+
+local function IsServerOwnedPlane(planeId)
+    if type(planeId) ~= "string" then return false end
+    if RealOwnedMap[planeId] then return true end
+    local proba = LocalPlayer:GetAttribute("Proba")
+    local probaSek = LocalPlayer:GetAttribute("ProbaSek") or 0
+    if type(proba) == "string" and proba == planeId and probaSek > 0 then
+        return true
+    end
+    return false
+end
+
+local function GetBestOwnedFallbackPlane()
+    local bestId = nil
+    local bestScore = -1
+    for id in pairs(RealOwnedMap) do
+        local info = AvioniPodaci[id]
+        local score = (info and ((info.Specijal or 0) > 0 and 100 or (info.Nivo or 1))) or 1
+        if score > bestScore then
+            bestScore = score
+            bestId = id
+        end
+    end
+    return bestId or "Lvl01_Vrabac"
+end
+
+local function GetSelectedCamoForPlane(planeId)
+    local raw = LocalPlayer:GetAttribute("KamoIzbor")
+    if type(raw) == "string" and #raw > 2 then
+        local ok, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
+        if ok and type(decoded) == "table" and type(decoded[planeId]) == "string" then
+            return decoded[planeId]
+        end
+    end
+    return nil
+end
+
+-- ============================================================
+-- 2. CLIENT HANGAR UNLOCK (StudioSve + Attribute Guard)
+-- ============================================================
+local SyncingStudio = false
+local function SyncHangarUnlock()
+    if SyncingStudio then return end
+    SyncingStudio = true
+    pcall(function()
+        local desired = Config.UnlockAllEnabled and true or nil
+        if LocalPlayer:GetAttribute("StudioSve") ~= desired then
+            LocalPlayer:SetAttribute("StudioSve", desired)
+        end
+    end)
+    SyncingStudio = false
+end
+
+table.insert(Connections, LocalPlayer:GetAttributeChangedSignal("StudioSve"):Connect(function()
+    if SyncingStudio or not Config.UnlockAllEnabled then return end
+    if LocalPlayer:GetAttribute("StudioSve") ~= true then
+        task.defer(SyncHangarUnlock)
+    end
+end))
+SyncHangarUnlock()
+
+-- ============================================================
+-- 3. MODEL CACHE (Dogadjaji.Pregled) & LIVE PLANE MORPH
+-- ============================================================
+local PreviewFetchPending = {}
+local function EnsurePlanePreviewModel(planeId, timeoutSec)
+    if type(planeId) ~= "string" or not AvioniPodaci[planeId] then return nil end
+    local pregledi = PlayerGui and PlayerGui:FindFirstChild("Pregledi")
+    local existing = pregledi and pregledi:FindFirstChild(planeId)
+    if existing then return existing end
+
+    if not PreviewFetchPending[planeId] then
+        PreviewFetchPending[planeId] = true
+        pcall(function()
+            PregledRemote:FireServer(planeId)
+        end)
+        task.delay(3, function()
+            PreviewFetchPending[planeId] = nil
+        end)
+    end
+
+    local waitMax = tonumber(timeoutSec) or 0
+    if waitMax <= 0 then return nil end
+    local deadline = os.clock() + waitMax
+    while os.clock() < deadline do
+        pregledi = PlayerGui and PlayerGui:FindFirstChild("Pregledi")
+        local found = pregledi and pregledi:FindFirstChild(planeId)
+        if found then
+            PreviewFetchPending[planeId] = nil
+            return found
+        end
+        task.wait(0.05)
+    end
+    return nil
+end
+
+local function HideOriginalVisuals(planeModel, koren)
+    for _, desc in ipairs(planeModel:GetDescendants()) do
+        if desc:GetAttribute("YDX_MorphVisual") ~= true then
+            if desc:IsA("BasePart") then
+                if desc ~= koren then
+                    pcall(function()
+                        desc.Transparency = 1
+                        desc.LocalTransparencyModifier = 1
+                        desc.CastShadow = false
+                    end)
+                end
+            elseif desc:IsA("Decal") or desc:IsA("Texture") then
+                pcall(function()
+                    desc.Transparency = 1
+                end)
+            end
+        end
+    end
+end
+
+local function BuildWeaponGroupFallback(serverPlaneId, targetPlaneId)
+    local srvData = AvioniPodaci[serverPlaneId]
+    local srvWeapons = (srvData and srvData.Oruzje) or {}
+    local srvBySlot = { {}, {}, {} }
+
+    local okS, srvSlots = pcall(Oruzje.Naoruzanje, serverPlaneId)
+    if okS and type(srvSlots) == "table" then
+        for sIdx = 1, 3 do
+            for _, wEntry in ipairs(srvSlots[sIdx] or {}) do
+                table.insert(srvBySlot[sIdx], wEntry.grupa)
+            end
+        end
+    end
+
+    local map = {}
+    local okT, tgtSlots = pcall(Oruzje.Naoruzanje, targetPlaneId)
+    if okT and type(tgtSlots) == "table" then
+        for sIdx = 1, 3 do
+            local fallbackPool = (#srvBySlot[sIdx] > 0) and srvBySlot[sIdx] or srvBySlot[1]
+            local poolLen = #fallbackPool
+            for j, wEntry in ipairs(tgtSlots[sIdx] or {}) do
+                if srvWeapons[wEntry.grupa] then
+                    map[wEntry.grupa] = wEntry.grupa
+                elseif poolLen > 0 then
+                    map[wEntry.grupa] = fallbackPool[((j - 1) % poolLen) + 1]
+                end
+            end
+        end
+    end
+    return map
+end
+
+local function MorphPlaneModel(planeModel, serverPlaneId, targetPlaneId)
+    local koren = planeModel.PrimaryPart or planeModel:WaitForChild("Koren", 5)
+    if not koren or not AvioniPodaci[targetPlaneId] then return false end
+
+    local template = EnsurePlanePreviewModel(targetPlaneId, 1.5)
+    if not template then
+        -- Still override model attribute so stats, physics & HUD use unlocked plane even if 3D template timed out
+        planeModel:SetAttribute("Model", targetPlaneId)
+        return true
+    end
+
+    for _, oldChild in ipairs(planeModel:GetChildren()) do
+        if oldChild:GetAttribute("YDX_MorphRoot") == true then
+            pcall(function() oldChild:Destroy() end)
+        end
+    end
+
+    HideOriginalVisuals(planeModel, koren)
+
+    local clone = template:Clone()
+    clone.Name = "YDX_MorphModel"
+    clone:SetAttribute("YDX_MorphRoot", true)
+
+    -- Strip scripts or physics constraints from preview clone
+    for _, desc in ipairs(clone:GetDescendants()) do
+        desc:SetAttribute("YDX_MorphVisual", true)
+        if desc:IsA("Script") or desc:IsA("LocalScript") or desc:IsA("ModuleScript")
+            or desc:IsA("LinearVelocity") or desc:IsA("AlignOrientation")
+            or desc:IsA("BodyMover") or desc:IsA("VectorForce") or desc:IsA("Humanoid") then
+            pcall(function() desc:Destroy() end)
+        end
+    end
+
+    local camoId = GetSelectedCamoForPlane(targetPlaneId)
+    if camoId and Kamuflaze and type(Kamuflaze.Primeni) == "function" then
+        pcall(Kamuflaze.Primeni, clone, camoId)
+    end
+
+    -- Align clone root accurately to server Koren
+    local srcPivot = (clone.PrimaryPart and clone.PrimaryPart.CFrame) or clone:GetPivot()
+    local curPivot = clone:GetPivot()
+    clone:PivotTo(koren.CFrame * srcPivot:ToObjectSpace(curPivot))
+
+    -- Preserve Motor6D propeller parts (Part1 of ElisaMotor) so propellers keep spinning!
+    local motorDriven = {}
+    for _, desc in ipairs(clone:GetDescendants()) do
+        if desc:IsA("Motor6D") and desc.Part1 then
+            motorDriven[desc.Part1] = true
+        end
+    end
+
+    for _, desc in ipairs(clone:GetDescendants()) do
+        if desc:IsA("BasePart") then
+            desc.Anchored = false
+            desc.CanCollide = false
+            desc.CanQuery = false
+            desc.CanTouch = false
+            desc.Massless = true
+            if desc.Name == "Koren" or desc == clone.PrimaryPart then
+                desc.Transparency = 1
+            end
+            if not motorDriven[desc] then
+                local wc = Instance.new("WeldConstraint")
+                wc.Part0 = koren
+                wc.Part1 = desc
+                wc.Parent = desc
+            end
+        end
+    end
+
+    clone.Parent = planeModel
+    planeModel:SetAttribute("Model", targetPlaneId)
+    if Elise and type(Elise.Osvezi) == "function" then
+        pcall(Elise.Osvezi, planeModel)
+    end
+    return true
+end
+
+-- ============================================================
+-- 4. SPAWN & REMOTE INTERCEPTORS (Leti + AvionSpreman + Weapon Map)
+-- ============================================================
+local PendingWantedPlane = nil
+local CurrentServerPlane = nil
+local CurrentActivePlane = nil
+local CurrentWeaponGroupMap = nil
+local CurrentSpawnToken = 0
+local ReceivedSpawnByToken = {}
+local StatusUpdateFn = nil
+
+local function RequestSpawnPlane(planeId)
+    if type(planeId) ~= "string" or not AvioniPodaci[planeId] then return end
+    PendingWantedPlane = planeId
+    if Config.UnlockAllEnabled and not IsServerOwnedPlane(planeId) then
+        task.spawn(EnsurePlanePreviewModel, planeId, 2.0)
+    end
+    LetiRemote:FireServer(planeId)
+end
+
+-- Hook AvionSpreman.OnClientEvent cleanly via getconnections
+_G.YDX_LA_WRAPPED_CONNS = _G.YDX_LA_WRAPPED_CONNS or setmetatable({}, { __mode = "k" })
+local WrappedConns = _G.YDX_LA_WRAPPED_CONNS
+
+local function HookAvionSpreman()
+    if type(getconnections) ~= "function" then return end
+    for _, conn in ipairs(getconnections(AvionSpremanRemote.OnClientEvent)) do
+        local fn = conn.Function
+        if fn and not WrappedConns[fn] and conn.Enabled ~= false then
+            WrappedConns[fn] = true
+            pcall(function()
+                conn:Disable()
+                local wrapper = function(planeModel, serverPlaneId, ...)
+                    ReceivedSpawnByToken[CurrentSpawnToken] = true
+                    CurrentServerPlane = serverPlaneId
+
+                    local effectivePlane = serverPlaneId
+                    if Config.UnlockAllEnabled and Config.UseMorphFallback and PendingWantedPlane and AvioniPodaci[PendingWantedPlane] then
+                        if PendingWantedPlane ~= serverPlaneId then
+                            effectivePlane = PendingWantedPlane
+                            CurrentWeaponGroupMap = BuildWeaponGroupFallback(serverPlaneId, effectivePlane)
+                            pcall(MorphPlaneModel, planeModel, serverPlaneId, effectivePlane)
+                        else
+                            CurrentWeaponGroupMap = nil
+                        end
+                    else
+                        CurrentWeaponGroupMap = nil
+                    end
+                    CurrentActivePlane = effectivePlane
+                    if StatusUpdateFn then task.defer(StatusUpdateFn) end
+                    return fn(planeModel, effectivePlane, ...)
+                end
+                WrappedConns[wrapper] = true
+                local newConn = AvionSpremanRemote.OnClientEvent:Connect(wrapper)
+                if newConn then
+                    for _, c2 in ipairs(getconnections(AvionSpremanRemote.OnClientEvent)) do
+                        if c2.Function and c2.Enabled ~= false then
+                            WrappedConns[c2.Function] = true
+                        end
+                    end
+                end
+            end)
+        end
+    end
+end
+HookAvionSpreman()
+
+-- Guard Meni preview/selection & Leti remote cleanly
+local UnhookNamecall = nil
+if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+    local oldNamecall
+    local bypassing = false
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        if bypassing or not Config.UnlockAllEnabled then
+            return oldNamecall(self, ...)
+        end
+        local method = getnamecallmethod()
+        if method == "FireServer" then
+            if self == LetiRemote then
+                local wanted = ...
+                if type(wanted) == "string" and AvioniPodaci[wanted] then
+                    PendingWantedPlane = wanted
+                    CurrentSpawnToken = CurrentSpawnToken + 1
+                    local tok = CurrentSpawnToken
+                    ReceivedSpawnByToken[tok] = nil
+
+                    if not IsServerOwnedPlane(wanted) and Config.UseMorphFallback then
+                        task.spawn(EnsurePlanePreviewModel, wanted, 2.0)
+                        local fallback = GetBestOwnedFallbackPlane()
+                        task.delay(0.45, function()
+                            if CurrentSpawnToken == tok and not ReceivedSpawnByToken[tok] and Config.UnlockAllEnabled then
+                                bypassing = true
+                                pcall(function()
+                                    LetiRemote:FireServer(fallback)
+                                end)
+                                bypassing = false
+                            end
+                        end)
+                    end
+                end
+            elseif self == IspaliRemote and CurrentWeaponGroupMap then
+                local grupa, a2, a3, a4, a5 = ...
+                local mapped = CurrentWeaponGroupMap[grupa]
+                if mapped and mapped ~= grupa then
+                    return oldNamecall(self, mapped, a2, a3, a4, a5)
+                end
+            elseif self == PogodakRemote and CurrentWeaponGroupMap then
+                local target, part, hitPos, grupa = ...
+                local mapped = CurrentWeaponGroupMap[grupa]
+                if mapped and mapped ~= grupa then
+                    return oldNamecall(self, target, part, hitPos, mapped)
+                end
+            end
+        end
+        return oldNamecall(self, ...)
+    end)
+    UnhookNamecall = function()
+        pcall(hookmetamethod, game, "__namecall", oldNamecall)
+    end
+end
+
+-- ============================================================
+-- 5. MODERN PLANE UNLOCKER HUB UI ([RightShift] Open/Close)
+-- ============================================================
+local HudGui = nil
+local MenuVisible = false
+local SelectedPlaneId = PendingWantedPlane or LocalPlayer:GetAttribute("Izabran") or AllPlaneIds[#AllPlaneIds]
+local ActiveFilter = "ALL"
+
+local function InitPlaneUnlockerHud()
+    if not PlayerGui then return end
+    local old = PlayerGui:FindFirstChild("YDX_LutaAsas_Hub")
+    if old then old:Destroy() end
+
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "YDX_LutaAsas_Hub"
+    sg.ResetOnSpawn = false
+    sg.IgnoreGuiInset = true
+    sg.DisplayOrder = 998
+    sg.Parent = PlayerGui
+    HudGui = sg
+
+    -- Top Status Pill
+    local pill = Instance.new("TextButton")
+    pill.Name = "StatusPill"
+    pill.AnchorPoint = Vector2.new(0.5, 0)
+    pill.Position = UDim2.new(0.5, 0, 0, 10)
+    pill.Size = UDim2.fromOffset(470, 26)
+    pill.BackgroundColor3 = Color3.fromRGB(10, 15, 25)
+    pill.BackgroundTransparency = 0.12
+    pill.BorderSizePixel = 0
+    pill.AutoButtonColor = false
+    pill.Font = Enum.Font.GothamBold
+    pill.TextSize = 11
+    pill.TextColor3 = Color3.fromRGB(226, 232, 240)
+    pill.Parent = sg
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 8)
+    local ps = Instance.new("UIStroke", pill)
+    ps.Thickness = 1.1
+    ps.Color = Color3.fromRGB(56, 189, 248)
+
+    -- Main Window
+    local win = Instance.new("Frame")
+    win.Name = "MainWindow"
+    win.AnchorPoint = Vector2.new(0.5, 0.5)
+    win.Position = UDim2.new(0.5, 0, 0.5, 0)
+    win.Size = UDim2.fromOffset(560, 420)
+    win.BackgroundColor3 = Color3.fromRGB(9, 13, 22)
+    win.BackgroundTransparency = 0.04
+    win.BorderSizePixel = 0
+    win.Active = true
+    win.ClipsDescendants = true
+    win.Visible = MenuVisible
+    win.Parent = sg
+    Instance.new("UICorner", win).CornerRadius = UDim.new(0, 12)
+    local ws = Instance.new("UIStroke", win)
+    ws.Thickness = 1.4
+    ws.Color = Color3.fromRGB(56, 189, 248)
+
+    local modalBtn = Instance.new("TextButton")
+    modalBtn.Size = UDim2.fromScale(1, 1)
+    modalBtn.BackgroundTransparency = 1
+    modalBtn.Text = ""
+    modalBtn.AutoButtonColor = false
+    modalBtn.Modal = true
+    modalBtn.ZIndex = 0
+    modalBtn.Parent = win
+
+    -- Draggable Header
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 48)
+    header.BackgroundColor3 = Color3.fromRGB(13, 19, 32)
+    header.BorderSizePixel = 0
+    header.Active = true
+    header.Parent = win
+
+    local title = Instance.new("TextLabel")
+    title.Position = UDim2.fromOffset(16, 7)
+    title.Size = UDim2.fromOffset(300, 18)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBlack
+    title.TextSize = 14
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.TextColor3 = Color3.fromRGB(248, 250, 252)
+    title.Text = "LUTA DE ASAS · PLANE UNLOCKER"
+    title.Parent = header
+
+    local sub = Instance.new("TextLabel")
+    sub.Position = UDim2.fromOffset(16, 26)
+    sub.Size = UDim2.fromOffset(360, 14)
+    sub.BackgroundTransparency = 1
+    sub.Font = Enum.Font.Gotham
+    sub.TextSize = 10
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.TextColor3 = Color3.fromRGB(148, 163, 184)
+    sub.Text = "All 44 aircraft unlocked in Hangar · Server Fallback + 3D/Stats Morph"
+    sub.Parent = header
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+    closeBtn.Position = UDim2.new(1, -14, 0.5, 0)
+    closeBtn.Size = UDim2.fromOffset(24, 24)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+    closeBtn.BorderSizePixel = 0
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 13
+    closeBtn.TextColor3 = Color3.fromRGB(226, 232, 240)
+    closeBtn.Text = "×"
+    closeBtn.Parent = header
+    Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+    closeBtn.MouseButton1Click:Connect(function()
+        MenuVisible = false
+        win.Visible = false
+    end)
+
+    local dragging, dragMouse, dragPos = false, nil, nil
+    header.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragMouse = inp.Position
+            dragPos = win.Position
+        end
+    end)
+    table.insert(Connections, UserInputService.InputChanged:Connect(function(inp)
+        if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement and dragMouse and dragPos then
+            local d = inp.Position - dragMouse
+            win.Position = UDim2.new(dragPos.X.Scale, dragPos.X.Offset + d.X, dragPos.Y.Scale, dragPos.Y.Offset + d.Y)
+        end
+    end))
+    table.insert(Connections, UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end))
+
+    -- Top Control Bar (Unlock Toggle + Filter Chips)
+    local ctrlBar = Instance.new("Frame")
+    ctrlBar.Position = UDim2.fromOffset(14, 56)
+    ctrlBar.Size = UDim2.new(1, -28, 0, 32)
+    ctrlBar.BackgroundTransparency = 1
+    ctrlBar.Parent = win
+
+    local btnUnlock = Instance.new("TextButton")
+    btnUnlock.Size = UDim2.fromOffset(166, 30)
+    btnUnlock.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
+    btnUnlock.BorderSizePixel = 0
+    btnUnlock.Font = Enum.Font.GothamBold
+    btnUnlock.TextSize = 11
+    btnUnlock.TextColor3 = Color3.fromRGB(9, 13, 22)
+    btnUnlock.Parent = ctrlBar
+    Instance.new("UICorner", btnUnlock).CornerRadius = UDim.new(0, 7)
+
+    local filterBtns = {}
+    local filters = {
+        { id = "ALL", label = "ALL (" .. #AllPlaneIds .. ")", x = 176, w = 80 },
+        { id = "LVL", label = "LEVELS", x = 262, w = 78 },
+        { id = "SPEC", label = "SPECIAL", x = 346, w = 82 },
+    }
+    local listFrame -- forward declare
+    local planeRows = {}
+
+    local function RebuildListVisibility()
+        for _, item in ipairs(planeRows) do
+            local show = (ActiveFilter == "ALL")
+                or (ActiveFilter == "LVL" and not item.isSpec)
+                or (ActiveFilter == "SPEC" and item.isSpec)
+            item.row.Visible = show
+        end
+        for _, f in ipairs(filters) do
+            local b = filterBtns[f.id]
+            local active = (ActiveFilter == f.id)
+            b.BackgroundColor3 = active and Color3.fromRGB(56, 189, 248) or Color3.fromRGB(22, 30, 46)
+            b.TextColor3 = active and Color3.fromRGB(9, 13, 22) or Color3.fromRGB(148, 163, 184)
+        end
+    end
+
+    for _, f in ipairs(filters) do
+        local fb = Instance.new("TextButton")
+        fb.Position = UDim2.fromOffset(f.x, 0)
+        fb.Size = UDim2.fromOffset(f.w, 30)
+        fb.BorderSizePixel = 0
+        fb.Font = Enum.Font.GothamBold
+        fb.TextSize = 10
+        fb.Text = f.label
+        fb.Parent = ctrlBar
+        Instance.new("UICorner", fb).CornerRadius = UDim.new(0, 7)
+        filterBtns[f.id] = fb
+        fb.MouseButton1Click:Connect(function()
+            ActiveFilter = f.id
+            RebuildListVisibility()
+        end)
+    end
+
+    -- Plane Scroll List
+    listFrame = Instance.new("ScrollingFrame")
+    listFrame.Position = UDim2.fromOffset(14, 96)
+    listFrame.Size = UDim2.new(1, -28, 1, -160)
+    listFrame.BackgroundColor3 = Color3.fromRGB(12, 17, 29)
+    listFrame.BorderSizePixel = 0
+    listFrame.ScrollBarThickness = 4
+    listFrame.ScrollBarImageColor3 = Color3.fromRGB(56, 189, 248)
+    listFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    listFrame.CanvasSize = UDim2.fromOffset(0, 0)
+    listFrame.Parent = win
+    Instance.new("UICorner", listFrame).CornerRadius = UDim.new(0, 9)
+    local lPad = Instance.new("UIPadding", listFrame)
+    lPad.PaddingTop = UDim.new(0, 8)
+    lPad.PaddingBottom = UDim.new(0, 8)
+    lPad.PaddingLeft = UDim.new(0, 8)
+    lPad.PaddingRight = UDim.new(0, 8)
+    local lLayout = Instance.new("UIListLayout", listFrame)
+    lLayout.Padding = UDim.new(0, 6)
+    lLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    for idx, planeId in ipairs(AllPlaneIds) do
+        local info = AvioniPodaci[planeId]
+        local bInfo = Balans[planeId]
+        local isSpec = (info and info.Specijal or 0) > 0
+        local dispName = Progres and type(Progres.Naziv) == "function" and Progres.Naziv(planeId) or (info and info.Ime or planeId)
+        local tierTag = isSpec and ("SPEC " .. tostring(info.Specijal)) or ("LVL " .. tostring(info and info.Nivo or 1))
+        local spdKmh = bInfo and bInfo.vMax and math.floor(bInfo.vMax * 3.6 + 0.5) or 0
+        local owned = IsServerOwnedPlane(planeId)
+
+        local row = Instance.new("TextButton")
+        row.LayoutOrder = idx
+        row.Size = UDim2.new(1, -6, 0, 38)
+        row.BackgroundColor3 = Color3.fromRGB(18, 25, 40)
+        row.BorderSizePixel = 0
+        row.AutoButtonColor = false
+        row.Text = ""
+        row.Parent = listFrame
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+        local rs = Instance.new("UIStroke", row)
+        rs.Thickness = 1
+        rs.Color = Color3.fromRGB(30, 41, 59)
+
+        local rTitle = Instance.new("TextLabel")
+        rTitle.Position = UDim2.fromOffset(10, 4)
+        rTitle.Size = UDim2.fromOffset(270, 16)
+        rTitle.BackgroundTransparency = 1
+        rTitle.Font = Enum.Font.GothamBold
+        rTitle.TextSize = 12
+        rTitle.TextXAlignment = Enum.TextXAlignment.Left
+        rTitle.TextColor3 = isSpec and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(241, 245, 249)
+        rTitle.Text = string.format("[%s] %s", tierTag, string.upper(tostring(dispName)))
+        rTitle.Parent = row
+
+        local rMeta = Instance.new("TextLabel")
+        rMeta.Position = UDim2.fromOffset(10, 20)
+        rMeta.Size = UDim2.fromOffset(290, 14)
+        rMeta.BackgroundTransparency = 1
+        rMeta.Font = Enum.Font.Gotham
+        rMeta.TextSize = 10
+        rMeta.TextXAlignment = Enum.TextXAlignment.Left
+        rMeta.TextColor3 = Color3.fromRGB(148, 163, 184)
+        rMeta.Text = string.format("%s · %d km/h · %s", planeId, spdKmh, owned and "Owned" or "Unlocked via Morph")
+        rMeta.Parent = row
+
+        local flyBtn = Instance.new("TextButton")
+        flyBtn.AnchorPoint = Vector2.new(1, 0.5)
+        flyBtn.Position = UDim2.new(1, -8, 0.5, 0)
+        flyBtn.Size = UDim2.fromOffset(74, 24)
+        flyBtn.BackgroundColor3 = Color3.fromRGB(225, 29, 72)
+        flyBtn.BorderSizePixel = 0
+        flyBtn.Font = Enum.Font.GothamBold
+        flyBtn.TextSize = 10
+        flyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        flyBtn.Text = "FLY"
+        flyBtn.Parent = row
+        Instance.new("UICorner", flyBtn).CornerRadius = UDim.new(0, 6)
+
+        row.MouseButton1Click:Connect(function()
+            SelectedPlaneId = planeId
+            PendingWantedPlane = planeId
+            task.spawn(EnsurePlanePreviewModel, planeId, 1.5)
+            if StatusUpdateFn then StatusUpdateFn() end
+        end)
+
+        flyBtn.MouseButton1Click:Connect(function()
+            SelectedPlaneId = planeId
+            RequestSpawnPlane(planeId)
+            if StatusUpdateFn then StatusUpdateFn() end
+        end)
+
+        table.insert(planeRows, { id = planeId, isSpec = isSpec, row = row, stroke = rs, meta = rMeta })
+    end
+
+    -- Bottom Action Bar
+    local bottomBar = Instance.new("Frame")
+    bottomBar.Position = UDim2.new(0, 14, 1, -54)
+    bottomBar.Size = UDim2.new(1, -28, 0, 42)
+    bottomBar.BackgroundColor3 = Color3.fromRGB(13, 19, 32)
+    bottomBar.BorderSizePixel = 0
+    bottomBar.Parent = win
+    Instance.new("UICorner", bottomBar).CornerRadius = UDim.new(0, 8)
+
+    local lblSel = Instance.new("TextLabel")
+    lblSel.Position = UDim2.fromOffset(12, 4)
+    lblSel.Size = UDim2.new(1, -170, 0, 34)
+    lblSel.BackgroundTransparency = 1
+    lblSel.Font = Enum.Font.GothamBold
+    lblSel.TextSize = 11
+    lblSel.TextXAlignment = Enum.TextXAlignment.Left
+    lblSel.TextColor3 = Color3.fromRGB(226, 232, 240)
+    lblSel.Parent = bottomBar
+
+    local btnLaunch = Instance.new("TextButton")
+    btnLaunch.AnchorPoint = Vector2.new(1, 0.5)
+    btnLaunch.Position = UDim2.new(1, -8, 0.5, 0)
+    btnLaunch.Size = UDim2.fromOffset(145, 28)
+    btnLaunch.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
+    btnLaunch.BorderSizePixel = 0
+    btnLaunch.Font = Enum.Font.GothamBlack
+    btnLaunch.TextSize = 11
+    btnLaunch.TextColor3 = Color3.fromRGB(9, 13, 22)
+    btnLaunch.Text = "FLY SELECTED"
+    btnLaunch.Parent = bottomBar
+    Instance.new("UICorner", btnLaunch).CornerRadius = UDim.new(0, 7)
+
+    btnUnlock.MouseButton1Click:Connect(function()
+        Config.UnlockAllEnabled = not Config.UnlockAllEnabled
+        SyncHangarUnlock()
+        if StatusUpdateFn then StatusUpdateFn() end
+    end)
+
+    btnLaunch.MouseButton1Click:Connect(function()
+        if SelectedPlaneId then
+            RequestSpawnPlane(SelectedPlaneId)
+            if StatusUpdateFn then StatusUpdateFn() end
+        end
+    end)
+
+    StatusUpdateFn = function()
+        btnUnlock.Text = "UNLOCK ALL: " .. (Config.UnlockAllEnabled and "ON" or "OFF")
+        btnUnlock.BackgroundColor3 = Config.UnlockAllEnabled and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(51, 65, 85)
+        btnUnlock.TextColor3 = Config.UnlockAllEnabled and Color3.fromRGB(9, 13, 22) or Color3.fromRGB(226, 232, 240)
+
+        local activeDisp = CurrentActivePlane or SelectedPlaneId or "None"
+        pill.Text = string.format("LUTA DE ASAS · UNLOCK:%s · TARGET:%s · [R-SHIFT]",
+            Config.UnlockAllEnabled and "ON" or "OFF",
+            tostring(SelectedPlaneId or activeDisp))
+        lblSel.Text = string.format("Selected: %s   |   Flying: %s", tostring(SelectedPlaneId or "-"), tostring(CurrentActivePlane or "Hangar"))
+
+        for _, item in ipairs(planeRows) do
+            local sel = (item.id == SelectedPlaneId)
+            item.stroke.Color = sel and Color3.fromRGB(56, 189, 248) or Color3.fromRGB(30, 41, 59)
+            item.stroke.Thickness = sel and 1.6 or 1
+        end
+    end
+
+    pill.MouseButton1Click:Connect(function()
+        MenuVisible = not MenuVisible
+        win.Visible = MenuVisible
+    end)
+
+    RebuildListVisibility()
+    StatusUpdateFn()
+end
+
+InitPlaneUnlockerHud()
+
+table.insert(Connections, UserInputService.InputBegan:Connect(function(input)
+    if UserInputService:GetFocusedTextBox() then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.RightShift then
+        MenuVisible = not MenuVisible
+        if HudGui then
+            local win = HudGui:FindFirstChild("MainWindow")
+            if win then win.Visible = MenuVisible end
+        end
+    end
+end))
+
+-- Keep AvionSpreman hooks attached
+local WatchThread = task.spawn(function()
+    while true do
+        task.wait(2.0)
+        HookAvionSpreman()
+        if Config.UnlockAllEnabled then
+            SyncHangarUnlock()
+        end
+    end
+end)
+
+_G.YDX_LA_CLEANUP = function()
+    pcall(task.cancel, WatchThread)
+    if UnhookNamecall then
+        UnhookNamecall()
+    end
+    for _, c in ipairs(Connections) do
+        pcall(function() c:Disconnect() end)
+    end
+    table.clear(Connections)
+    if HudGui then
+        pcall(function() HudGui:Destroy() end)
+        HudGui = nil
+    end
+end
+
+print("[LUTA DE ASAS] Unlock All 44 Aircraft + Flight Morph Loaded! Press [RightShift] for Plane Hub.")
