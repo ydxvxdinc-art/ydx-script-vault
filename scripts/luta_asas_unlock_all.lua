@@ -649,26 +649,28 @@ do
         return nil
     end
 
-    local function GetPrimaryProjSpeed()
-        local planeId = CurrentActivePlane or LocalPlayer:GetAttribute("Izabran") or LocalPlayer:GetAttribute("Avion")
+    local function GetPrimaryProjSpeed(myModel)
+        local planeId = CurrentActivePlane or (myModel and myModel:GetAttribute("Model")) or LocalPlayer:GetAttribute("Izabran")
         if planeId and Oruzje and type(Oruzje.Naoruzanje) == "function" then
-            local ok, defs = pcall(Oruzje.Naoruzanje, planeId)
-            if ok and type(defs) == "table" then
-                local primary = defs[1]
-                if not primary then
-                    for _, d in pairs(defs) do
-                        if type(d) == "table" and d.brzina then
-                            primary = d
-                            break
+            local ok, slots = pcall(Oruzje.Naoruzanje, planeId)
+            if ok and type(slots) == "table" and type(slots[1]) == "table" then
+                local bestDps, bestDef = -1, nil
+                for _, w in ipairs(slots[1]) do
+                    if type(w) == "table" and type(w.def) == "table" then
+                        local d = w.def
+                        local dps = (tonumber(d.dps) or ((tonumber(d.steta) or 0) * (tonumber(d.kadenca) or 1))) * (w.zad and 0.25 or 1)
+                        if dps > bestDps then
+                            bestDps = dps
+                            bestDef = d
                         end
                     end
                 end
-                if type(primary) == "table" then
-                    if primary.vrsta == "zrak" or primary.vrsta == "kontinualni" then
+                if bestDef then
+                    if bestDef.vrsta == "zrak" or bestDef.vrsta == "kontinualni" then
                         return 1000000
                     end
-                    if tonumber(primary.brzina) and tonumber(primary.brzina) > 0 then
-                        return tonumber(primary.brzina)
+                    if tonumber(bestDef.brzina) and tonumber(bestDef.brzina) > 0 then
+                        return tonumber(bestDef.brzina)
                     end
                 end
             end
@@ -688,6 +690,9 @@ do
     end
 
     local function PickBestEnemy(myModel, myPos, aimDir)
+        if PaljbaMod and type(PaljbaMod.cilj) == "table" and IsEnemyPlaneValid(PaljbaMod.cilj.model, myModel, myPos) then
+            return PaljbaMod.cilj.model
+        end
         local folder = workspace:FindFirstChild("Avioni")
         if not folder then return nil end
         local bestInCone, bestConeScore = nil, math.huge
@@ -763,22 +768,38 @@ do
         end
 
         AimCtrl.LockedTarget = target
-        AimCtrl.TargetName = target:GetAttribute("Naziv") or target.Name
+        AimCtrl.TargetName = target:GetAttribute("Pilot") or target:GetAttribute("Naziv") or target.Name
         AimCtrl.TargetDist = math.floor((target.PrimaryPart.Position - myPos).Magnitude + 0.5)
 
-        local projSpeed = GetPrimaryProjSpeed()
-        local leadPos = ComputeLeadPosition(myPos, myVel, target.PrimaryPart, projSpeed)
+        local projSpeed = GetPrimaryProjSpeed(myModel)
+        local leadPos
+        if PaljbaMod and type(PaljbaMod.cilj) == "table" and PaljbaMod.cilj.model == target and typeof(PaljbaMod.cilj.tacka) == "Vector3" then
+            leadPos = PaljbaMod.cilj.tacka
+        else
+            leadPos = ComputeLeadPosition(myPos, myVel, target.PrimaryPart, projSpeed)
+        end
         AimCtrl.CurrentLeadPos = leadPos
 
         local toLead = leadPos - myPos
         if toLead.Magnitude < 1e-3 then
             return nil
         end
-        local desiredDir = toLead.Unit
+        local aimDirToLead = toLead.Unit
+        local desiredDir = aimDirToLead
+
+        -- Feedforward to pull the aircraft's physical gun nose (LookVector) onto leadPos without lag
+        local myLook = myRoot.CFrame.LookVector
+        local noseDot = math.clamp(myLook:Dot(aimDirToLead), -1, 1)
+        if noseDot > 0.85 and noseDot < 0.9995 then
+            local comp = aimDirToLead + (aimDirToLead - myLook) * 0.45
+            if comp.Magnitude > 1e-4 then
+                desiredDir = comp.Unit
+            end
+        end
 
         if PaljbaMod then
             PaljbaMod.magnet = 1
-            PaljbaMod.asistMnozilac = 1.5
+            PaljbaMod.asistMnozilac = 1.65
         end
 
         local smooth = math.clamp(tonumber(Config.AimSmooth) or 0, 0, 95)
