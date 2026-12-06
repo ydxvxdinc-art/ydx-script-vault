@@ -22,9 +22,16 @@ local SCRIPTS_BY_ID = {
     ["volleyball-unlock"] = "scripts/volleyball_unlock_all.lua",
     ["sidespin-unlock"]   = "scripts/sidespin_unlock_all.lua",
     ["towers-unlock"]     = "scripts/towers_unlock_all.lua",
-    ["pingapong-unlock"]  = "scripts/pingapong_unlock_all.lua",
-    ["kart-autodrive"]    = "scripts/kart_autodrive.lua",
-    ["country-highlight"] = "scripts/country_highlight.lua",
+    ["pingapong-unlock"]         = "scripts/pingapong_unlock_all.lua",
+    ["kart-autodrive"]           = "scripts/kart_autodrive.lua",
+    ["country-highlight"]        = "scripts/country_highlight.lua",
+    ["bladeball-unlock"]         = "scripts/bladeball_unlock_all.lua",
+    ["flick-shot"]               = "scripts/flick_shot.lua",
+    ["volleyball-hitbox"]        = "scripts/volleyball_hitbox.lua",
+    ["fearless-contract-unlock"] = "scripts/fearless_contract_unlock_all.lua",
+    ["luta-asas-unlock"]         = "scripts/luta_asas_unlock_all.lua",
+    ["keis-monkey-stamina"]      = "scripts/keis_monkey_infinite_stamina.lua",
+    ["bmx-life-unlock"]          = "scripts/bmx_life_unlock_all.lua",
 }
 
 local PLACE_TO_SCRIPT = {
@@ -87,6 +94,7 @@ local PLACE_TO_SCRIPT = {
 
     -- Towers of Fortune
     [108114331578868] = "towers-unlock",     -- Towers of Fortune
+    [119289148451176] = "towers-unlock",     -- Towers of Fortune Ranked/Sub-place
 
     -- PING A PONG [UPD 1]
     [80454787540545]  = "pingapong-unlock",  -- PING A PONG [UPD 1]
@@ -99,23 +107,86 @@ local PLACE_TO_SCRIPT = {
 
     -- Find The Country
     [100321734959591] = "country-highlight", -- Find The Country
+    [137569799631719] = "country-highlight", -- Find The Country Sub-place
+
+    -- Blade Ball
+    [13772394625]     = "bladeball-unlock",  -- Blade Ball Lobby
+    [14368557094]     = "bladeball-unlock",
+    [14732610803]     = "bladeball-unlock",
+    [14915220621]     = "bladeball-unlock",
+    [15131065025]     = "bladeball-unlock",
+    [15144787112]     = "bladeball-unlock",
+    [15185247558]     = "bladeball-unlock",
+    [15234596844]     = "bladeball-unlock",
+    [15264892126]     = "bladeball-unlock",
+    [15509350986]     = "bladeball-unlock",
+    [15517169103]     = "bladeball-unlock",
+    [15552588346]     = "bladeball-unlock",
+    [15582821022]     = "bladeball-unlock",
+    [15582823307]     = "bladeball-unlock",
+    [16044264830]     = "bladeball-unlock",
+    [16281300371]     = "bladeball-unlock",
+    [16331595046]     = "bladeball-unlock",
+    [16331596518]     = "bladeball-unlock",
+    [16331598816]     = "bladeball-unlock",
+    [16331600459]     = "bladeball-unlock",
+    [16456370330]     = "bladeball-unlock",
+    [16581637217]     = "bladeball-unlock",
+    [16581648071]     = "bladeball-unlock",
+    [17757592456]     = "bladeball-unlock",
+    [71039363739363]  = "bladeball-unlock",
+    [92458008626219]  = "bladeball-unlock",
+    [97204747083036]  = "bladeball-unlock",
+    [111661204337143] = "bladeball-unlock",
+    [118889133905297] = "bladeball-unlock",
+
+    -- Murder Duels (Flick Shot 360 + Unlock All)
+    [120851538706364] = "flick-shot",        -- Murder Duels
+    [120783481568445] = "flick-shot",        -- Murder Duels Sub-place
+
+    -- Fearless Contract
+    [126053292546368] = "fearless-contract-unlock", -- Fearless Contract Lobby
+    [83618065917332]  = "fearless-contract-unlock",
+    [85553143680843]  = "fearless-contract-unlock",
+    [91808132832703]  = "fearless-contract-unlock",
+    [95981873281930]  = "fearless-contract-unlock",
+    [101518233812412] = "fearless-contract-unlock",
+    [108525579874146] = "fearless-contract-unlock",
+    [126641990194443] = "fearless-contract-unlock",
+    [131088854031226] = "fearless-contract-unlock",
+
+    -- Luta de Asas / Wings Fight
+    [88661816960259]  = "luta-asas-unlock",         -- Wings Fight [Luta de Asas]
+    [118170564722994] = "luta-asas-unlock",         -- Wings Fight Sub-place
+
+    -- [KEIS] Untitled Monkey Game
+    [78203199643918]  = "keis-monkey-stamina",      -- untitled monkey game
+
+    -- BMX LIFE
+    [74239662143166]  = "bmx-life-unlock",          -- BMX LIFE
 }
 
 -- Universe GameId fallback (detects any future sub-place created inside the same game universe!)
 local GAME_TO_SCRIPT = {
-    [8799094487]  = "subway-livesplit",  -- Subway Surfing Universe
-    [10773277140] = "chessduels-unlock", -- Chess Duels Universe
-    [10767012496] = "wolvot-3d",         -- Turbo Soccer Universe
-    [10770924827] = "wolvot-2d",         -- Car Soccer / Sideswipe Universe
-    [10773109486] = "primedash-unlock",  -- Prime Dash Universe
-    [10770779724] = "boxing-unlock",     -- Ragdoll Boxing 3D Universe
-    [10764627709] = "hussvalley-unlock", -- Huss Valley Universe
-    [6931042565]  = "volleyball-unlock", -- Volleyball Legends Universe
-    [10771094670] = "sidespin-unlock",   -- Sidespin 8 Ball Pool & Sinuca Universe
-    [10773001670] = "towers-unlock",     -- Towers of Fortune Universe
-    [10768996872] = "pingapong-unlock",  -- PING A PONG Universe
-    [10775131515] = "kart-autodrive",    -- Kart Racing Universe
-    [10770370806] = "country-highlight", -- Find The Country Universe
+    [8799094487]  = "subway-livesplit",         -- Subway Surfing Universe
+    [10773277140] = "chessduels-unlock",        -- Chess Duels Universe
+    [10767012496] = "wolvot-3d",                -- Turbo Soccer Universe
+    [10770924827] = "wolvot-2d",                -- Car Soccer / Sideswipe Universe
+    [10773109486] = "primedash-unlock",         -- Prime Dash Universe
+    [10770779724] = "boxing-unlock",            -- Ragdoll Boxing 3D Universe
+    [10764627709] = "hussvalley-unlock",        -- Huss Valley Universe
+    [6931042565]  = "volleyball-unlock",        -- Volleyball Legends Universe
+    [10771094670] = "sidespin-unlock",          -- Sidespin 8 Ball Pool & Sinuca Universe
+    [10773001670] = "towers-unlock",            -- Towers of Fortune Universe
+    [10768996872] = "pingapong-unlock",         -- PING A PONG Universe
+    [10775131515] = "kart-autodrive",           -- Kart Racing Universe
+    [10770370806] = "country-highlight",        -- Find The Country Universe
+    [4777817887]  = "bladeball-unlock",         -- Blade Ball Universe
+    [9561553764]  = "flick-shot",               -- Murder Duels Universe
+    [10768266283] = "fearless-contract-unlock", -- Fearless Contract Universe
+    [10774598960] = "luta-asas-unlock",         -- Wings Fight / Luta de Asas Universe
+    [10777305926] = "keis-monkey-stamina",      -- Untitled Monkey Game Universe
+    [10772618682] = "bmx-life-unlock",          -- BMX LIFE Universe
 }
 
 local forcedId = (getgenv and getgenv().YDX_SCRIPT) or _G.YDX_SCRIPT

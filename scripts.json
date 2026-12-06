@@ -4,7 +4,9 @@
     "title": "Subway Surfing - LiveSplit No-Coin Timer",
     "game": "Subway Surfing",
     "gameUrl": "https://www.roblox.com/games/110677803091411/Subway-Surfing",
-    "placeIds": [110677803091411],
+    "placeIds": [
+      110677803091411
+    ],
     "universeId": 8799094487,
     "category": "SPEEDRUN TIMER",
     "file": "scripts/subway_livesplit.lua",
@@ -24,7 +26,9 @@
     "title": "Chess Duels - Unlock All + VIP",
     "game": "Chess Duels",
     "gameUrl": "https://www.roblox.com/games/89083628291452/Chess-Duels",
-    "placeIds": [89083628291452],
+    "placeIds": [
+      89083628291452
+    ],
     "universeId": 10773277140,
     "category": "UNLOCK ALL",
     "file": "scripts/chessduels_unlock_all.lua",
@@ -44,7 +48,9 @@
     "title": "Chess Duels - Chess AI Bot",
     "game": "Chess Duels",
     "gameUrl": "https://www.roblox.com/games/89083628291452/Chess-Duels",
-    "placeIds": [89083628291452],
+    "placeIds": [
+      89083628291452
+    ],
     "universeId": 10773277140,
     "category": "AUTO-PLAY / AI",
     "file": "scripts/chess.lua",
@@ -64,7 +70,11 @@
     "title": "Wolvot - Turbo Soccer Bot, Unlock All & P2P Sync",
     "game": "Turbo Soccer",
     "gameUrl": "https://www.roblox.com/games/101880234193261/Turbo-Soccer",
-    "placeIds": [101880234193261, 122784052290072, 134237737907091],
+    "placeIds": [
+      101880234193261,
+      122784052290072,
+      134237737907091
+    ],
     "universeId": 10767012496,
     "category": "3D BOT + UNLOCK ALL + P2P SYNC",
     "file": "scripts/wolvot_free.lua",
@@ -84,7 +94,10 @@
     "title": "Wolvot 2D - Sideswipe Bot, Skin Changer & P2P Sync",
     "game": "Sideswipe",
     "gameUrl": "https://www.roblox.com/games/135911523189225/Car-Soccer",
-    "placeIds": [135911523189225, 98614543820076],
+    "placeIds": [
+      135911523189225,
+      98614543820076
+    ],
     "universeId": 10770924827,
     "category": "2D BOT + SKIN CHANGER + P2P SYNC",
     "file": "scripts/wolvot_2d.lua",
@@ -104,7 +117,14 @@
     "title": "Prime Dash - Unlock All, Instant Skin GUI & P2P Sync",
     "game": "Prime Dash",
     "gameUrl": "https://www.roblox.com/games/74231131119820/Prime-Dash",
-    "placeIds": [74231131119820, 107035605132511, 96664545014524, 98644144049591, 110577909469596, 114589577715213],
+    "placeIds": [
+      74231131119820,
+      107035605132511,
+      96664545014524,
+      98644144049591,
+      110577909469596,
+      114589577715213
+    ],
     "universeId": 10773109486,
     "category": "UNLOCK ALL + P2P SYNC",
     "file": "scripts/primedash_unlock_all.lua",
@@ -124,7 +144,9 @@
     "title": "Boxing - Unlock All Gloves & P2P Sync",
     "game": "Boxing",
     "gameUrl": "https://www.roblox.com/games/96740842890477/Ragdoll-Boxing-3D",
-    "placeIds": [96740842890477],
+    "placeIds": [
+      96740842890477
+    ],
     "universeId": 10770779724,
     "category": "UNLOCK ALL + P2P SYNC",
     "file": "scripts/boxing_unlock_all.lua",
@@ -144,7 +166,9 @@
     "title": "Huss Valley - Knife & Emote Unlock All + P2P Sync",
     "game": "Huss Valley",
     "gameUrl": "https://www.roblox.com/games/107535308163741/Huss-Valley",
-    "placeIds": [107535308163741],
+    "placeIds": [
+      107535308163741
+    ],
     "universeId": 10764627709,
     "category": "KNIFE & EMOTE UNLOCK ALL + P2P SYNC",
     "file": "scripts/hussvalley_unlock_all.lua",
@@ -165,9 +189,16 @@
     "game": "Volleyball Legends",
     "gameUrl": "https://www.roblox.com/games/73956553001240/Volleyball-Legends",
     "placeIds": [
-      73956553001240, 74691681039273, 85395484560711, 86789627188240,
-      96802054849934, 102580589030177, 103521881639626, 109684591839194,
-      117134837736236, 134314141048307
+      73956553001240,
+      74691681039273,
+      85395484560711,
+      86789627188240,
+      96802054849934,
+      102580589030177,
+      103521881639626,
+      109684591839194,
+      117134837736236,
+      134314141048307
     ],
     "universeId": 6931042565,
     "category": "UNLOCK ALL + P2P SYNC",
@@ -188,7 +219,9 @@
     "title": "Sidespin - 8 Ball Pool Auto-Bot, Infinite Lines & Unlock All",
     "game": "Sidespin",
     "gameUrl": "https://www.roblox.com/games/99800377290157/Sidespin-8-Ball-Pool-Sinuca",
-    "placeIds": [99800377290157],
+    "placeIds": [
+      99800377290157
+    ],
     "universeId": 10771094670,
     "category": "AUTO-BOT + INFINITE LINES + UNLOCK ALL",
     "file": "scripts/sidespin_unlock_all.lua",
@@ -208,7 +241,9 @@
     "title": "Towers of Fortune - Unlock All, Custom GIF Capes & P2P Sync",
     "game": "Towers of Fortune",
     "gameUrl": "https://www.roblox.com/games/108114331578868/Towers-of-Fortune",
-    "placeIds": [108114331578868],
+    "placeIds": [
+      108114331578868
+    ],
     "universeId": 10773001670,
     "category": "UNLOCK ALL + CUSTOM CAPES + P2P SYNC",
     "file": "scripts/towers_unlock_all.lua",
@@ -228,7 +263,12 @@
     "title": "Ping a Pong - Unlock All Skins, Bats, Titles, Skip Spin & P2P Sync",
     "game": "PING A PONG",
     "gameUrl": "https://www.roblox.com/games/80454787540545/PING-A-PONG",
-    "placeIds": [80454787540545, 101010704658437, 108891632460750, 118630959216600],
+    "placeIds": [
+      80454787540545,
+      101010704658437,
+      108891632460750,
+      118630959216600
+    ],
     "universeId": 10768996872,
     "category": "UNLOCK ALL + SKIP SPIN + P2P SYNC",
     "file": "scripts/pingapong_unlock_all.lua",
@@ -241,6 +281,265 @@
       "98+ Titulos Animados + 33 Bats (5/5 Mastery)",
       "4 Slots Desbloqueados + Skip Spin Gratuito",
       "Sync P2P Automatico + Auto-Save Preset"
+    ]
+  },
+  {
+    "id": "kart-autodrive",
+    "title": "Kart Racing - Pro Auto Drive, Optimal Racing Line & Physics Booster",
+    "game": "Kart Racing",
+    "gameUrl": "https://www.roblox.com/games/80562843988763/Kart-Racing",
+    "placeIds": [
+      80562843988763
+    ],
+    "universeId": 10775131515,
+    "category": "AUTO-DRIVE + PHYSICS BOOSTER",
+    "file": "scripts/kart_autodrive.lua",
+    "badge": "OPTIMAL LINE + GRIP/SPEED",
+    "accent": "#f97316",
+    "updated": "2026-11-26",
+    "description": "Auto Drive profissional para Kart Racing usando o solver interno de curvatura (Race.Lines + Race.LineData) com Pure-Pursuit dinamico, perfil de frenagem exato na entrada das curvas, ultrapassagem automatica de karts a frente, recuperacao de batida, Auto NOS, multiplicadores de Grip/Top Speed/Aceleracao/Freio, pneu sempre a 81C e zero desaceleracao fora da pista ou em zebras.",
+    "features": [
+      "Racing Line Otima (Todas as Pistas)",
+      "Pure-Pursuit + Frenagem Tardia Config.",
+      "Ultrapassagem & Auto-NOS Automaticos",
+      "Boost de Grip/Velocidade + Sem Off-Road"
+    ]
+  },
+  {
+    "id": "country-highlight",
+    "title": "Find The Country - Fast Country Highlighter & Auto Pin",
+    "game": "Find The Country",
+    "gameUrl": "https://www.roblox.com/games/100321734959591/Find-The-Country",
+    "placeIds": [
+      100321734959591,
+      137569799631719
+    ],
+    "universeId": 10770370806,
+    "category": "ESP HIGHLIGHTER + AUTO PIN",
+    "file": "scripts/country_highlight.lua",
+    "badge": "INSTANT HIGHLIGHT + AUTO PIN",
+    "accent": "#10b981",
+    "updated": "2026-11-26",
+    "description": "Highlighter instantaneo e Auto Pin para Find The Country: reconhece todos os paises do globo por bandeira emoji, nome, ISO e capital via MapProjection + MapView, destacando o alvo exato no mapa 2D/3D com opcao de pinagem automatica instantanea.",
+    "features": [
+      "ESP Visual Direto no Mapa do Jogo",
+      "Auto Pin Instantaneo no Pais Alvo",
+      "Suporte a Bandeiras Emoji, Capitais & ISO",
+      "HUD Leve com Alternancia Rapida"
+    ]
+  },
+  {
+    "id": "bladeball-unlock",
+    "title": "Blade Ball - Unlock All Swords, Finishers, Emotes & 1:1 P2P Sync",
+    "game": "Blade Ball",
+    "gameUrl": "https://www.roblox.com/games/13772394625/Blade-Ball",
+    "placeIds": [
+      13772394625,
+      14368557094,
+      14732610803,
+      14915220621,
+      15131065025,
+      15144787112,
+      15185247558,
+      15234596844,
+      15264892126,
+      15509350986,
+      15517169103,
+      15552588346,
+      15582821022,
+      15582823307,
+      16044264830,
+      16281300371,
+      16331595046,
+      16331596518,
+      16331598816,
+      16331600459,
+      16456370330,
+      16581637217,
+      16581648071,
+      17757592456,
+      71039363739363,
+      92458008626219,
+      97204747083036,
+      111661204337143,
+      118889133905297
+    ],
+    "universeId": 4777817887,
+    "category": "UNLOCK ALL + P2P SYNC",
+    "file": "scripts/bladeball_unlock_all.lua",
+    "badge": "ALL SWORDS + P2P SYNC",
+    "accent": "#ec4899",
+    "updated": "2026-11-24",
+    "description": "Unlock All completo para Blade Ball (todos os 29 Sub-Places): libera todas as Espadas, Finishers, Acessorios de Espada, Estilos de Animacao, Explosoes, Emotes e Barracas (Booths) com modelos 3D, VFX reais e sincronizacao P2P 1:1 entre usuarios.",
+    "features": [
+      "Sync P2P 1:1 Entre Jogadores",
+      "100% Espadas, Finishers & VFX",
+      "Todas Explosoes, Emotes & Booths",
+      "Suporte a Todos os 29 Sub-Places"
+    ]
+  },
+  {
+    "id": "flick-shot",
+    "title": "Murder Duels - Humanized 360 Flick Shot & Full Unlock All",
+    "game": "Murder Duels",
+    "gameUrl": "https://www.roblox.com/games/120851538706364/Murder-Duels",
+    "placeIds": [
+      120851538706364,
+      120783481568445
+    ],
+    "universeId": 9561553764,
+    "category": "FLICK SHOT + UNLOCK ALL",
+    "file": "scripts/flick_shot.lua",
+    "badge": "360 FLICK + ALL SKINS",
+    "accent": "#ef4444",
+    "updated": "2026-11-29",
+    "description": "Suite completa para Murder Duels (+ modo Universal FPS/TPS): Flick Shot 360 humanizado na tecla [C] (curva ease-out configuravel em ms, dispara no apice e retorna a camera), Team Check & Wall Check inteligentes, e Unlock All completo com icones reais (Facas, Revolveres, Finishers, Emotes no Wheel e Habilidades aplicados in-match).",
+    "features": [
+      "Flick Shot 360 Humanizado [C]",
+      "Team Check & Wall Check Inteligentes",
+      "Unlock All (Facas, Revolveres & Finishers)",
+      "Emote Wheel Completo + Efeitos In-Match"
+    ]
+  },
+  {
+    "id": "volleyball-hitbox",
+    "title": "Volleyball Legends - True Hitbox Expander, Lead Feet & Jump-Snap",
+    "game": "Volleyball Legends",
+    "gameUrl": "https://www.roblox.com/games/73956553001240/Volleyball-Legends",
+    "placeIds": [
+      73956553001240,
+      74691681039273,
+      85395484560711,
+      86789627188240,
+      96802054849934,
+      102580589030177,
+      103521881639626,
+      109684591839194,
+      117134837736236,
+      134314141048307,
+      74340544405190,
+      75040427940838,
+      79136731857959,
+      81895645060208,
+      86783053375709,
+      90380040747314,
+      94599491166169,
+      122069199001617,
+      122273223414774,
+      123319941977842,
+      123612633203731,
+      128017040519391,
+      132469448336101
+    ],
+    "universeId": 6931042565,
+    "category": "HITBOX + LEAD FEET + SHIFTLOCK",
+    "file": "scripts/volleyball_hitbox.lua",
+    "badge": "TRUE HITBOX + LEAD FEET",
+    "accent": "#06b6d4",
+    "updated": "2026-12-04",
+    "description": "Hitbox Expander real para Volleyball Legends (esfera fisica sincronizada com borda visual Ciano/Verde exata ao alcance maximo em studs), Lead Feet em tecla customizavel [X] (descida instantanea no ar com shockwave e som nativos) e Free ShiftLock + Jump Snap [Z] que trava o corpo no chao livre no WASD e vira instantaneamente ao pular.",
+    "features": [
+      "True Ball Hitbox Sphere [- / + Studs]",
+      "Lead Feet Instant Air-Slam [X]",
+      "Free ShiftLock + Instant Jump Snap [Z]",
+      "HUD Visual [RightShift] + Keybinds Livres"
+    ]
+  },
+  {
+    "id": "fearless-contract-unlock",
+    "title": "Fearless Contract - Complete Unlock All, Silent Aim, Rage & ESP",
+    "game": "Fearless Contract",
+    "gameUrl": "https://www.roblox.com/games/126053292546368/Fearless-Contract",
+    "placeIds": [
+      126053292546368,
+      83618065917332,
+      85553143680843,
+      91808132832703,
+      95981873281930,
+      101518233812412,
+      108525579874146,
+      126641990194443,
+      131088854031226
+    ],
+    "universeId": 10768266283,
+    "category": "UNLOCK ALL + SILENT AIM + ESP",
+    "file": "scripts/fearless_contract_unlock_all.lua",
+    "badge": "ALL SKINS + SILENT AIM + LVL 500",
+    "accent": "#f43f5e",
+    "updated": "2026-12-04",
+    "description": "Suite completa para [AGENTS!] Fearless Contract: Unlock All de todas as 21 armas e bundles (viewmodels, animacoes, sons, Kill Banners & Finishers em primeira pessoa), 14 Gun Buddies (Radiant/Riot), todos os 10 Agentes + Mastery Lv30, 46+ Cards, 38 Sprays, 42+ Titulos & Spoof Level 500, alem de Silent Aim, Rage Mode [P], No-Recoil/No-Spread, ESP Chams/Boxes, Bhop e Third Person [V].",
+    "features": [
+      "Unlock All (21 Armas, Bundles & 10 Agentes)",
+      "Mastery Lv30 + Buddies, Cards, Sprays & Lv500",
+      "Silent Aim + Rage Mode [P] + No-Recoil/Spread",
+      "ESP Boxes/Chams/Health + Camera Bhop & [V]"
+    ]
+  },
+  {
+    "id": "luta-asas-unlock",
+    "title": "Luta de Asas (Wings Fight) - Unlock All 44 Planes, Inf Ammo & Aim Assist",
+    "game": "Wings Fight",
+    "gameUrl": "https://www.roblox.com/games/88661816960259/Wings-Fight",
+    "placeIds": [
+      88661816960259,
+      118170564722994
+    ],
+    "universeId": 10774598960,
+    "category": "UNLOCK ALL + INF AMMO + AIM ASSIST",
+    "file": "scripts/luta_asas_unlock_all.lua",
+    "badge": "44/44 PLANES + AIM ASSIST [Q]",
+    "accent": "#0ea5e9",
+    "updated": "2026-12-06",
+    "description": "Unlock All completo para Wings Fight / Luta de Asas: desbloqueia todas as 44 aeronaves no Hangar e permite voar qualquer aviao bloqueado/especial/admin com modelo 3D real, stats, camos e armas funcionais (dano real nas balas e bombas), sem superaquecimento + municao infinita (primaria, secundaria e especiais) e Aim Assist preditivo com indicador no [Q], slider de Smoothness e keybind editavel.",
+    "features": [
+      "44/44 Aeronaves + Voo com Aviao Selecionado",
+      "Sem Superaquecimento & Municao Infinita",
+      "Aim Assist Preditivo [Q] + Smoothness",
+      "Dano Real em Armas & Bombas + HUD [RShift]"
+    ]
+  },
+  {
+    "id": "keis-monkey-stamina",
+    "title": "Untitled Monkey Game [KEIS] - Stealth Infinite Stamina Bypass",
+    "game": "Untitled Monkey Game",
+    "gameUrl": "https://www.roblox.com/games/78203199643918/untitled-monkey-game",
+    "placeIds": [
+      78203199643918
+    ],
+    "universeId": 10777305926,
+    "category": "STEALTH BYPASS + INF STAMINA",
+    "file": "scripts/keis_monkey_infinite_stamina.lua",
+    "badge": "STEALTH HOOK + ZERO TRACE",
+    "accent": "#22c55e",
+    "updated": "2026-12-06",
+    "description": "Bypass stealth de Stamina Infinita para [KEIS] untitled monkey game (PlaceId 78203199643918): usa hookfunction + newcclosure + cloneref + gethui com zero globais em _G, zero rastros em PlayerGui, sem mutar tabelas estaticas e sem loops extras em Heartbeat.",
+    "features": [
+      "Stamina Infinita em Corrida & Escalada",
+      "Stealth Bypass (hookfunction + newcclosure)",
+      "Zero Rastros em _G / PlayerGui",
+      "cloneref + gethui Nativo"
+    ]
+  },
+  {
+    "id": "bmx-life-unlock",
+    "title": "BMX LIFE - Unlock All Vehicles (BMX, MTB, E-Bike, Scooter & Skate)",
+    "game": "BMX LIFE",
+    "gameUrl": "https://www.roblox.com/games/74239662143166/BMX-LIFE",
+    "placeIds": [
+      74239662143166
+    ],
+    "universeId": 10772618682,
+    "category": "UNLOCK ALL VEHICLES + 3D MORPH",
+    "file": "scripts/bmx_life_unlock_all.lua",
+    "badge": "ALL BIKES + REAL 3D & PHYSICS",
+    "accent": "#a855f7",
+    "updated": "2026-12-06",
+    "description": "Unlock All completo para [SEASON 1] BMX LIFE: libera todas as bicicletas BMX, MTB, E-Bikes, Patinetes (Scooter) e Skates na loja do jogo e pela GUI pesquisavel [RightShift], trocando em tempo real o modelo 3D completo e toda a fisica/atributos reais de cada veiculo.",
+    "features": [
+      "100% Veiculos (BMX, MTB, E-Bike, Scooter, Skate)",
+      "Modelo 3D Completo & Fisica Reais ao Vivo",
+      "Unlock Direto na Loja Oficial + Remotes",
+      "GUI Pesquisavel por Categoria [RightShift]"
     ]
   }
 ]
