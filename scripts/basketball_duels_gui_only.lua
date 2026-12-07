@@ -1,14 +1,15 @@
--- Standalone UI Template (Sem funcoes de jogo / apenas botoes e visual de exemplo)
--- Keybind: [RightShift] Mostrar/Esconder GUI
+-- Basketball Duels: Standalone GUI Template (Apenas interface visual de exemplo)
+-- Tema: Hardwood Slate & Shot Clock | Keybind: [RightShift] mostrar ou ocultar
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
 
 local LP = Players.LocalPlayer
 local PlayerGui = LP and LP:FindFirstChildOfClass("PlayerGui")
 
-local UI_NAME = "YdxExampleHubUI"
+local UI_NAME = "YdxCourtsideExampleUI"
 local uiParent = (gethui and gethui()) or CoreGui or PlayerGui
 if not uiParent then return end
 
@@ -17,92 +18,122 @@ if old then
 	old:Destroy()
 end
 
--- Estado visual apenas para exemplo dos botoes
-local ExampleState = {
-	Visible = true,
-	Minimized = false,
-	Toggle1 = true,
-	Toggle2 = false,
-	Toggle3 = false,
-	ModeIndex = 1,
-	SliderValue = 80,
+-- Paleta autoral (Hardwood Slate + Arena Copper + Warm Chalk)
+local C = {
+	Ink = Color3.fromRGB(22, 20, 18),
+	Slate = Color3.fromRGB(31, 28, 24),
+	SlateHover = Color3.fromRGB(38, 34, 29),
+	Track = Color3.fromRGB(16, 14, 12),
+	Line = Color3.fromRGB(51, 46, 40),
+	Chalk = Color3.fromRGB(243, 237, 226),
+	Ash = Color3.fromRGB(166, 157, 143),
+	Copper = Color3.fromRGB(232, 122, 46),
+	Gold = Color3.fromRGB(242, 184, 75),
+	KnobOff = Color3.fromRGB(82, 75, 66),
+	Red = Color3.fromRGB(217, 75, 67),
 }
 
-local MODES = { "MODO A", "MODO B", "MODO C" }
+local State = {
+	Visible = true,
+	Minimized = false,
+	AutoGreen = true,
+	AutoPlay = false,
+	SmartPass = true,
+	UnlockCosm = false,
+	TargetPct = 80,
+	ModeIdx = 1,
+	DemoCharge = 0.42,
+	Greens = 0,
+}
 
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = UI_NAME
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = uiParent
+local MODES = { "Smart Pro", "3PT Hunter", "Slasher" }
+
+local SG = Instance.new("ScreenGui")
+SG.Name = UI_NAME
+SG.ResetOnSpawn = false
+SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+SG.Parent = uiParent
 
 local Main = Instance.new("Frame")
 Main.Name = "Main"
-Main.Size = UDim2.fromOffset(330, 390)
-Main.Position = UDim2.new(0, 24, 0.5, -195)
-Main.BackgroundColor3 = Color3.fromRGB(14, 17, 24)
+Main.Size = UDim2.fromOffset(346, 0)
+Main.AutomaticSize = Enum.AutomaticSize.Y
+Main.Position = UDim2.new(0, 24, 0.5, -210)
+Main.BackgroundColor3 = C.Ink
 Main.BorderSizePixel = 0
-Main.Parent = ScreenGui
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
+Main.ClipsDescendants = true
+Main.Parent = SG
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 6)
 
 local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Color = Color3.fromRGB(46, 214, 138)
-MainStroke.Thickness = 1.4
-MainStroke.Transparency = 0.35
+MainStroke.Color = C.Line
+MainStroke.Thickness = 1
 
--- Barra superior (arrastavel)
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 40)
-TopBar.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-TopBar.BorderSizePixel = 0
-TopBar.Parent = Main
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 12)
+local RootList = Instance.new("UIListLayout", Main)
+RootList.SortOrder = Enum.SortOrder.LayoutOrder
+RootList.Padding = UDim.new(0, 0)
 
-local TopMask = Instance.new("Frame")
-TopMask.Size = UDim2.new(1, 0, 0, 12)
-TopMask.Position = UDim2.new(0, 0, 1, -12)
-TopMask.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-TopMask.BorderSizePixel = 0
-TopMask.Parent = TopBar
+-- 1. Topbar compacta (arrastavel)
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 40)
+Header.BackgroundColor3 = C.Slate
+Header.BorderSizePixel = 0
+Header.LayoutOrder = 1
+Header.Parent = Main
 
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -110, 1, 0)
-Title.Position = UDim2.fromOffset(14, 0)
-Title.BackgroundTransparency = 1
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 13
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.TextColor3 = Color3.fromRGB(240, 246, 255)
-Title.Text = "EXAMPLE HUB UI"
-Title.Parent = TopBar
+local BrandStripe = Instance.new("Frame")
+BrandStripe.Size = UDim2.fromOffset(3, 20)
+BrandStripe.Position = UDim2.fromOffset(12, 10)
+BrandStripe.BackgroundColor3 = C.Copper
+BrandStripe.BorderSizePixel = 0
+BrandStripe.Parent = Header
+Instance.new("UICorner", BrandStripe).CornerRadius = UDim.new(1, 0)
 
-local HintPill = Instance.new("TextLabel")
-HintPill.Size = UDim2.fromOffset(66, 20)
-HintPill.Position = UDim2.new(1, -104, 0.5, -10)
-HintPill.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
-HintPill.Font = Enum.Font.GothamMedium
-HintPill.TextSize = 10
-HintPill.TextColor3 = Color3.fromRGB(165, 182, 210)
-HintPill.Text = "[RShift]"
-HintPill.Parent = TopBar
-Instance.new("UICorner", HintPill).CornerRadius = UDim.new(0, 6)
+local TitleLbl = Instance.new("TextLabel")
+TitleLbl.Size = UDim2.new(1, -138, 1, 0)
+TitleLbl.Position = UDim2.fromOffset(22, 0)
+TitleLbl.BackgroundTransparency = 1
+TitleLbl.Font = Enum.Font.GothamBold
+TitleLbl.TextSize = 13
+TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+TitleLbl.TextColor3 = C.Chalk
+TitleLbl.Text = "Basketball Duels"
+TitleLbl.Parent = Header
+
+local HeaderBadge = Instance.new("TextLabel")
+HeaderBadge.Size = UDim2.fromOffset(64, 20)
+HeaderBadge.Position = UDim2.new(1, -100, 0.5, -10)
+HeaderBadge.BackgroundColor3 = C.Track
+HeaderBadge.Font = Enum.Font.GothamMedium
+HeaderBadge.TextSize = 10
+HeaderBadge.TextColor3 = C.Ash
+HeaderBadge.Text = "Exemplo"
+HeaderBadge.Parent = Header
+Instance.new("UICorner", HeaderBadge).CornerRadius = UDim.new(0, 4)
 
 local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.fromOffset(24, 24)
-MinBtn.Position = UDim2.new(1, -32, 0.5, -12)
-MinBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 54)
+MinBtn.Size = UDim2.fromOffset(24, 22)
+MinBtn.Position = UDim2.new(1, -30, 0.5, -11)
+MinBtn.BackgroundColor3 = C.Track
+MinBtn.AutoButtonColor = false
 MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
-MinBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
+MinBtn.TextColor3 = C.Chalk
 MinBtn.Text = "-"
-MinBtn.Parent = TopBar
-Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 7)
+MinBtn.Parent = Header
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 4)
 
--- Drag da janela pela TopBar
+local HeaderRule = Instance.new("Frame")
+HeaderRule.Size = UDim2.new(1, 0, 0, 1)
+HeaderRule.Position = UDim2.new(0, 0, 1, -1)
+HeaderRule.BackgroundColor3 = C.Line
+HeaderRule.BorderSizePixel = 0
+HeaderRule.Parent = Header
+
+-- Arrastar painel pela barra superior
 do
-	local dragging = false
-	local dragStart, startPos
-	TopBar.InputBegan:Connect(function(inp)
+	local dragging, dragStart, startPos = false, nil, nil
+	Header.InputBegan:Connect(function(inp)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = inp.Position
@@ -122,381 +153,493 @@ do
 	end)
 end
 
--- Area de conteudo
+-- Corpo principal
 local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1, -20, 1, -50)
-Content.Position = UDim2.fromOffset(10, 46)
+Content.Size = UDim2.new(1, 0, 0, 0)
+Content.AutomaticSize = Enum.AutomaticSize.Y
 Content.BackgroundTransparency = 1
+Content.LayoutOrder = 2
 Content.Parent = Main
 
--- Barra de abas
-local TabBar = Instance.new("Frame")
-TabBar.Size = UDim2.new(1, 0, 0, 30)
-TabBar.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-TabBar.BorderSizePixel = 0
-TabBar.Parent = Content
-Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 8)
+local ContentList = Instance.new("UIListLayout", Content)
+ContentList.SortOrder = Enum.SortOrder.LayoutOrder
+ContentList.Padding = UDim.new(0, 0)
 
-local TabLayout = Instance.new("UIListLayout", TabBar)
-TabLayout.FillDirection = Enum.FillDirection.Horizontal
-TabLayout.Padding = UDim.new(0, 4)
-TabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-TabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+-- 2. HERO ELEMENT: Barra de Timing Shot-Clock (elemento de destaque unico)
+local HeroWrap = Instance.new("Frame")
+HeroWrap.Size = UDim2.new(1, 0, 0, 74)
+HeroWrap.BackgroundColor3 = C.Slate
+HeroWrap.BorderSizePixel = 0
+HeroWrap.LayoutOrder = 1
+HeroWrap.Parent = Content
 
-local PagesHolder = Instance.new("Frame")
-PagesHolder.Size = UDim2.new(1, 0, 1, -38)
-PagesHolder.Position = UDim2.fromOffset(0, 38)
-PagesHolder.BackgroundTransparency = 1
-PagesHolder.Parent = Content
+local HeroPad = Instance.new("UIPadding", HeroWrap)
+HeroPad.PaddingLeft = UDim.new(0, 14)
+HeroPad.PaddingRight = UDim.new(0, 14)
+HeroPad.PaddingTop = UDim.new(0, 10)
+HeroPad.PaddingBottom = UDim.new(0, 10)
 
-local Tabs = {}
+local HeroStatus = Instance.new("TextLabel")
+HeroStatus.Size = UDim2.new(1, -126, 0, 16)
+HeroStatus.Position = UDim2.fromOffset(0, 0)
+HeroStatus.BackgroundTransparency = 1
+HeroStatus.Font = Enum.Font.GothamBold
+HeroStatus.TextSize = 12
+HeroStatus.TextXAlignment = Enum.TextXAlignment.Left
+HeroStatus.TextColor3 = C.Chalk
+HeroStatus.Text = "Ponto verde configurado"
+HeroStatus.Parent = HeroWrap
+
+local HeroSub = Instance.new("TextLabel")
+HeroSub.Size = UDim2.new(1, -126, 0, 14)
+HeroSub.Position = UDim2.fromOffset(0, 18)
+HeroSub.BackgroundTransparency = 1
+HeroSub.Font = Enum.Font.Gotham
+HeroSub.TextSize = 10
+HeroSub.TextXAlignment = Enum.TextXAlignment.Left
+HeroSub.TextColor3 = C.Ash
+HeroSub.Text = "Acertos na sessao: 0"
+HeroSub.Parent = HeroWrap
+
+-- Controle numerico estilo placar (Oswald)
+local StepCluster = Instance.new("Frame")
+StepCluster.Size = UDim2.fromOffset(118, 28)
+StepCluster.Position = UDim2.new(1, -118, 0, 2)
+StepCluster.BackgroundTransparency = 1
+StepCluster.Parent = HeroWrap
+
+local MinusBtn = Instance.new("TextButton")
+MinusBtn.Size = UDim2.fromOffset(24, 24)
+MinusBtn.Position = UDim2.fromOffset(0, 2)
+MinusBtn.BackgroundColor3 = C.Track
+MinusBtn.AutoButtonColor = false
+MinusBtn.Font = Enum.Font.GothamBold
+MinusBtn.TextSize = 14
+MinusBtn.TextColor3 = C.Chalk
+MinusBtn.Text = "-"
+MinusBtn.Parent = StepCluster
+Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
+
+local PctLbl = Instance.new("TextLabel")
+PctLbl.Size = UDim2.fromOffset(58, 28)
+PctLbl.Position = UDim2.fromOffset(30, 0)
+PctLbl.BackgroundTransparency = 1
+PctLbl.Font = Enum.Font.Oswald
+PctLbl.TextSize = 20
+PctLbl.TextColor3 = C.Gold
+PctLbl.Text = tostring(State.TargetPct) .. "%"
+PctLbl.Parent = StepCluster
+
+local PlusBtn = Instance.new("TextButton")
+PlusBtn.Size = UDim2.fromOffset(24, 24)
+PlusBtn.Position = UDim2.fromOffset(94, 2)
+PlusBtn.BackgroundColor3 = C.Track
+PlusBtn.AutoButtonColor = false
+PlusBtn.Font = Enum.Font.GothamBold
+PlusBtn.TextSize = 14
+PlusBtn.TextColor3 = C.Chalk
+PlusBtn.Text = "+"
+PlusBtn.Parent = StepCluster
+Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
+
+-- Trilha do medidor de timing
+local MeterTrack = Instance.new("Frame")
+MeterTrack.Size = UDim2.new(1, 0, 0, 8)
+MeterTrack.Position = UDim2.new(0, 0, 1, -10)
+MeterTrack.BackgroundColor3 = C.Track
+MeterTrack.BorderSizePixel = 0
+MeterTrack.Parent = HeroWrap
+Instance.new("UICorner", MeterTrack).CornerRadius = UDim.new(1, 0)
+
+local MeterFill = Instance.new("Frame")
+MeterFill.Size = UDim2.new(State.DemoCharge, 0, 1, 0)
+MeterFill.BackgroundColor3 = C.Copper
+MeterFill.BorderSizePixel = 0
+MeterFill.Parent = MeterTrack
+Instance.new("UICorner", MeterFill).CornerRadius = UDim.new(1, 0)
+
+local TargetTick = Instance.new("Frame")
+TargetTick.Size = UDim2.fromOffset(3, 14)
+TargetTick.AnchorPoint = Vector2.new(0.5, 0.5)
+TargetTick.Position = UDim2.new(State.TargetPct / 100, 0, 0.5, 0)
+TargetTick.BackgroundColor3 = C.Gold
+TargetTick.BorderSizePixel = 0
+TargetTick.ZIndex = 3
+TargetTick.Parent = MeterTrack
+Instance.new("UICorner", TargetTick).CornerRadius = UDim.new(1, 0)
+
+local HeroRule = Instance.new("Frame")
+HeroRule.Size = UDim2.new(1, 0, 0, 1)
+HeroRule.BackgroundColor3 = C.Line
+HeroRule.BorderSizePixel = 0
+HeroRule.LayoutOrder = 2
+HeroRule.Parent = Content
+
+-- 3. Barra de abas com indicador deslizante
+local TabStrip = Instance.new("Frame")
+TabStrip.Size = UDim2.new(1, 0, 0, 34)
+TabStrip.BackgroundColor3 = C.Ink
+TabStrip.BorderSizePixel = 0
+TabStrip.LayoutOrder = 3
+TabStrip.Parent = Content
+
+local TabIndicator = Instance.new("Frame")
+TabIndicator.Size = UDim2.new(0.333, -16, 0, 2)
+TabIndicator.Position = UDim2.new(0, 8, 1, -2)
+TabIndicator.BackgroundColor3 = C.Copper
+TabIndicator.BorderSizePixel = 0
+TabIndicator.ZIndex = 3
+TabIndicator.Parent = TabStrip
+
+local TabStripRule = Instance.new("Frame")
+TabStripRule.Size = UDim2.new(1, 0, 0, 1)
+TabStripRule.Position = UDim2.new(0, 0, 1, -1)
+TabStripRule.BackgroundColor3 = C.Line
+TabStripRule.BorderSizePixel = 0
+TabStripRule.Parent = TabStrip
+
+local TAB_NAMES = { "Quadra", "Armario", "Sistema" }
+local TabBtns = {}
 local Pages = {}
+local ActiveTab = "Quadra"
 
-local function selectTab(name)
-	for k, page in pairs(Pages) do
-		page.Visible = (k == name)
-		local btn = Tabs[k]
-		if btn then
-			btn.BackgroundColor3 = (k == name) and Color3.fromRGB(46, 214, 138) or Color3.fromRGB(26, 31, 44)
-			btn.TextColor3 = (k == name) and Color3.fromRGB(10, 16, 20) or Color3.fromRGB(185, 198, 220)
-		end
-	end
-end
+local PagesContainer = Instance.new("Frame")
+PagesContainer.Size = UDim2.new(1, 0, 0, 0)
+PagesContainer.AutomaticSize = Enum.AutomaticSize.Y
+PagesContainer.BackgroundTransparency = 1
+PagesContainer.LayoutOrder = 4
+PagesContainer.Parent = Content
 
 local function makePage(name)
-	local sf = Instance.new("ScrollingFrame")
-	sf.Name = name
-	sf.Size = UDim2.fromScale(1, 1)
-	sf.BackgroundTransparency = 1
-	sf.BorderSizePixel = 0
-	sf.ScrollBarThickness = 3
-	sf.ScrollBarImageColor3 = Color3.fromRGB(60, 74, 98)
-	sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
-	sf.Visible = false
-	sf.Parent = PagesHolder
-
-	local layout = Instance.new("UIListLayout", sf)
-	layout.Padding = UDim.new(0, 8)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-
-	local pad = Instance.new("UIPadding", sf)
-	pad.PaddingTop = UDim.new(0, 2)
-	pad.PaddingBottom = UDim.new(0, 6)
-	pad.PaddingRight = UDim.new(0, 4)
-
-	Pages[name] = sf
-	return sf
+	local f = Instance.new("Frame")
+	f.Name = name
+	f.Size = UDim2.new(1, 0, 0, 0)
+	f.AutomaticSize = Enum.AutomaticSize.Y
+	f.BackgroundTransparency = 1
+	f.Visible = (name == ActiveTab)
+	f.Parent = PagesContainer
+	local l = Instance.new("UIListLayout", f)
+	l.SortOrder = Enum.SortOrder.LayoutOrder
+	l.Padding = UDim.new(0, 0)
+	Pages[name] = f
+	return f
 end
 
-for idx, name in ipairs({ "MAIN", "EXTRAS", "CONFIG" }) do
+local function selectTab(name)
+	ActiveTab = name
+	local idx = table.find(TAB_NAMES, name) or 1
+	for tName, btn in pairs(TabBtns) do
+		local isAct = (tName == name)
+		btn.TextColor3 = isAct and C.Chalk or C.Ash
+		btn.Font = isAct and Enum.Font.GothamBold or Enum.Font.GothamMedium
+	end
+	for pName, page in pairs(Pages) do
+		page.Visible = (pName == name)
+	end
+	TweenService:Create(TabIndicator, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = UDim2.new((idx - 1) / #TAB_NAMES, 8, 1, -2),
+	}):Play()
+end
+
+for idx, name in ipairs(TAB_NAMES) do
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(0.333, -3, 1, -4)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 11
-	btn.Text = name
-	btn.LayoutOrder = idx
+	btn.Size = UDim2.new(1 / #TAB_NAMES, 0, 1, 0)
+	btn.Position = UDim2.new((idx - 1) / #TAB_NAMES, 0, 0, 0)
+	btn.BackgroundTransparency = 1
 	btn.AutoButtonColor = false
-	btn.Parent = TabBar
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-	Tabs[name] = btn
+	btn.TextSize = 12
+	btn.Text = name
+	btn.Parent = TabStrip
+	TabBtns[name] = btn
 	makePage(name)
 	btn.Activated:Connect(function()
 		selectTab(name)
 	end)
 end
-selectTab("MAIN")
+selectTab("Quadra")
 
--- Builders de componentes de exemplo
-local function makeSection(parent, text, order)
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, 0, 0, 14)
-	lbl.BackgroundTransparency = 1
-	lbl.LayoutOrder = order
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 10
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextColor3 = Color3.fromRGB(122, 142, 170)
-	lbl.Text = string.upper(text)
-	lbl.Parent = parent
-	return lbl
+-- Construtores limpos com divisor hairline (sem caixas repetitivas)
+local function addHairline(parent, order)
+	local rule = Instance.new("Frame")
+	rule.Size = UDim2.new(1, -28, 0, 1)
+	rule.BackgroundColor3 = C.Line
+	rule.BorderSizePixel = 0
+	rule.LayoutOrder = order
+	rule.Parent = parent
 end
 
-local function makeToggle(parent, titleText, subText, initial, order, onChanged)
+local function addGroupLabel(parent, title, order)
+	local wrap = Instance.new("Frame")
+	wrap.Size = UDim2.new(1, 0, 0, 26)
+	wrap.BackgroundTransparency = 1
+	wrap.LayoutOrder = order
+	wrap.Parent = parent
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -28, 1, 0)
+	lbl.Position = UDim2.fromOffset(14, 4)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = C.Copper
+	lbl.Text = title
+	lbl.Parent = wrap
+end
+
+local function addSwitchRow(parent, title, desc, initial, order, onToggle)
 	local Row = Instance.new("TextButton")
-	Row.Size = UDim2.new(1, 0, 0, 44)
-	Row.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
+	Row.Size = UDim2.new(1, 0, 0, 50)
+	Row.BackgroundColor3 = C.Ink
 	Row.AutoButtonColor = false
 	Row.Text = ""
 	Row.LayoutOrder = order
 	Row.Parent = parent
-	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 9)
-
-	local St = Instance.new("UIStroke", Row)
-	St.Color = Color3.fromRGB(42, 50, 68)
-	St.Thickness = 1
 
 	local L = Instance.new("TextLabel")
-	L.Size = UDim2.new(1, -74, 0, 17)
-	L.Position = UDim2.fromOffset(12, 6)
+	L.Size = UDim2.new(1, -82, 0, 18)
+	L.Position = UDim2.fromOffset(14, 7)
 	L.BackgroundTransparency = 1
 	L.Font = Enum.Font.GothamBold
 	L.TextSize = 12
 	L.TextXAlignment = Enum.TextXAlignment.Left
-	L.TextColor3 = Color3.fromRGB(238, 244, 255)
-	L.Text = titleText
+	L.TextColor3 = C.Chalk
+	L.Text = title
 	L.Parent = Row
 
 	local S = Instance.new("TextLabel")
-	S.Size = UDim2.new(1, -74, 0, 13)
-	S.Position = UDim2.fromOffset(12, 24)
+	S.Size = UDim2.new(1, -82, 0, 14)
+	S.Position = UDim2.fromOffset(14, 26)
 	S.BackgroundTransparency = 1
 	S.Font = Enum.Font.Gotham
 	S.TextSize = 10
 	S.TextXAlignment = Enum.TextXAlignment.Left
-	S.TextColor3 = Color3.fromRGB(140, 158, 182)
-	S.Text = subText
+	S.TextColor3 = C.Ash
+	S.Text = desc
 	S.Parent = Row
 
-	local Pill = Instance.new("Frame")
-	Pill.Size = UDim2.fromOffset(48, 22)
-	Pill.Position = UDim2.new(1, -58, 0.5, -11)
-	Pill.BorderSizePixel = 0
-	Pill.Parent = Row
-	Instance.new("UICorner", Pill).CornerRadius = UDim.new(1, 0)
+	local Track = Instance.new("Frame")
+	Track.Size = UDim2.fromOffset(42, 20)
+	Track.Position = UDim2.new(1, -56, 0.5, -10)
+	Track.BorderSizePixel = 0
+	Track.Parent = Row
+	Instance.new("UICorner", Track).CornerRadius = UDim.new(1, 0)
 
-	local PillLbl = Instance.new("TextLabel")
-	PillLbl.Size = UDim2.fromScale(1, 1)
-	PillLbl.BackgroundTransparency = 1
-	PillLbl.Font = Enum.Font.GothamBold
-	PillLbl.TextSize = 11
-	PillLbl.Parent = Pill
+	local Knob = Instance.new("Frame")
+	Knob.Size = UDim2.fromOffset(14, 14)
+	Knob.BorderSizePixel = 0
+	Knob.BackgroundColor3 = C.Chalk
+	Knob.Parent = Track
+	Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+
+	local Rule = Instance.new("Frame")
+	Rule.Size = UDim2.new(1, -28, 0, 1)
+	Rule.Position = UDim2.new(0, 14, 1, -1)
+	Rule.BackgroundColor3 = C.Line
+	Rule.BorderSizePixel = 0
+	Rule.Parent = Row
 
 	local val = initial
-	local function paint()
-		if val then
-			Pill.BackgroundColor3 = Color3.fromRGB(46, 214, 138)
-			PillLbl.TextColor3 = Color3.fromRGB(10, 16, 20)
-			PillLbl.Text = "ON"
-			St.Color = Color3.fromRGB(46, 214, 138)
-			St.Transparency = 0.45
+	local function paint(instant)
+		local targetColor = val and C.Copper or C.KnobOff
+		local targetPos = val and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+		if instant then
+			Track.BackgroundColor3 = targetColor
+			Knob.Position = targetPos
 		else
-			Pill.BackgroundColor3 = Color3.fromRGB(42, 48, 64)
-			PillLbl.TextColor3 = Color3.fromRGB(165, 178, 200)
-			PillLbl.Text = "OFF"
-			St.Color = Color3.fromRGB(42, 50, 68)
-			St.Transparency = 0
+			TweenService:Create(Track, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				BackgroundColor3 = targetColor,
+			}):Play()
+			TweenService:Create(Knob, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = targetPos,
+			}):Play()
 		end
 	end
-	paint()
+	paint(true)
 
+	Row.MouseEnter:Connect(function()
+		Row.BackgroundColor3 = C.SlateHover
+	end)
+	Row.MouseLeave:Connect(function()
+		Row.BackgroundColor3 = C.Ink
+	end)
 	Row.Activated:Connect(function()
 		val = not val
-		paint()
-		if onChanged then
-			onChanged(val)
-		end
+		paint(false)
+		if onToggle then onToggle(val) end
 	end)
 end
 
-local function makeButton(parent, labelText, bgColor, textColor, order, onClick)
+local function addActionBtn(parent, text, fillColor, textColor, order, onClick)
+	local Wrap = Instance.new("Frame")
+	Wrap.Size = UDim2.new(1, 0, 0, 48)
+	Wrap.BackgroundTransparency = 1
+	Wrap.LayoutOrder = order
+	Wrap.Parent = parent
+
 	local Btn = Instance.new("TextButton")
-	Btn.Size = UDim2.new(1, 0, 0, 36)
-	Btn.BackgroundColor3 = bgColor
+	Btn.Size = UDim2.new(1, -28, 0, 34)
+	Btn.Position = UDim2.fromOffset(14, 7)
+	Btn.BackgroundColor3 = fillColor
+	Btn.AutoButtonColor = false
 	Btn.Font = Enum.Font.GothamBold
 	Btn.TextSize = 12
 	Btn.TextColor3 = textColor
-	Btn.Text = labelText
-	Btn.LayoutOrder = order
-	Btn.Parent = parent
-	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 9)
+	Btn.Text = text
+	Btn.Parent = Wrap
+	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 5)
+
 	Btn.Activated:Connect(function()
-		if onClick then
-			onClick(Btn)
-		end
+		if onClick then onClick(Btn) end
 	end)
 	return Btn
 end
 
--- === ABA 1: MAIN ===
-local PMain = Pages.MAIN
-makeSection(PMain, "Exemplos de Toggle", 1)
+-- === ABA QUADRA ===
+local PQuadra = Pages.Quadra
+addGroupLabel(PQuadra, "Arremesso e robo", 1)
 
-local StatusBanner = Instance.new("TextLabel")
-StatusBanner.Size = UDim2.new(1, 0, 0, 28)
-StatusBanner.BackgroundColor3 = Color3.fromRGB(18, 22, 31)
-StatusBanner.Font = Enum.Font.GothamMedium
-StatusBanner.TextSize = 11
-StatusBanner.TextColor3 = Color3.fromRGB(80, 245, 165)
-StatusBanner.Text = "Status: Pronto (Exemplo visual)"
-StatusBanner.LayoutOrder = 2
-StatusBanner.Parent = PMain
-Instance.new("UICorner", StatusBanner).CornerRadius = UDim.new(0, 8)
-
-makeToggle(PMain, "Toggle Exemplo 1", "Botao liga/desliga de exemplo", ExampleState.Toggle1, 3, function(v)
-	ExampleState.Toggle1 = v
-	StatusBanner.Text = "Status: Toggle 1 -> " .. (v and "ON" or "OFF")
+addSwitchRow(PQuadra, "Auto green no arremesso", "Solta no pico exato mesmo segurando o botao", State.AutoGreen, 2, function(v)
+	State.AutoGreen = v
+	HeroStatus.Text = v and "Auto green ligado" or "Auto green desligado"
 end)
 
-makeToggle(PMain, "Toggle Exemplo 2", "Outro exemplo de interruptor", ExampleState.Toggle2, 4, function(v)
-	ExampleState.Toggle2 = v
-	StatusBanner.Text = "Status: Toggle 2 -> " .. (v and "ON" or "OFF")
+addSwitchRow(PQuadra, "Bot automatico em quadra", "Ataque, defesa fechada, toco e roubo", State.AutoPlay, 3, function(v)
+	State.AutoPlay = v
+	HeroStatus.Text = v and ("Bot ativo em " .. MODES[State.ModeIdx]) or "Bot em espera"
 end)
 
--- Card Stepper (- / valor / +)
-local StepCard = Instance.new("Frame")
-StepCard.Size = UDim2.new(1, 0, 0, 40)
-StepCard.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
-StepCard.BorderSizePixel = 0
-StepCard.LayoutOrder = 5
-StepCard.Parent = PMain
-Instance.new("UICorner", StepCard).CornerRadius = UDim.new(0, 9)
-
-local StepLabel = Instance.new("TextLabel")
-StepLabel.Size = UDim2.new(1, -125, 1, 0)
-StepLabel.Position = UDim2.fromOffset(12, 0)
-StepLabel.BackgroundTransparency = 1
-StepLabel.Font = Enum.Font.GothamMedium
-StepLabel.TextSize = 11
-StepLabel.TextXAlignment = Enum.TextXAlignment.Left
-StepLabel.TextColor3 = Color3.fromRGB(220, 232, 248)
-StepLabel.Text = "Ajuste Numerico"
-StepLabel.Parent = StepCard
-
-local MinusBtn = Instance.new("TextButton")
-MinusBtn.Size = UDim2.fromOffset(26, 24)
-MinusBtn.Position = UDim2.new(1, -108, 0.5, -12)
-MinusBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 54)
-MinusBtn.Font = Enum.Font.GothamBold
-MinusBtn.TextSize = 14
-MinusBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
-MinusBtn.Text = "-"
-MinusBtn.Parent = StepCard
-Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 6)
-
-local ValLbl = Instance.new("TextLabel")
-ValLbl.Size = UDim2.fromOffset(44, 24)
-ValLbl.Position = UDim2.new(1, -80, 0.5, -12)
-ValLbl.BackgroundTransparency = 1
-ValLbl.Font = Enum.Font.GothamBold
-ValLbl.TextSize = 12
-ValLbl.TextColor3 = Color3.fromRGB(240, 246, 255)
-ValLbl.Text = tostring(ExampleState.SliderValue) .. "%"
-ValLbl.Parent = StepCard
-
-local PlusBtn = Instance.new("TextButton")
-PlusBtn.Size = UDim2.fromOffset(26, 24)
-PlusBtn.Position = UDim2.new(1, -34, 0.5, -12)
-PlusBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 54)
-PlusBtn.Font = Enum.Font.GothamBold
-PlusBtn.TextSize = 14
-PlusBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
-PlusBtn.Text = "+"
-PlusBtn.Parent = StepCard
-Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 6)
-
-MinusBtn.Activated:Connect(function()
-	ExampleState.SliderValue = math.clamp(ExampleState.SliderValue - 5, 0, 100)
-	ValLbl.Text = tostring(ExampleState.SliderValue) .. "%"
-	StatusBanner.Text = "Status: Valor -> " .. ValLbl.Text
-end)
-
-PlusBtn.Activated:Connect(function()
-	ExampleState.SliderValue = math.clamp(ExampleState.SliderValue + 5, 0, 100)
-	ValLbl.Text = tostring(ExampleState.SliderValue) .. "%"
-	StatusBanner.Text = "Status: Valor -> " .. ValLbl.Text
-end)
-
--- Card seletor ciclico
-local ModeCard = Instance.new("Frame")
-ModeCard.Size = UDim2.new(1, 0, 0, 40)
-ModeCard.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
-ModeCard.BorderSizePixel = 0
-ModeCard.LayoutOrder = 6
-ModeCard.Parent = PMain
-Instance.new("UICorner", ModeCard).CornerRadius = UDim.new(0, 9)
+-- Seletor de estilo em linha limpa
+local ModeRow = Instance.new("Frame")
+ModeRow.Size = UDim2.new(1, 0, 0, 48)
+ModeRow.BackgroundTransparency = 1
+ModeRow.LayoutOrder = 4
+ModeRow.Parent = PQuadra
 
 local ModeTitle = Instance.new("TextLabel")
-ModeTitle.Size = UDim2.new(0.45, 0, 1, 0)
-ModeTitle.Position = UDim2.fromOffset(12, 0)
+ModeTitle.Size = UDim2.new(1, -138, 1, 0)
+ModeTitle.Position = UDim2.fromOffset(14, 0)
 ModeTitle.BackgroundTransparency = 1
 ModeTitle.Font = Enum.Font.GothamBold
 ModeTitle.TextSize = 12
 ModeTitle.TextXAlignment = Enum.TextXAlignment.Left
-ModeTitle.TextColor3 = Color3.fromRGB(238, 244, 255)
-ModeTitle.Text = "Seletor de Modo"
-ModeTitle.Parent = ModeCard
+ModeTitle.TextColor3 = C.Chalk
+ModeTitle.Text = "Estilo de jogo do bot"
+ModeTitle.Parent = ModeRow
 
 local ModeBtn = Instance.new("TextButton")
-ModeBtn.Size = UDim2.fromOffset(120, 26)
-ModeBtn.Position = UDim2.new(1, -130, 0.5, -13)
-ModeBtn.BackgroundColor3 = Color3.fromRGB(36, 44, 62)
+ModeBtn.Size = UDim2.fromOffset(112, 26)
+ModeBtn.Position = UDim2.new(1, -126, 0.5, -13)
+ModeBtn.BackgroundColor3 = C.Slate
+ModeBtn.AutoButtonColor = false
 ModeBtn.Font = Enum.Font.GothamBold
 ModeBtn.TextSize = 11
-ModeBtn.TextColor3 = Color3.fromRGB(80, 245, 165)
-ModeBtn.Text = MODES[ExampleState.ModeIndex]
-ModeBtn.Parent = ModeCard
-Instance.new("UICorner", ModeBtn).CornerRadius = UDim.new(0, 7)
+ModeBtn.TextColor3 = C.Gold
+ModeBtn.Text = MODES[State.ModeIdx]
+ModeBtn.Parent = ModeRow
+Instance.new("UICorner", ModeBtn).CornerRadius = UDim.new(0, 5)
+local ModeStroke = Instance.new("UIStroke", ModeBtn)
+ModeStroke.Color = C.Line
+ModeStroke.Thickness = 1
+
+local ModeRule = Instance.new("Frame")
+ModeRule.Size = UDim2.new(1, -28, 0, 1)
+ModeRule.Position = UDim2.new(0, 14, 1, -1)
+ModeRule.BackgroundColor3 = C.Line
+ModeRule.BorderSizePixel = 0
+ModeRule.Parent = ModeRow
 
 ModeBtn.Activated:Connect(function()
-	ExampleState.ModeIndex = (ExampleState.ModeIndex % #MODES) + 1
-	ModeBtn.Text = MODES[ExampleState.ModeIndex]
-	StatusBanner.Text = "Status: Modo -> " .. ModeBtn.Text
+	State.ModeIdx = (State.ModeIdx % #MODES) + 1
+	ModeBtn.Text = MODES[State.ModeIdx]
+	HeroStatus.Text = "Estilo trocado para " .. ModeBtn.Text
 end)
 
--- === ABA 2: EXTRAS ===
-local PExtras = Pages.EXTRAS
-makeSection(PExtras, "Botoes de Acao (Exemplo)", 1)
-
-makeToggle(PExtras, "Opcao Extra A", "Apenas visual de exemplo", ExampleState.Toggle3, 2, function(v)
-	ExampleState.Toggle3 = v
-	StatusBanner.Text = "Status: Extra A -> " .. (v and "ON" or "OFF")
+addSwitchRow(PQuadra, "Passe inteligente em equipe", "Evita interceptacao e acha colegas livres", State.SmartPass, 5, function(v)
+	State.SmartPass = v
+	HeroStatus.Text = v and "Passe inteligente ligado" or "Passe manual"
 end)
 
-makeButton(PExtras, "BOTAO VERDE EXEMPLO", Color3.fromRGB(46, 214, 138), Color3.fromRGB(10, 16, 20), 3, function()
-	StatusBanner.Text = "Status: Botao Verde clicado!"
-	print("[ExampleGUI] Botao Verde clicado")
+-- === ABA ARMARIO ===
+local PArmario = Pages.Armario
+addGroupLabel(PArmario, "Visual e pacotes", 1)
+
+addSwitchRow(PArmario, "Cosmeticos liberados", "Exemplo de interruptor para skins e efeitos", State.UnlockCosm, 2, function(v)
+	State.UnlockCosm = v
+	HeroStatus.Text = v and "Cosmeticos ativados (exemplo)" or "Cosmeticos desativados"
 end)
 
-makeButton(PExtras, "BOTAO SECUNDARIO EXEMPLO", Color3.fromRGB(36, 44, 62), Color3.fromRGB(220, 232, 248), 4, function()
-	StatusBanner.Text = "Status: Botao Secundario clicado!"
-	print("[ExampleGUI] Botao Secundario clicado")
+addActionBtn(PArmario, "Simular abertura de pacote", C.Copper, C.Track, 3, function(btn)
+	State.Greens = State.Greens + 1
+	HeroSub.Text = "Acertos na sessao: " .. tostring(State.Greens)
+	HeroStatus.Text = "Acao de exemplo executada"
+	btn.Text = "Acao executada!"
+	task.delay(1.0, function()
+		if btn and btn.Parent then
+			btn.Text = "Simular abertura de pacote"
+		end
+	end)
 end)
 
--- === ABA 3: CONFIG ===
-local PConfig = Pages.CONFIG
-makeSection(PConfig, "Controles do Painel", 1)
+-- === ABA SISTEMA ===
+local PSistema = Pages.Sistema
+addGroupLabel(PSistema, "Controles do painel", 1)
 
-local InfoLbl = Instance.new("TextLabel")
-InfoLbl.Size = UDim2.new(1, 0, 0, 44)
-InfoLbl.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
-InfoLbl.Font = Enum.Font.Gotham
-InfoLbl.TextSize = 11
-InfoLbl.TextWrapped = true
-InfoLbl.TextColor3 = Color3.fromRGB(180, 194, 218)
-InfoLbl.Text = "[RightShift] Mostra ou esconde o menu\nArraste pela barra superior para mover"
-InfoLbl.LayoutOrder = 2
-InfoLbl.Parent = PConfig
-Instance.new("UICorner", InfoLbl).CornerRadius = UDim.new(0, 9)
+local HelpWrap = Instance.new("Frame")
+HelpWrap.Size = UDim2.new(1, 0, 0, 48)
+HelpWrap.BackgroundTransparency = 1
+HelpWrap.LayoutOrder = 2
+HelpWrap.Parent = PSistema
 
-makeButton(PConfig, "FECHAR GUI", Color3.fromRGB(185, 55, 70), Color3.fromRGB(255, 240, 242), 3, function()
-	ScreenGui:Destroy()
+local HelpTxt = Instance.new("TextLabel")
+HelpTxt.Size = UDim2.new(1, -28, 1, 0)
+HelpTxt.Position = UDim2.fromOffset(14, 0)
+HelpTxt.BackgroundTransparency = 1
+HelpTxt.Font = Enum.Font.Gotham
+HelpTxt.TextSize = 11
+HelpTxt.TextWrapped = true
+HelpTxt.TextXAlignment = Enum.TextXAlignment.Left
+HelpTxt.TextColor3 = C.Ash
+HelpTxt.Text = "Use RightShift para ocultar o painel ou arraste pela barra de titulo."
+HelpTxt.Parent = HelpWrap
+
+addActionBtn(PSistema, "Fechar painel de exemplo", C.Red, C.Chalk, 3, function()
+	SG:Destroy()
 end)
 
--- Minimizar e atalho RightShift
+-- Stepper do Hero Shot-Clock
+MinusBtn.Activated:Connect(function()
+	State.TargetPct = math.clamp(State.TargetPct - 1, 74, 86)
+	PctLbl.Text = tostring(State.TargetPct) .. "%"
+	TweenService:Create(TargetTick, TweenInfo.new(0.12), {
+		Position = UDim2.new(State.TargetPct / 100, 0, 0.5, 0),
+	}):Play()
+	HeroStatus.Text = "Alvo ajustado para " .. PctLbl.Text
+end)
+
+PlusBtn.Activated:Connect(function()
+	State.TargetPct = math.clamp(State.TargetPct + 1, 74, 86)
+	PctLbl.Text = tostring(State.TargetPct) .. "%"
+	TweenService:Create(TargetTick, TweenInfo.new(0.12), {
+		Position = UDim2.new(State.TargetPct / 100, 0, 0.5, 0),
+	}):Play()
+	HeroStatus.Text = "Alvo ajustado para " .. PctLbl.Text
+end)
+
+-- Minimizar / Expandir
 MinBtn.Activated:Connect(function()
-	ExampleState.Minimized = not ExampleState.Minimized
-	Content.Visible = not ExampleState.Minimized
-	Main.Size = ExampleState.Minimized and UDim2.fromOffset(330, 40) or UDim2.fromOffset(330, 390)
-	MinBtn.Text = ExampleState.Minimized and "+" or "-"
+	State.Minimized = not State.Minimized
+	Content.Visible = not State.Minimized
+	MinBtn.Text = State.Minimized and "+" or "-"
 end)
 
+-- Atalho RightShift
 UserInputService.InputBegan:Connect(function(inp, gp)
 	if gp then return end
-	if inp.KeyCode == Enum.KeyCode.RightShift and ScreenGui.Parent then
-		ExampleState.Visible = not ExampleState.Visible
-		Main.Visible = ExampleState.Visible
+	if inp.KeyCode == Enum.KeyCode.RightShift and SG.Parent then
+		State.Visible = not State.Visible
+		Main.Visible = State.Visible
 	end
 end)
 
-print("[ExampleGUI] GUI de exemplo carregada (sem funcoes de jogo).")
+print("[ExampleGUI] Courtside UI de exemplo carregada.")
