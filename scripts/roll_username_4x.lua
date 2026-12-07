@@ -35,6 +35,7 @@ if not env.__YDX_ROLL4X_STATE then
         autoArcadeLuck = true,
         infiniteStorage = true,
         autoMarket = true,
+        multiTarget = 4,
         marketThreshold = 20000,
         marketPriceMult = 2,
         turboFarm = false,
@@ -65,9 +66,17 @@ if not env.__YDX_ROLL4X_STATE then
         origRollSpeed = nil,
         origRwait = nil,
         origRevealName = nil,
+        origLayoutGrid = nil,
+        origMeasure = nil,
         wrappedRollSpeed = nil,
         wrappedRwait = nil,
         wrappedRevealName = nil,
+        wrappedLayoutGrid = nil,
+        wrappedMeasure = nil,
+        gridCardsRef = nil,
+        gridModUtilRef = nil,
+        gridFrameRef = nil,
+        gridRelayoutRef = nil,
         timingTable = nil,
         origTiming = nil,
         patchedRoll = nil,
@@ -85,6 +94,7 @@ state.instantRoll = true
 state.infiniteStorage = true
 state.autoMarket = true
 state.autoArcadeLuck = state.autoArcadeLuck ~= false
+state.multiTarget = math.clamp(tonumber(state.multiTarget) or 4, 4, 25)
 state.marketThreshold = state.marketThreshold or 20000
 state.marketPriceMult = state.marketPriceMult or 2
 state.visualLuckMult = tonumber(state.visualLuckMult) or 0
@@ -429,6 +439,17 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
     local retryDelay = state.instantRoll and 0 or 0.05
 
     while #collected < requestedCount do
+        pcall(function()
+            local pgui = LocalPlayer:FindFirstChild("PlayerGui")
+            local oddsLbl = pgui and pgui:FindFirstChild("GeneratorUI")
+                and pgui.GeneratorUI:FindFirstChild("Dock")
+                and pgui.GeneratorUI.Dock:FindFirstChild("Meta")
+                and pgui.GeneratorUI.Dock.Meta:FindFirstChild("Odds")
+            if oddsLbl then
+                oddsLbl.Text = string.format("Rolling %d/%d...", #collected, requestedCount)
+            end
+        end)
+
         local nextSellIds = {}
         local canContinue = true
 
@@ -604,7 +625,8 @@ end
 state.patchedRoll = function(_, reqCount, sellIds)
     local n = tonumber(reqCount) or 1
     if state.enabled and n > 1 then
-        return performMultiRoll(math.clamp(math.floor(n), 1, 4), sellIds)
+        local target = math.clamp(math.floor(math.max(n, tonumber(state.multiTarget) or 4)), 2, 25)
+        return performMultiRoll(target, sellIds)
     end
     local _, res = rollWithInfinite(reqCount, sellIds)
     return res
@@ -684,6 +706,86 @@ if not state.wrappedRevealName then
         end
         if state.origRevealName then
             return state.origRevealName(reel, name, tier, prev)
+        end
+    end
+end
+
+if not state.wrappedMeasure then
+    state.wrappedMeasure = function(reel)
+        if reel and not reel.main and (tonumber(reel.h) or 200) < 155 then
+            local w = tonumber(reel.w) or 200
+            local h = tonumber(reel.h) or 100
+            local sw = math.clamp(math.floor(math.min((w - 20) / 9.4, math.max(7, (h - 46) / 1.85))), 7, 72)
+            reel.slotWidth = sw
+            reel.slotHeight = math.floor(sw * 1.58)
+            reel.fontSize = math.floor(sw * 1.52)
+            return
+        end
+        if state.origMeasure then
+            return state.origMeasure(reel)
+        end
+    end
+end
+
+if not state.wrappedLayoutGrid then
+    state.wrappedLayoutGrid = function()
+        local cards = state.gridCardsRef
+        local frame = state.gridFrameRef
+        local modU = state.gridModUtilRef
+        local relayoutFn = state.gridRelayoutRef
+        if type(cards) ~= "table" or not frame then
+            if state.origLayoutGrid then return state.origLayoutGrid() end
+            return
+        end
+        local n = #cards
+        if n == 0 then return end
+        if n <= 4 and state.origLayoutGrid then
+            return state.origLayoutGrid()
+        end
+
+        local sz = (modU and type(modU.local_) == "function" and modU.local_(frame)) or frame.AbsoluteSize
+        local X, Y = sz.X, sz.Y
+        local cols = (n <= 6 and 3) or (n <= 8 and 4) or (n <= 10 and 5) or (n <= 12 and 4) or 5
+        local rows = math.ceil(n / cols)
+        local gap = n >= 12 and 6 or 10
+        local cellW = math.max(84, math.floor((X - gap * (cols - 1)) / cols))
+        local cellH = math.max(72, math.floor((Y - gap * (rows - 1)) / rows))
+        local compact = cellH < 130
+
+        for i, v in ipairs(cards) do
+            local rIdx = (i - 1) // cols
+            local cIdx = (i - 1) % cols
+            local rowCount = math.min(cols, n - rIdx * cols)
+            local xPos = cIdx * (cellW + gap)
+            if rowCount < cols then
+                xPos = math.floor((X - (rowCount * cellW + (rowCount - 1) * gap)) / 2) + cIdx * (cellW + gap)
+            end
+            v.frame.Position = UDim2.fromOffset(xPos, rIdx * (cellH + gap))
+            v.frame.Size = UDim2.fromOffset(cellW, cellH)
+            v.w = cellW
+            v.h = cellH
+            if compact then
+                local topBar = v.frame:FindFirstChild("Top")
+                if topBar then
+                    topBar.Position = UDim2.fromOffset(8, 4)
+                    topBar.Size = UDim2.new(1, -16, 0, 18)
+                end
+                local botBar = v.frame:FindFirstChild("Bottom")
+                if botBar then
+                    botBar.Position = UDim2.new(0, 8, 1, -4)
+                    botBar.Size = UDim2.new(1, -16, 0, 24)
+                end
+                if v.sell then
+                    v.sell.Size = UDim2.new(0, math.min(110, math.floor(cellW * 0.56)), 1, 0)
+                    v.sell.TextSize = 11
+                end
+                if v.card then
+                    v.card.Position = UDim2.new(0.5, 0, 0.5, -1)
+                end
+            end
+            if relayoutFn then
+                relayoutFn(v)
+            end
         end
     end
 end
@@ -770,6 +872,24 @@ local function patchGeneratorPad()
                         state.origRwait = fn
                     elseif info and info.name == "revealName" and fn ~= state.wrappedRevealName then
                         state.origRevealName = fn
+                    elseif info and info.name == "measure" and fn ~= state.wrappedMeasure then
+                        state.origMeasure = fn
+                    elseif info and info.name == "layoutGrid" and fn ~= state.wrappedLayoutGrid then
+                        state.origLayoutGrid = fn
+                        local okLG, lgUps = pcall(debug.getupvalues, fn)
+                        if okLG and type(lgUps) == "table" then
+                            for _, uv in pairs(lgUps) do
+                                if typeof(uv) == "Instance" and uv:IsA("GuiObject") then
+                                    state.gridFrameRef = uv
+                                elseif type(uv) == "function" then
+                                    state.gridRelayoutRef = uv
+                                elseif type(uv) == "table" and type(uv.local_) == "function" then
+                                    state.gridModUtilRef = uv
+                                elseif type(uv) == "table" and not uv.local_ then
+                                    state.gridCardsRef = uv
+                                end
+                            end
+                        end
                     end
                 end
             end
@@ -800,6 +920,12 @@ local function patchGeneratorPad()
                     swapped = swapped + 1
                 elseif state.origRevealName and val == state.origRevealName then
                     pcall(debug.setupvalue, fn, idx, state.wrappedRevealName)
+                    swapped = swapped + 1
+                elseif state.origMeasure and val == state.origMeasure then
+                    pcall(debug.setupvalue, fn, idx, state.wrappedMeasure)
+                    swapped = swapped + 1
+                elseif state.origLayoutGrid and val == state.origLayoutGrid then
+                    pcall(debug.setupvalue, fn, idx, state.wrappedLayoutGrid)
                     swapped = swapped + 1
                 elseif type(val) == "table" and val.REVEAL_TOTAL ~= nil and val.ADD_FIRST ~= nil then
                     state.timingTable = val
@@ -872,6 +998,10 @@ local function selectX4Picker()
         and genUI.Window.Footer:FindFirstChild("MultiPicker")
     local x4 = picker and picker:FindFirstChild("X4")
     if x4 then
+        local mt = tonumber(state.multiTarget) or 4
+        if mt > 4 then
+            x4.Text = "x" .. tostring(mt)
+        end
         if type(firesignal) == "function" then
             pcall(firesignal, x4.Activated)
         elseif type(getconnections) == "function" then
@@ -1050,8 +1180,8 @@ local function buildHud()
     pillStroke.Thickness = 1.3
 
     local panel = Instance.new("Frame")
-    panel.Size = UDim2.fromOffset(274, 412)
-    panel.Position = UDim2.new(0, 18, 0.5, -206)
+    panel.Size = UDim2.fromOffset(274, 448)
+    panel.Position = UDim2.new(0, 18, 0.5, -224)
     panel.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
     panel.BorderSizePixel = 0
     panel.Visible = false
@@ -1099,7 +1229,7 @@ local function buildHud()
         return refresh
     end
 
-    makeToggle(42, "4x Multi-Roll", function() return state.enabled end, function()
+    makeToggle(42, "Multi-Roll Custom (X4+)", function() return state.enabled end, function()
         state.enabled = not state.enabled
         if state.enabled then
             enforceMultiRoll()
@@ -1107,22 +1237,74 @@ local function buildHud()
         end
     end)
 
-    makeToggle(80, "Instant Roll (Zero Anim)", function() return state.instantRoll end, function()
+    local countRow = Instance.new("Frame")
+    countRow.Size = UDim2.new(1, -24, 0, 26)
+    countRow.Position = UDim2.fromOffset(12, 78)
+    countRow.BackgroundTransparency = 1
+    countRow.Parent = panel
+    local countLayout = Instance.new("UIListLayout", countRow)
+    countLayout.FillDirection = Enum.FillDirection.Horizontal
+    countLayout.Padding = UDim.new(0, 6)
+
+    local countOpts = { 4, 6, 10, 20 }
+    local cBtns = {}
+    local function syncPickerBadge()
+        local pgui = LocalPlayer:FindFirstChild("PlayerGui")
+        local genUI = pgui and pgui:FindFirstChild("GeneratorUI")
+        local x4 = genUI and genUI:FindFirstChild("Window")
+            and genUI.Window:FindFirstChild("Footer")
+            and genUI.Window.Footer:FindFirstChild("MultiPicker")
+            and genUI.Window.Footer.MultiPicker:FindFirstChild("X4")
+        if x4 then
+            x4.Text = "x" .. tostring(state.multiTarget)
+        end
+    end
+    local function paintCounts()
+        for _, info in ipairs(cBtns) do
+            local active = (state.multiTarget == info.val)
+            info.btn.BackgroundColor3 = active and Color3.fromRGB(56, 189, 248) or Color3.fromRGB(30, 41, 59)
+            info.btn.TextColor3 = active and Color3.fromRGB(15, 23, 42) or Color3.fromRGB(226, 232, 240)
+        end
+        syncPickerBadge()
+    end
+    for _, cv in ipairs(countOpts) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0.25, -4.5, 1, 0)
+        b.BorderSizePixel = 0
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 11
+        b.Text = tostring(cv) .. "x"
+        b.AutoButtonColor = false
+        b.Parent = countRow
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        b.Activated:Connect(function()
+            state.multiTarget = cv
+            paintCounts()
+            if state.enabled then
+                enforceMultiRoll()
+                selectX4Picker()
+            end
+        end)
+        table.insert(cBtns, { btn = b, val = cv })
+    end
+    paintCounts()
+
+    makeToggle(112, "Instant Roll (Zero Anim)", function() return state.instantRoll end, function()
         state.instantRoll = not state.instantRoll
         applyTimingTable(state.instantRoll)
     end)
 
-    makeToggle(118, "Storage Infinito (Smart)", function() return state.infiniteStorage end, function()
+    makeToggle(150, "Storage Infinito (Smart)", function() return state.infiniteStorage end, function()
         state.infiniteStorage = not state.infiniteStorage
         enforceInfiniteStorage()
     end)
 
-    makeToggle(156, "Turbo Farm (Headless 2x/0.2s)", function() return state.turboFarm end, function()
+    makeToggle(188, "Turbo Farm (Headless 2x/0.2s)", function() return state.turboFarm end, function()
         state.turboFarm = not state.turboFarm
         startTurboFarmLoop()
     end)
 
-    makeToggle(194, "Auto Market (>20k)", function() return state.autoMarket end, function()
+    makeToggle(226, "Auto Market (>20k)", function() return state.autoMarket end, function()
         state.autoMarket = not state.autoMarket
         if state.autoMarket then
             startAutoMarketLoop()
@@ -1134,7 +1316,7 @@ local function buildHud()
 
     local marketLabel = Instance.new("TextLabel")
     marketLabel.Size = UDim2.new(1, -24, 0, 16)
-    marketLabel.Position = UDim2.fromOffset(12, 228)
+    marketLabel.Position = UDim2.fromOffset(12, 260)
     marketLabel.BackgroundTransparency = 1
     marketLabel.Font = Enum.Font.Gotham
     marketLabel.TextSize = 10
@@ -1148,7 +1330,7 @@ local function buildHud()
 
     local mRow = Instance.new("Frame")
     mRow.Size = UDim2.new(1, -24, 0, 26)
-    mRow.Position = UDim2.fromOffset(12, 246)
+    mRow.Position = UDim2.fromOffset(12, 278)
     mRow.BackgroundTransparency = 1
     mRow.Parent = panel
     local mLayout = Instance.new("UIListLayout", mRow)
@@ -1189,7 +1371,7 @@ local function buildHud()
 
     local arcadeLabel = Instance.new("TextLabel")
     arcadeLabel.Size = UDim2.new(1, -24, 0, 16)
-    arcadeLabel.Position = UDim2.fromOffset(12, 314)
+    arcadeLabel.Position = UDim2.fromOffset(12, 346)
     arcadeLabel.BackgroundTransparency = 1
     arcadeLabel.Font = Enum.Font.Gotham
     arcadeLabel.TextSize = 10
@@ -1198,7 +1380,7 @@ local function buildHud()
     arcadeLabel.Text = "ArcadeLuck Server (Real, max 5x): --"
     arcadeLabel.Parent = panel
 
-    makeToggle(278, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
+    makeToggle(310, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
         state.autoArcadeLuck = not state.autoArcadeLuck
         startArcadeLuckLoop()
     end)
@@ -1210,7 +1392,7 @@ local function buildHud()
 
     local visTitle = Instance.new("TextLabel")
     visTitle.Size = UDim2.new(1, -24, 0, 16)
-    visTitle.Position = UDim2.fromOffset(12, 336)
+    visTitle.Position = UDim2.fromOffset(12, 368)
     visTitle.BackgroundTransparency = 1
     visTitle.Font = Enum.Font.GothamBold
     visTitle.TextSize = 10
@@ -1221,7 +1403,7 @@ local function buildHud()
 
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, -24, 0, 28)
-    row.Position = UDim2.fromOffset(12, 356)
+    row.Position = UDim2.fromOffset(12, 388)
     row.BackgroundTransparency = 1
     row.Parent = panel
     local layout = Instance.new("UIListLayout", row)
@@ -1263,7 +1445,7 @@ local function buildHud()
 
     local note = Instance.new("TextLabel")
     note.Size = UDim2.new(1, -24, 0, 18)
-    note.Position = UDim2.fromOffset(12, 390)
+    note.Position = UDim2.fromOffset(12, 422)
     note.BackgroundTransparency = 1
     note.Font = Enum.Font.Gotham
     note.TextSize = 10
