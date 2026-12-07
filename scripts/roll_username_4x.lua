@@ -53,8 +53,10 @@ if not env.__YDX_ROLL4X_STATE then
         fakeGetInventory = nil,
         origRollSpeed = nil,
         origRwait = nil,
+        origRevealName = nil,
         wrappedRollSpeed = nil,
         wrappedRwait = nil,
+        wrappedRevealName = nil,
         timingTable = nil,
         origTiming = nil,
         patchedRoll = nil,
@@ -296,7 +298,7 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
         end
     end
 
-    local retryDelay = state.instantRoll and 0.02 or 0.05
+    local retryDelay = state.instantRoll and 0 or 0.05
 
     while #collected < requestedCount do
         local prevItem = collected[#collected]
@@ -337,7 +339,11 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
                     break
                 end
                 if tostring(resNext.reason):lower():find("moment") then
-                    task.wait(retryDelay)
+                    if retryDelay > 0 then
+                        task.wait(retryDelay)
+                    else
+                        task.wait()
+                    end
                 else
                     break
                 end
@@ -519,7 +525,7 @@ end
 if not state.wrappedRollSpeed then
     state.wrappedRollSpeed = function(...)
         if state.instantRoll then
-            return 250
+            return 10000
         end
         if state.origRollSpeed then
             return state.origRollSpeed(...)
@@ -537,6 +543,17 @@ if not state.wrappedRwait then
             return state.origRwait(sec)
         end
         return task.wait(sec)
+    end
+end
+
+if not state.wrappedRevealName then
+    state.wrappedRevealName = function(reel, name, tier, prev)
+        if state.instantRoll and state.origRevealName then
+            return state.origRevealName(reel, name, tier, nil)
+        end
+        if state.origRevealName then
+            return state.origRevealName(reel, name, tier, prev)
+        end
     end
 end
 
@@ -620,6 +637,8 @@ local function patchGeneratorPad()
                         state.origRollSpeed = fn
                     elseif info and info.name == "rwait" and fn ~= state.wrappedRwait then
                         state.origRwait = fn
+                    elseif info and info.name == "revealName" and fn ~= state.wrappedRevealName then
+                        state.origRevealName = fn
                     end
                 end
             end
@@ -647,6 +666,9 @@ local function patchGeneratorPad()
                     swapped = swapped + 1
                 elseif state.origRwait and val == state.origRwait then
                     pcall(debug.setupvalue, fn, idx, state.wrappedRwait)
+                    swapped = swapped + 1
+                elseif state.origRevealName and val == state.origRevealName then
+                    pcall(debug.setupvalue, fn, idx, state.wrappedRevealName)
                     swapped = swapped + 1
                 elseif type(val) == "table" and val.REVEAL_TOTAL ~= nil and val.ADD_FIRST ~= nil then
                     state.timingTable = val
