@@ -1,6 +1,6 @@
 -- Roll a Username (PlaceId 92988546226876 / GameId 10777301850)
--- 4x Multi-Roll Unlocker: desbloqueia X4 e abre 4 nomes reais por giro no GeneratorPad
--- Usa Proxy de Upvalues puro em Luau (sem hookmetamethod/__namecall -> zero bugs de yield)
+-- 4x Multi-Roll + Instant/Ultra-Fast Roll + Auto Arcade Luck (Real Server Boost) + Visual Luck
+-- Pure Luau upvalue proxy (sem __namecall/newcclosure -> zero bugs de yield)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,36 +11,45 @@ local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local PlayerScripts = LocalPlayer:WaitForChild("PlayerScripts", 15)
 local Nameroll = ReplicatedStorage:WaitForChild("Nameroll", 15)
 if not Nameroll then
-    warn("[YDX 4x Roll] Nameroll folder not found")
+    warn("[YDX Roll Suite] Nameroll folder not found")
     return
 end
 
 local Remotes = Nameroll:WaitForChild("Remotes", 15)
 local GenScript = PlayerScripts and PlayerScripts:WaitForChild("GeneratorPad", 15)
 
-local AutoSell = nil
-pcall(function()
-    local mod = Nameroll:FindFirstChild("AutoSell")
-    if mod then
-        AutoSell = require(mod)
-    end
-end)
+local AutoSell, Config, Events = nil, nil, nil
+pcall(function() AutoSell = require(Nameroll:FindFirstChild("AutoSell")) end)
+pcall(function() Config = require(Nameroll:FindFirstChild("Config")) end)
+pcall(function() Events = require(Nameroll:FindFirstChild("Events")) end)
 
 local env = (type(getgenv) == "function" and getgenv()) or _G
 if not env.__YDX_ROLL4X_STATE then
     env.__YDX_ROLL4X_STATE = {
         enabled = true,
+        instantRoll = true,
+        autoArcadeLuck = true,
+        visualLuckMult = 0, -- 0 = OFF (usa Luck real), >0 = mostra Luck * N ou valor fixo
+        visualLuckValue = 0, -- >0 = forca texto Luck ex: 100x
         conns = {},
         alreadySold = {},
         storedMap = {},
         gui = nil,
+        arcadeThread = nil,
         realRoll = nil,
         realSell = nil,
         realStorePending = nil,
         realInventoryAction = nil,
+        realArcade = nil,
         fakeRoll = nil,
         fakeSell = nil,
         fakeStorePending = nil,
+        origRollSpeed = nil,
+        origRwait = nil,
+        wrappedRollSpeed = nil,
+        wrappedRwait = nil,
+        timingTable = nil,
+        origTiming = nil,
         patchedRoll = nil,
         patchedSell = nil,
         patchedStore = nil,
@@ -49,15 +58,18 @@ if not env.__YDX_ROLL4X_STATE then
 end
 
 local state = env.__YDX_ROLL4X_STATE
-
--- Garantir que qualquer handler antigo de __namecall nao interfira
 state.handler = nil
 state.enabled = true
+state.instantRoll = true
 
 for _, conn in ipairs(state.conns) do
     pcall(function() conn:Disconnect() end)
 end
 table.clear(state.conns)
+if state.arcadeThread then
+    pcall(task.cancel, state.arcadeThread)
+    state.arcadeThread = nil
+end
 if state.gui then
     pcall(function() state.gui:Destroy() end)
     state.gui = nil
@@ -65,7 +77,7 @@ end
 table.clear(state.alreadySold)
 table.clear(state.storedMap)
 
--- Guardar sempre os RemoteFunctions reais (mesmo em re-execucoes)
+-- Referencias reais aos Remotes
 if not state.realRoll or typeof(state.realRoll) ~= "Instance" then
     state.realRoll = Remotes:WaitForChild("Roll", 15)
 end
@@ -78,11 +90,15 @@ end
 if not state.realInventoryAction or typeof(state.realInventoryAction) ~= "Instance" then
     state.realInventoryAction = Remotes:WaitForChild("InventoryAction", 15)
 end
+if not state.realArcade or typeof(state.realArcade) ~= "Instance" then
+    state.realArcade = Remotes:FindFirstChild("Arcade")
+end
 
 local RollReal = state.realRoll
 local SellReal = state.realSell
 local StorePendingReal = state.realStorePending
 local InventoryActionReal = state.realInventoryAction
+local ArcadeReal = state.realArcade
 
 local function isNewBestResult(r)
     if type(r) ~= "table" then return false end
@@ -168,6 +184,8 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
         end
     end
 
+    local retryDelay = state.instantRoll and 0.02 or 0.05
+
     while #collected < requestedCount do
         local prevItem = collected[#collected]
         local nextSellIds = {}
@@ -202,7 +220,7 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
         end
 
         local okNext, resNext = false, nil
-        for _ = 1, 16 do
+        for _ = 1, 20 do
             okNext, resNext = pcall(function()
                 return RollReal:InvokeServer(1, nextSellIds)
             end)
@@ -211,7 +229,7 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
                     break
                 end
                 if tostring(resNext.reason):lower():find("moment") then
-                    task.wait(0.06)
+                    task.wait(retryDelay)
                 else
                     break
                 end
@@ -337,7 +355,7 @@ local function handleSellCall(pendingId)
     return pendingRes or { ok = false, reason = "Nothing to sell" }
 end
 
--- Criar / atualizar Proxies puros em Luau (mantendo a mesma referencia de tabela entre re-execucoes)
+-- Wrappers para Remote Proxy e Speed (Instant Roll)
 state.patchedRoll = function(_, reqCount, sellIds)
     local n = tonumber(reqCount) or 1
     if state.enabled and n > 1 then
@@ -364,62 +382,155 @@ state.patchedStore = function(_, pid)
 end
 
 if not state.fakeRoll then
-    state.fakeRoll = {
-        InvokeServer = function(self, ...)
-            return state.patchedRoll(self, ...)
-        end,
-    }
+    state.fakeRoll = { InvokeServer = function(self, ...) return state.patchedRoll(self, ...) end }
 end
 if not state.fakeSell then
-    state.fakeSell = {
-        InvokeServer = function(self, ...)
-            return state.patchedSell(self, ...)
-        end,
-    }
+    state.fakeSell = { InvokeServer = function(self, ...) return state.patchedSell(self, ...) end }
 end
 if not state.fakeStorePending then
-    state.fakeStorePending = {
-        InvokeServer = function(self, ...)
-            return state.patchedStore(self, ...)
-        end,
-    }
+    state.fakeStorePending = { InvokeServer = function(self, ...) return state.patchedStore(self, ...) end }
 end
 
--- Injetar os Proxies diretamente nas upvalues do GeneratorPad (sem metamethod!)
+if not state.wrappedRollSpeed then
+    state.wrappedRollSpeed = function(...)
+        if state.instantRoll then
+            return 250
+        end
+        if state.origRollSpeed then
+            return state.origRollSpeed(...)
+        end
+        return 3
+    end
+end
+
+if not state.wrappedRwait then
+    state.wrappedRwait = function(sec)
+        if state.instantRoll then
+            return 0
+        end
+        if state.origRwait then
+            return state.origRwait(sec)
+        end
+        return task.wait(sec)
+    end
+end
+
+local function applyTimingTable(instant)
+    local t = state.timingTable
+    if type(t) ~= "table" then return end
+    if not state.origTiming then
+        state.origTiming = {
+            FLICKER_RATE = t.FLICKER_RATE,
+            ADD_FIRST = t.ADD_FIRST,
+            LENGTH_PAUSE = t.LENGTH_PAUSE,
+            REVEAL_TOTAL = t.REVEAL_TOTAL,
+            REVEAL_MIN = t.REVEAL_MIN,
+            REVEAL_MAX = t.REVEAL_MAX,
+            HESITATE_JITTER = t.HESITATE_JITTER,
+            BORDER_FLICKER_SLOW = t.BORDER_FLICKER_SLOW,
+            BORDER_FLICKER_FAST = t.BORDER_FLICKER_FAST,
+            HESITATE_BEFORE = {},
+            BUILD_TIME = {},
+        }
+        if type(t.HESITATE_BEFORE) == "table" then
+            for k, v in pairs(t.HESITATE_BEFORE) do state.origTiming.HESITATE_BEFORE[k] = v end
+        end
+        if type(t.BUILD_TIME) == "table" then
+            for k, v in pairs(t.BUILD_TIME) do state.origTiming.BUILD_TIME[k] = v end
+        end
+    end
+
+    if instant then
+        t.ADD_FIRST = 0
+        t.LENGTH_PAUSE = 0
+        t.REVEAL_TOTAL = 0.005
+        t.REVEAL_MIN = 0
+        t.REVEAL_MAX = 0
+        t.HESITATE_JITTER = 0
+        t.BORDER_FLICKER_SLOW = 0.005
+        t.BORDER_FLICKER_FAST = 0.005
+        if type(t.HESITATE_BEFORE) == "table" then
+            for k in pairs(t.HESITATE_BEFORE) do t.HESITATE_BEFORE[k] = 0 end
+        end
+        if type(t.BUILD_TIME) == "table" then
+            for k in pairs(t.BUILD_TIME) do t.BUILD_TIME[k] = 0 end
+        end
+    else
+        local o = state.origTiming
+        t.FLICKER_RATE = o.FLICKER_RATE
+        t.ADD_FIRST = o.ADD_FIRST
+        t.LENGTH_PAUSE = o.LENGTH_PAUSE
+        t.REVEAL_TOTAL = o.REVEAL_TOTAL
+        t.REVEAL_MIN = o.REVEAL_MIN
+        t.REVEAL_MAX = o.REVEAL_MAX
+        t.HESITATE_JITTER = o.HESITATE_JITTER
+        t.BORDER_FLICKER_SLOW = o.BORDER_FLICKER_SLOW
+        t.BORDER_FLICKER_FAST = o.BORDER_FLICKER_FAST
+        if type(t.HESITATE_BEFORE) == "table" then
+            for k, v in pairs(o.HESITATE_BEFORE) do t.HESITATE_BEFORE[k] = v end
+        end
+        if type(t.BUILD_TIME) == "table" then
+            for k, v in pairs(o.BUILD_TIME) do t.BUILD_TIME[k] = v end
+        end
+    end
+end
+
+-- Patch unico nas upvalues de GeneratorPad (Remotes + Speed + Timing)
 local function patchGeneratorPad()
     if type(getgc) ~= "function" or not debug or type(debug.getupvalues) ~= "function" or type(debug.setupvalue) ~= "function" then
-        warn("[YDX 4x Roll] getgc/debug.setupvalue indisponivel")
+        warn("[YDX Roll Suite] getgc/debug.setupvalue indisponivel")
         return 0
     end
     local swapped = 0
+    local genFns = {}
+
     for _, fn in ipairs(getgc(false)) do
         if type(fn) == "function" and not iscclosure(fn) then
             local okEnv, fenv = pcall(getfenv, fn)
             if okEnv and type(fenv) == "table" and fenv.script == GenScript then
-                local okUp, ups = pcall(debug.getupvalues, fn)
-                if okUp and type(ups) == "table" then
-                    for idx, val in pairs(ups) do
-                        if val == RollReal then
-                            pcall(debug.setupvalue, fn, idx, state.fakeRoll)
-                            swapped = swapped + 1
-                        elseif val == SellReal then
-                            pcall(debug.setupvalue, fn, idx, state.fakeSell)
-                            swapped = swapped + 1
-                        elseif val == StorePendingReal then
-                            pcall(debug.setupvalue, fn, idx, state.fakeStorePending)
-                            swapped = swapped + 1
-                        end
-                    end
+                table.insert(genFns, fn)
+                local info = debug.getinfo(fn)
+                if info and info.name == "rollSpeed" and fn ~= state.wrappedRollSpeed then
+                    state.origRollSpeed = fn
+                elseif info and info.name == "rwait" and fn ~= state.wrappedRwait then
+                    state.origRwait = fn
                 end
             end
         end
     end
+
+    for _, fn in ipairs(genFns) do
+        local okUp, ups = pcall(debug.getupvalues, fn)
+        if okUp and type(ups) == "table" then
+            for idx, val in pairs(ups) do
+                if val == RollReal then
+                    pcall(debug.setupvalue, fn, idx, state.fakeRoll)
+                    swapped = swapped + 1
+                elseif val == SellReal then
+                    pcall(debug.setupvalue, fn, idx, state.fakeSell)
+                    swapped = swapped + 1
+                elseif val == StorePendingReal then
+                    pcall(debug.setupvalue, fn, idx, state.fakeStorePending)
+                    swapped = swapped + 1
+                elseif state.origRollSpeed and val == state.origRollSpeed then
+                    pcall(debug.setupvalue, fn, idx, state.wrappedRollSpeed)
+                    swapped = swapped + 1
+                elseif state.origRwait and val == state.origRwait then
+                    pcall(debug.setupvalue, fn, idx, state.wrappedRwait)
+                    swapped = swapped + 1
+                elseif type(val) == "table" and val.REVEAL_TOTAL ~= nil and val.ADD_FIRST ~= nil then
+                    state.timingTable = val
+                end
+            end
+        end
+    end
+    applyTimingTable(state.instantRoll)
     return swapped
 end
 
 local swappedCount = patchGeneratorPad()
 
--- Destravar MultiRoll = 4 no LocalPlayer e impedir downgrade pelo servidor
+-- Destravar MultiRoll = 4 no LocalPlayer
 local function enforceMultiRoll()
     if not state.enabled then return end
     local cur = tonumber(LocalPlayer:GetAttribute("MultiRoll")) or 1
@@ -435,7 +546,7 @@ table.insert(state.conns, LocalPlayer:GetAttributeChangedSignal("MultiRoll"):Con
     end
 end))
 
--- Selecionar automaticamente X4 na UI do GeneratorPad
+-- Selecionar automaticamente X4 na UI
 local function selectX4Picker()
     local pgui = LocalPlayer:FindFirstChild("PlayerGui")
     if not pgui then return end
@@ -457,13 +568,78 @@ local function selectX4Picker()
     end
 end
 
+-- Visual Luck Override no HUD (opcional, rotulado claramente como visual se > 0)
+local function applyVisualLuck()
+    local pgui = LocalPlayer:FindFirstChild("PlayerGui")
+    local genUI = pgui and pgui:FindFirstChild("GeneratorUI")
+    if not genUI then return end
+    local luckVal = genUI:FindFirstChild("Window")
+        and genUI.Window:FindFirstChild("Body")
+        and genUI.Window.Body:FindFirstChild("Stage")
+        and genUI.Window.Body.Stage:FindFirstChild("StageChips")
+        and genUI.Window.Body.Stage.StageChips:FindFirstChild("LuckChip")
+        and genUI.Window.Body.Stage.StageChips.LuckChip:FindFirstChild("Value")
+    if not luckVal or not luckVal:IsA("TextLabel") then return end
+
+    local realBase = tonumber(LocalPlayer:GetAttribute("Luck")) or 1
+    local evMult = (Events and type(Events.mult) == "function" and Events.mult("luck")) or 1
+    local target = nil
+    if state.visualLuckValue > 0 then
+        target = state.visualLuckValue
+    elseif state.visualLuckMult > 0 then
+        target = realBase * evMult * state.visualLuckMult
+    else
+        target = realBase * evMult
+    end
+    if Config and type(Config.luckText) == "function" then
+        luckVal.Text = Config.luckText(target)
+    else
+        luckVal.Text = string.format("x%g", math.floor(target * 10 + 0.5) / 10)
+    end
+end
+
+table.insert(state.conns, LocalPlayer:GetAttributeChangedSignal("Luck"):Connect(function()
+    if state.visualLuckValue > 0 or state.visualLuckMult > 0 then
+        task.defer(applyVisualLuck)
+    end
+end))
+
+-- Auto Arcade Luck (boost REAL no servidor de ate 5x via Remotes.Arcade)
+local function startArcadeLuckLoop()
+    if state.arcadeThread then
+        pcall(task.cancel, state.arcadeThread)
+        state.arcadeThread = nil
+    end
+    if not state.autoArcadeLuck or not ArcadeReal then return end
+    state.arcadeThread = task.spawn(function()
+        while state.autoArcadeLuck do
+            pcall(function()
+                ArcadeReal:InvokeServer("start", "blocks")
+            end)
+            -- 2.2s acumula ~1.6x-2.0x real constante (teto server = 5x em ~10s)
+            local waited = 0
+            while waited < 2.2 and state.autoArcadeLuck do
+                task.wait(0.25)
+                waited = waited + 0.25
+            end
+            if not state.autoArcadeLuck then break end
+            pcall(function()
+                ArcadeReal:InvokeServer("result", "blocks", 12000)
+            end)
+            task.wait(0.15)
+        end
+    end)
+end
+
+startArcadeLuckLoop()
+
 task.spawn(function()
     task.wait(0.15)
     enforceMultiRoll()
     selectX4Picker()
 end)
 
--- Mini HUD discreto (gethui/CoreGui) para ligar/desligar rapido [RightShift]
+-- Painel compacto + Mini Pill arrastavel [RightShift]
 local function buildHud()
     local parentGui = (type(gethui) == "function" and gethui()) or CoreGui
     local sg = Instance.new("ScreenGui")
@@ -472,51 +648,177 @@ local function buildHud()
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
     local pill = Instance.new("TextButton")
-    pill.Size = UDim2.fromOffset(172, 32)
-    pill.Position = UDim2.new(0.5, -86, 0, 10)
-    pill.BackgroundColor3 = Color3.fromRGB(16, 22, 34)
+    pill.Size = UDim2.fromOffset(220, 30)
+    pill.Position = UDim2.new(0.5, -110, 0, 8)
+    pill.BackgroundColor3 = Color3.fromRGB(14, 19, 30)
     pill.BorderSizePixel = 0
     pill.Font = Enum.Font.GothamBold
-    pill.TextSize = 12
+    pill.TextSize = 11
     pill.TextColor3 = Color3.fromRGB(74, 222, 128)
-    pill.Text = "4x GIRO: ON  [RShift]"
+    pill.Text = "YDX 4x + INSTANT | MENU [RShift]"
     pill.AutoButtonColor = false
     pill.Parent = sg
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 8)
+    local pillStroke = Instance.new("UIStroke", pill)
+    pillStroke.Color = Color3.fromRGB(34, 197, 94)
+    pillStroke.Thickness = 1.3
 
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 8)
-    corner.Parent = pill
+    local panel = Instance.new("Frame")
+    panel.Size = UDim2.fromOffset(274, 248)
+    panel.Position = UDim2.new(0, 18, 0.5, -124)
+    panel.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
+    panel.BorderSizePixel = 0
+    panel.Visible = false
+    panel.Active = true
+    panel.Draggable = true
+    panel.Parent = sg
+    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+    local pStroke = Instance.new("UIStroke", panel)
+    pStroke.Color = Color3.fromRGB(56, 189, 248)
+    pStroke.Thickness = 1.4
 
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(34, 197, 94)
-    stroke.Thickness = 1.4
-    stroke.Parent = pill
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -24, 0, 28)
+    title.Position = UDim2.fromOffset(12, 8)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.TextColor3 = Color3.fromRGB(241, 245, 249)
+    title.Text = "ROLL A USERNAME // YDX"
+    title.Parent = panel
 
-    local function syncVisual()
-        if state.enabled then
-            pill.Text = "4x GIRO: ON  [RShift]"
-            pill.TextColor3 = Color3.fromRGB(74, 222, 128)
-            stroke.Color = Color3.fromRGB(34, 197, 94)
-        else
-            pill.Text = "4x GIRO: OFF [RShift]"
-            pill.TextColor3 = Color3.fromRGB(248, 113, 113)
-            stroke.Color = Color3.fromRGB(239, 68, 68)
+    local function makeToggle(y, labelText, getVal, onToggle)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, -24, 0, 32)
+        btn.Position = UDim2.fromOffset(12, y)
+        btn.BackgroundColor3 = Color3.fromRGB(24, 32, 48)
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 11
+        btn.AutoButtonColor = false
+        btn.Parent = panel
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+        local function refresh()
+            local v = getVal()
+            btn.Text = labelText .. (v and ": ON" or ": OFF")
+            btn.TextColor3 = v and Color3.fromRGB(74, 222, 128) or Color3.fromRGB(248, 113, 113)
+            btn.BackgroundColor3 = v and Color3.fromRGB(20, 42, 36) or Color3.fromRGB(38, 24, 30)
         end
+        btn.Activated:Connect(function()
+            onToggle()
+            refresh()
+        end)
+        refresh()
+        return refresh
     end
 
-    pill.Activated:Connect(function()
+    makeToggle(42, "4x Multi-Roll", function() return state.enabled end, function()
         state.enabled = not state.enabled
-        syncVisual()
         if state.enabled then
             enforceMultiRoll()
             selectX4Picker()
         end
     end)
 
+    makeToggle(80, "Instant Roll (Zero Anim)", function() return state.instantRoll end, function()
+        state.instantRoll = not state.instantRoll
+        applyTimingTable(state.instantRoll)
+    end)
+
+    local arcadeLabel = Instance.new("TextLabel")
+    arcadeLabel.Size = UDim2.new(1, -24, 0, 16)
+    arcadeLabel.Position = UDim2.fromOffset(12, 152)
+    arcadeLabel.BackgroundTransparency = 1
+    arcadeLabel.Font = Enum.Font.Gotham
+    arcadeLabel.TextSize = 10
+    arcadeLabel.TextXAlignment = Enum.TextXAlignment.Left
+    arcadeLabel.TextColor3 = Color3.fromRGB(148, 163, 184)
+    arcadeLabel.Text = "ArcadeLuck Server (Real, max 5x): --"
+    arcadeLabel.Parent = panel
+
+    makeToggle(118, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
+        state.autoArcadeLuck = not state.autoArcadeLuck
+        startArcadeLuckLoop()
+    end)
+
+    table.insert(state.conns, LocalPlayer:GetAttributeChangedSignal("ArcadeLuck"):Connect(function()
+        local al = tonumber(LocalPlayer:GetAttribute("ArcadeLuck")) or 1
+        arcadeLabel.Text = string.format("ArcadeLuck Server (Real, max 5x): x%.1f", al)
+    end))
+
+    local visTitle = Instance.new("TextLabel")
+    visTitle.Size = UDim2.new(1, -24, 0, 16)
+    visTitle.Position = UDim2.fromOffset(12, 174)
+    visTitle.BackgroundTransparency = 1
+    visTitle.Font = Enum.Font.GothamBold
+    visTitle.TextSize = 10
+    visTitle.TextXAlignment = Enum.TextXAlignment.Left
+    visTitle.TextColor3 = Color3.fromRGB(250, 204, 21)
+    visTitle.Text = "LUCK HUD [Visual Only - RNG is Server]:"
+    visTitle.Parent = panel
+
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -24, 0, 28)
+    row.Position = UDim2.fromOffset(12, 194)
+    row.BackgroundTransparency = 1
+    row.Parent = panel
+    local layout = Instance.new("UIListLayout", row)
+    layout.FillDirection = Enum.FillDirection.Horizontal
+    layout.Padding = UDim.new(0, 6)
+
+    local presets = {
+        { label = "REAL", val = 0 },
+        { label = "100x", val = 100 },
+        { label = "500x", val = 500 },
+        { label = "1000x", val = 1000 },
+    }
+    local pBtns = {}
+    local function paintPresets()
+        for _, info in ipairs(pBtns) do
+            local active = (state.visualLuckValue == info.val)
+            info.btn.BackgroundColor3 = active and Color3.fromRGB(56, 189, 248) or Color3.fromRGB(30, 41, 59)
+            info.btn.TextColor3 = active and Color3.fromRGB(15, 23, 42) or Color3.fromRGB(226, 232, 240)
+        end
+    end
+    for _, p in ipairs(presets) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0.25, -4.5, 1, 0)
+        b.BorderSizePixel = 0
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 11
+        b.Text = p.label
+        b.AutoButtonColor = false
+        b.Parent = row
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        b.Activated:Connect(function()
+            state.visualLuckValue = p.val
+            applyVisualLuck()
+            paintPresets()
+        end)
+        table.insert(pBtns, { btn = b, val = p.val })
+    end
+    paintPresets()
+
+    local note = Instance.new("TextLabel")
+    note.Size = UDim2.new(1, -24, 0, 18)
+    note.Position = UDim2.fromOffset(12, 226)
+    note.BackgroundTransparency = 1
+    note.Font = Enum.Font.Gotham
+    note.TextSize = 10
+    note.TextXAlignment = Enum.TextXAlignment.Left
+    note.TextColor3 = Color3.fromRGB(148, 163, 184)
+    note.Text = "Luck 100x nao altera RNG do servidor (so Visual + Arcade)"
+    note.Parent = panel
+
+    pill.Activated:Connect(function()
+        panel.Visible = not panel.Visible
+    end)
+
     table.insert(state.conns, UserInputService.InputBegan:Connect(function(inp, gp)
         if gp then return end
         if inp.KeyCode == Enum.KeyCode.RightShift then
-            pill.Visible = not pill.Visible
+            panel.Visible = not panel.Visible
         end
     end))
 
@@ -525,4 +827,4 @@ local function buildHud()
 end
 
 pcall(buildHud)
-print(string.format("[YDX] 4x Multi-Roll Proxy ativado! (upvals=%d) X4 selecionado.", swappedCount))
+print(string.format("[YDX] 4x + Instant Roll + Auto Arcade Luck ativado! (upvals=%d)", swappedCount))
