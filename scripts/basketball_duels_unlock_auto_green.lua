@@ -35,6 +35,9 @@ if GENV.__YDX_BBALL_CLEANUP then
 	pcall(GENV.__YDX_BBALL_CLEANUP)
 end
 
+local HttpService = game:GetService("HttpService")
+local PRESET_FILE = "ydx_bball_preset.json"
+
 local CFG = {
 	AutoGreen = true,
 	GreenPct = 80, -- 80% = exact Config.FE (0.8)
@@ -93,6 +96,58 @@ local function trackConn(c)
 	table.insert(Connections, c)
 	return c
 end
+
+local function savePreset()
+	if not writefile then return end
+	pcall(function()
+		local payload = {
+			cosmetics = {
+				ball = LocalEquipped.ball,
+				scorefx = LocalEquipped.scorefx,
+				anim = LocalEquipped.anim,
+			},
+			cfg = {
+				AutoGreen = CFG.AutoGreen,
+				GreenPct = CFG.GreenPct,
+				AutoPlay = CFG.AutoPlay,
+				BotStyle = CFG.BotStyle,
+				BotSmartPass = CFG.BotSmartPass,
+				BotAbilities = CFG.BotAbilities,
+				UnlockCosmetics = CFG.UnlockCosmetics,
+				UnlockPasses = CFG.UnlockPasses,
+				AutoSkipSpin = CFG.AutoSkipSpin,
+			},
+		}
+		writefile(PRESET_FILE, HttpService:JSONEncode(payload))
+	end)
+end
+
+local function loadPreset()
+	if not (isfile and readfile) then return end
+	local okEx, exists = pcall(isfile, PRESET_FILE)
+	if not okEx or not exists then return end
+	pcall(function()
+		local raw = readfile(PRESET_FILE)
+		local decoded = HttpService:JSONDecode(raw)
+		if type(decoded) == "table" then
+			if type(decoded.cfg) == "table" then
+				for k, v in pairs(decoded.cfg) do
+					if CFG[k] ~= nil and type(v) == type(CFG[k]) then
+						CFG[k] = v
+					end
+				end
+			end
+			if type(decoded.cosmetics) == "table" then
+				for _, k in ipairs({ "ball", "scorefx", "anim" }) do
+					if type(decoded.cosmetics[k]) == "string" then
+						LocalEquipped[k] = decoded.cosmetics[k]
+					end
+				end
+			end
+		end
+	end)
+end
+loadPreset()
 
 -- =========================================================================
 -- UNLOCK ALL (COSMETICS & GAMEPASSES ONLY)
@@ -319,9 +374,19 @@ Profile.call = function(method, ...)
 	if CFG.UnlockCosmetics and method == "equipCosmetic" then
 		local kind = args[1]
 		local rawId = args[2]
+		local resolvedStored = rawId
+		if rawId == "@random" then
+			resolvedStored = Cosmetics.RANDOM
+		elseif rawId == "@default" and kind == "scorefx" then
+			resolvedStored = ""
+		end
+		if type(kind) == "string" and (kind == "ball" or kind == "scorefx" or kind == "anim") then
+			LocalEquipped[kind] = resolvedStored
+			savePreset()
+			STATE.Dirty = true
+		end
 		local okR, realRes = pcall(ORIG.ProfileCall, method, table.unpack(args, 1, args.n))
 		if okR and type(realRes) == "table" and realRes.ok then
-			LocalEquipped[kind] = nil
 			applyCosmeticAttribute(kind, rawId)
 			if type(realRes.profile) == "table" then
 				syncReplicaData(realRes.profile)
@@ -331,13 +396,6 @@ Profile.call = function(method, ...)
 			return realRes
 		end
 		if type(kind) == "string" and (kind == "ball" or kind == "scorefx" or kind == "anim") then
-			local resolvedStored = rawId
-			if rawId == "@random" then
-				resolvedStored = Cosmetics.RANDOM
-			elseif rawId == "@default" and kind == "scorefx" then
-				resolvedStored = ""
-			end
-			LocalEquipped[kind] = resolvedStored
 			patchLiveTablesOnly()
 			if type(Profile.data) == "table" and type(Profile.data.cosmetics) == "table" then
 				Profile.data.cosmetics.equipped[kind] = resolvedStored
@@ -358,7 +416,8 @@ Profile.call = function(method, ...)
 end
 
 Cosmetics.resolve = function(plr, kind, round)
-	if CFG.UnlockCosmetics and plr == LP and LocalEquipped[kind] ~= nil then
+	local isLocalPlr = (plr == LP) or (typeof(plr) == "Instance" and plr:IsA("Player") and plr.UserId == LP.UserId)
+	if CFG.UnlockCosmetics and isLocalPlr and LocalEquipped[kind] ~= nil then
 		local eq = LocalEquipped[kind]
 		if eq == "" then
 			return Cosmetics.DEFAULT and Cosmetics.DEFAULT[kind] or ""
@@ -378,20 +437,48 @@ Cosmetics.resolve = function(plr, kind, round)
 	return ORIG.CosmeticsResolve(plr, kind, round)
 end
 
+local function enforceSavedCosmetics(pulseAnim)
+	if not (STATE.Running and CFG.UnlockCosmetics) then return end
+	for kind, eqId in pairs(LocalEquipped) do
+		if eqId ~= nil then
+			applyCosmeticAttribute(kind, eqId == Cosmetics.RANDOM and "@random" or (eqId == "" and "@default" or eqId))
+		end
+	end
+	if pulseAnim and LocalEquipped.anim ~= nil then
+		local curPool = LP:GetAttribute("AnimPool") or ""
+		LP:SetAttribute("AnimPool", curPool .. " ")
+		task.defer(function()
+			if STATE.Running then
+				LP:SetAttribute("AnimPool", curPool)
+			end
+		end)
+	end
+end
+
 for kind, attrName in pairs(Cosmetics.EQUIP_ATTR or {}) do
 	trackConn(LP:GetAttributeChangedSignal(attrName):Connect(function()
 		if not STATE.Running or not CFG.UnlockCosmetics then return end
 		local eq = LocalEquipped[kind]
 		if eq ~= nil then
 			local cur = LP:GetAttribute(attrName)
-			if cur ~= eq and eq ~= "" then
+			local targetAttr = (eq == "" and (Cosmetics.DEFAULT and Cosmetics.DEFAULT[kind] or "")) or eq
+			if cur ~= targetAttr then
 				task.defer(function()
 					if STATE.Running and CFG.UnlockCosmetics and LocalEquipped[kind] == eq then
-						applyCosmeticAttribute(kind, eq == Cosmetics.RANDOM and "@random" or eq)
+						applyCosmeticAttribute(kind, eq == Cosmetics.RANDOM and "@random" or (eq == "" and "@default" or eq))
 					end
 				end)
 			end
 		end
+	end))
+end
+
+for _, matchAttr in ipairs({ "InMatch", "MatchId" }) do
+	trackConn(LP:GetAttributeChangedSignal(matchAttr):Connect(function()
+		if not (STATE.Running and CFG.UnlockCosmetics) then return end
+		enforceSavedCosmetics(true)
+		task.delay(0.15, function() enforceSavedCosmetics(true) end)
+		task.delay(0.65, function() enforceSavedCosmetics(true) end)
 	end))
 end
 
@@ -592,10 +679,28 @@ local function computeBotFrame(s)
 		holder = s.players[ball.owner]
 	end
 
-	-- 1. Loose ball / Rebound chase
+	-- 1. Loose ball / Ground ball / Rebound chase (+ "J" lunge steal & grab)
 	if not holder and ball and (ball.state == "loose" or ball.state == "shot" or ball.state == "pass") then
-		local tx = (ball.x or HOOP.x) + (ball.vx or 0) * 0.14
-		local ty = (ball.y or HOOP.y + 8) + (ball.vy or 0) * 0.14
+		-- Closeout & jump if an opponent JUST released a shot right in front of us!
+		if ball.state == "shot" and ball.shot and (ball.shot.t or 1) < 0.24 and not ball.shot.oop then
+			local shooter = s.players and s.players[ball.shot.pi or ball.shot.shooter]
+			if shooter and shooter.team ~= me.team then
+				local distSh = len2(shooter.x - me.x, shooter.y - me.y)
+				if distSh <= 9.5 then
+					local ux, uy = Court.unit(shooter.x - me.x, shooter.y - me.y)
+					out.mx, out.my = ux, uy
+					if now - BotMem.lastJumpAt > 0.65 then
+						table.insert(out.actions, { t = "jump" })
+						BotMem.lastJumpAt = now
+					end
+					STATE.BotAction = "DEF: Late Shot Block!"
+					return out
+				end
+			end
+		end
+
+		local tx = (ball.x or HOOP.x) + (ball.vx or 0) * 0.12
+		local ty = (ball.y or HOOP.y + 8) + (ball.vy or 0) * 0.12
 		if ball.state == "pass" and ball.pass and ball.pass.to == (me.idx or MyIdx) then
 			if now - BotMem.lastPassAt > 0.6 then
 				table.insert(out.actions, { t = "pass" })
@@ -604,11 +709,22 @@ local function computeBotFrame(s)
 		end
 		local dx, dy = tx - me.x, ty - me.y
 		local d = len2(dx, dy)
-		if d > 0.4 then
+		if d > 0.25 then
 			local ux, uy = Court.unit(dx, dy)
 			out.mx, out.my = ux, uy
 		end
-		STATE.BotAction = "Chasing Rebound"
+		if ball.state == "loose" and (ball.z or 0) < 4.5 then
+			if d <= 5.2 and (now - BotMem.lastTapAt) > 0.78 then
+				table.insert(out.actions, { t = "tap" })
+				BotMem.lastTapAt = now
+			end
+			if d <= 3.6 then
+				table.insert(out.actions, { t = "grab" })
+			end
+			STATE.BotAction = "Loose Ball: Steal/Grab [J]"
+		else
+			STATE.BotAction = "Chasing Rebound"
+		end
 		if (now - BotMem.holdStartAt) > 1.35 then
 			BotMem.botHolding = false
 		end
@@ -893,57 +1009,94 @@ local function computeBotFrame(s)
 	end
 
 	if targetOpp then
-		local predX = targetOpp.x + (targetOpp.vx or 0) * 0.13
-		local predY = targetOpp.y + (targetOpp.vy or 0) * 0.13
+		local distToCarrier = len2(targetOpp.x - me.x, targetOpp.y - me.y)
+		local isShooting = targetOpp.gather ~= nil or (targetOpp.air ~= nil)
+		local predTime = isShooting and 0.02 or 0.06
+		local predX = targetOpp.x + (targetOpp.vx or 0) * predTime
+		local predY = targetOpp.y + (targetOpp.vy or 0) * predTime
 		local dOppHoop = Court.distHoop(predX, predY)
 		local uxH, uyH = Court.unit(HOOP.x - predX, HOOP.y - predY)
-		local guardGap = dOppHoop < 25 and 3.4 or 4.3
+
+		-- Tight lockdown gap (never walk backwards or leave open 3s!)
+		-- When opponent starts shooting/gathering, smother straight into their face!
+		local guardGap
+		if isShooting then
+			guardGap = 0.55
+		elseif dOppHoop < 10 then
+			guardGap = 1.50
+		elseif dOppHoop <= 25.5 then
+			guardGap = 1.70
+		else
+			guardGap = 2.40
+		end
+
 		local gx = predX + uxH * guardGap
 		local gy = predY + uyH * guardGap
 
-		if Court.distHoop(gx, gy) < 2.2 then
-			gx = HOOP.x - uxH * 2.2
-			gy = HOOP.y - uyH * 2.2
+		if Court.distHoop(gx, gy) < 1.8 then
+			gx = HOOP.x - uxH * 1.8
+			gy = HOOP.y - uyH * 1.8
 		end
 
 		local mxDx, mxDy = gx - me.x, gy - me.y
 		local distSpot = len2(mxDx, mxDy)
-		if distSpot > 0.25 then
+		if distSpot > 0.18 then
 			local sx, sy = Court.unit(mxDx, mxDy)
-			local mul = math.min(1, distSpot / 1.35)
+			local mul = math.min(1, distSpot / 0.60)
 			out.mx, out.my = sx * mul, sy * mul
-			if distSpot > 2.8 and now - BotMem.lastSlideAt > 1.2 then
+			if distSpot > 1.85 and now - BotMem.lastSlideAt > 0.85 then
 				table.insert(out.actions, { t = "slide", dx = sx, dy = sy })
 				BotMem.lastSlideAt = now
 			end
 		end
 
-		local distToCarrier = len2(targetOpp.x - me.x, targetOpp.y - me.y)
 		triggerBotAbility(me, targetOpp, "defense", out.actions)
 
-		-- Anti-Fake Block / Contest
-		if targetOpp.gather and not (targetOpp.fake and targetOpp.fake > 0) then
-			local gT = tonumber(targetOpp.gather.t) or 0
-			local gG = tonumber(targetOpp.gather.ground) or 0.16
-			if (targetOpp.gather.jumped or gT >= gG * 0.85) and distToCarrier < 7.6 and now - BotMem.lastJumpAt > 0.75 then
+		-- Fast Anti-Fake Closeout & Block Jump on ANY nearby opponent shooting
+		local shooter = targetOpp
+		if not (shooter.gather and not (shooter.fake and shooter.fake > 0)) then
+			for _, op in ipairs(s.players or {}) do
+				if op.team ~= me.team and op.gather and not (op.fake and op.fake > 0) then
+					if len2(op.x - me.x, op.y - me.y) < 10.5 then
+						shooter = op
+						break
+					end
+				end
+			end
+		end
+
+		if shooter and shooter.gather and not (shooter.fake and shooter.fake > 0) then
+			local distSh = len2(shooter.x - me.x, shooter.y - me.y)
+			local gT = tonumber(shooter.gather.t) or 0
+			local gG = tonumber(shooter.gather.ground) or 0.16
+			-- Smother directly toward shooter so we never back away
+			local cx, cy = Court.unit(shooter.x - me.x, shooter.y - me.y)
+			if distSh > 0.5 then
+				out.mx, out.my = cx, cy
+			end
+			if (shooter.gather.jumped or gT >= math.min(0.11, gG * 0.60)) and distSh <= 10.5 and (now - BotMem.lastJumpAt) > 0.65 then
 				table.insert(out.actions, { t = "jump" })
 				BotMem.lastJumpAt = now
-				STATE.BotAction = "DEF: Blocking Shot!"
+				STATE.BotAction = "DEF: Jumping Contest!"
+				return out
+			end
+			STATE.BotAction = "DEF: Closing Out!"
+			return out
+		end
+
+		-- Aggressive "J" (tap) Steal on ball handler
+		local carrierSpd = len2(targetOpp.vx or 0, targetOpp.vy or 0)
+		local noAnkleTrap = not (targetOpp.buff and targetOpp.buff.ankle)
+		if targetOpp == holder and distToCarrier <= 5.0 and noAnkleTrap and (now - BotMem.lastTapAt) > 0.85 then
+			if targetOpp.move or distToCarrier <= 4.1 or carrierSpd < 4.5 then
+				table.insert(out.actions, { t = "tap" })
+				BotMem.lastTapAt = now
+				STATE.BotAction = "DEF: Stealing [J]"
 				return out
 			end
 		end
 
-		-- Smart Steal (avoid ankle-taker buff & spam cooldown)
-		local carrierSpd = len2(targetOpp.vx or 0, targetOpp.vy or 0)
-		local noAnkleTrap = not (targetOpp.buff and targetOpp.buff.ankle)
-		if targetOpp == holder and distToCarrier < 3.9 and noAnkleTrap and (targetOpp.move or carrierSpd < 3.0) and now - BotMem.lastTapAt > 1.85 then
-			table.insert(out.actions, { t = "tap" })
-			BotMem.lastTapAt = now
-			STATE.BotAction = "DEF: Smart Steal"
-			return out
-		end
-
-		STATE.BotAction = "DEF: Guarding Ball"
+		STATE.BotAction = "DEF: Lockdown Guard"
 	end
 
 	return out
@@ -1509,6 +1662,7 @@ makeToggle(PGame, "AutoGreen", "Auto Green (Anti-Hold)", "Hits exact 80% Green e
 	CFG.AutoGreen = v
 	STATE.LastShotStatus = v and "Ready" or "Auto Green OFF"
 	STATE.Dirty = true
+	savePreset()
 end)
 
 local ShotCard = Instance.new("Frame")
@@ -1565,18 +1719,21 @@ Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 6)
 MinusBtn.Activated:Connect(function()
 	CFG.GreenPct = math.clamp(CFG.GreenPct - 1, 74, 86)
 	PctLbl.Text = tostring(CFG.GreenPct) .. "%"
+	savePreset()
 end)
 PlusBtn.Activated:Connect(function()
 	CFG.GreenPct = math.clamp(CFG.GreenPct + 1, 74, 86)
 	PctLbl.Text = tostring(CFG.GreenPct) .. "%"
+	savePreset()
 end)
 
 makeSection(PGame, "Smart Auto Play Bot [B]", 4)
-makeToggle(PGame, "AutoPlay", "Auto Play Bot", "AI Offense, Iso, Defense, Blocks & Steals", CFG.AutoPlay, 5, function(v)
+makeToggle(PGame, "AutoPlay", "Auto Play Bot", "AI Offense, Lockdown Defense, Blocks & Steals", CFG.AutoPlay, 5, function(v)
 	CFG.AutoPlay = v
 	BotMem.botHolding = false
 	STATE.BotAction = v and "Active" or "Standby"
 	STATE.Dirty = true
+	savePreset()
 end)
 
 -- Bot Style selector + Live Bot Action pill
@@ -1615,14 +1772,17 @@ StyleBtn.Activated:Connect(function()
 	local idx = table.find(STYLES_ORDER, CFG.BotStyle) or 1
 	CFG.BotStyle = STYLES_ORDER[(idx % #STYLES_ORDER) + 1]
 	StyleBtn.Text = CFG.BotStyle
+	savePreset()
 end)
 
 makeToggle(PGame, "BotSmartPass", "Bot: Smart Pass (2v2+)", "Passes to wide-open teammates & cuts", CFG.BotSmartPass, 7, function(v)
 	CFG.BotSmartPass = v
+	savePreset()
 end)
 
 makeToggle(PGame, "BotAbilities", "Bot: Auto Abilities", "Uses equipped offense/defense abilities", CFG.BotAbilities, 8, function(v)
 	CFG.BotAbilities = v
+	savePreset()
 end)
 
 -- === TAB 2: UNLOCKS (Cosmetics & Gamepasses) ===
@@ -1632,25 +1792,49 @@ makeSection(PUnlocks, "Cosmetics & Gamepasses Only", 1)
 makeToggle(PUnlocks, "UnlockCosmetics", "Unlock All Cosmetics", "61 Balls + 44 ScoreFX + 18 Anim Packs", CFG.UnlockCosmetics, 2, function(v)
 	CFG.UnlockCosmetics = v
 	applyAllUnlocks()
+	enforceSavedCosmetics(true)
+	savePreset()
 end)
 
 makeToggle(PUnlocks, "UnlockPasses", "Unlock Gamepasses", "Instant Spin + Open All Packs", CFG.UnlockPasses, 3, function(v)
 	CFG.UnlockPasses = v
 	applyAllUnlocks()
+	savePreset()
 end)
 
 makeToggle(PUnlocks, "AutoSkipSpin", "Auto-Skip Spin Reel", "Skips Locker wait automatically", CFG.AutoSkipSpin, 4, function(v)
 	CFG.AutoSkipSpin = v
+	savePreset()
 end)
 
+local SavedCard = Instance.new("Frame")
+SavedCard.Size = UDim2.new(1, 0, 0, 34)
+SavedCard.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
+SavedCard.BorderSizePixel = 0
+SavedCard.LayoutOrder = 5
+SavedCard.Parent = PUnlocks
+Instance.new("UICorner", SavedCard).CornerRadius = UDim.new(0, 9)
+
+local SavedLbl = Instance.new("TextLabel")
+SavedLbl.Size = UDim2.new(1, -16, 1, 0)
+SavedLbl.Position = UDim2.fromOffset(8, 0)
+SavedLbl.BackgroundTransparency = 1
+SavedLbl.Font = Enum.Font.Gotham
+SavedLbl.TextSize = 10
+SavedLbl.TextXAlignment = Enum.TextXAlignment.Left
+SavedLbl.TextTruncate = Enum.TextTruncate.AtEnd
+SavedLbl.TextColor3 = Color3.fromRGB(165, 195, 225)
+SavedLbl.Text = "Saved Preset: Auto-loads on Rejoin"
+SavedLbl.Parent = SavedCard
+
 local OpenBtn = Instance.new("TextButton")
-OpenBtn.Size = UDim2.new(1, 0, 0, 38)
+OpenBtn.Size = UDim2.new(1, 0, 0, 36)
 OpenBtn.BackgroundColor3 = Color3.fromRGB(44, 198, 130)
 OpenBtn.Font = Enum.Font.GothamBold
 OpenBtn.TextSize = 12
 OpenBtn.TextColor3 = Color3.fromRGB(10, 16, 20)
 OpenBtn.Text = "OPEN ALL BAG PACKS NOW"
-OpenBtn.LayoutOrder = 5
+OpenBtn.LayoutOrder = 6
 OpenBtn.Parent = PUnlocks
 Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(0, 9)
 
@@ -1737,9 +1921,16 @@ MinBtn.Activated:Connect(function()
 	MinBtn.Text = CFG.Minimized and "+" or "-"
 end)
 
--- Safe Elevated Heartbeat UI Sync (zero cross-identity errors)
+-- Safe Elevated Heartbeat UI Sync + Match Cosmetic Watchdog
+local LastCosmWatch = 0
 trackConn(RunService.Heartbeat:Connect(function()
-	if not STATE.Running or not STATE.Dirty then return end
+	if not STATE.Running then return end
+	local now = os.clock()
+	if CFG.UnlockCosmetics and (now - LastCosmWatch) > 0.5 then
+		LastCosmWatch = now
+		pcall(enforceSavedCosmetics, false)
+	end
+	if not STATE.Dirty then return end
 	STATE.Dirty = false
 	pcall(function()
 		if ShotStatusLbl and ShotStatusLbl.Parent then
@@ -1750,6 +1941,12 @@ trackConn(RunService.Heartbeat:Connect(function()
 		end
 		if MiniStatLbl and MiniStatLbl.Parent then
 			MiniStatLbl.Text = string.format("GREEN: %s  |  BOT: %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
+		end
+		if SavedLbl and SavedLbl.Parent then
+			SavedLbl.Text = string.format("Preset: Ball=%s | FX=%s | Anim=%s",
+				tostring(LocalEquipped.ball or "Default"),
+				tostring(LocalEquipped.scorefx or "Default"),
+				tostring(LocalEquipped.anim or "Default"))
 		end
 	end)
 end))
@@ -1791,4 +1988,13 @@ GENV.__YDX_BBALL_CLEANUP = function()
 end
 
 applyAllUnlocks()
-print("[BasketballDuels] v2 Loaded! Precision Auto Green + Smart Auto Play Bot + Tabbed GUI Ready.")
+enforceSavedCosmetics(true)
+task.spawn(function()
+	for _, kind in ipairs({ "ball", "scorefx", "anim" }) do
+		local eq = LocalEquipped[kind]
+		if eq ~= nil and BACKUP.Owned and (tonumber(BACKUP.Owned[eq]) or 0) >= 1 then
+			pcall(ORIG.ProfileCall, "equipCosmetic", kind, eq == "" and "@default" or eq)
+		end
+	end
+end)
+print("[BasketballDuels] v3 Loaded! Auto-Save Preset + Match Skins + Lockdown Bot + Auto Green.")

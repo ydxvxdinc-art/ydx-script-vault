@@ -578,11 +578,11 @@
     "badge": "SMART BOT + 100% GREEN + 123 COSMETICS",
     "accent": "#30e296",
     "updated": "2026-12-07",
-    "description": "Suite completa para Basketball Duels: Auto Green de alta precisao Anti-Hold (sincronizado direto com Sim.predictOwn/FX.flash, solta no 80% exato mesmo segurando o botao), Auto Play Bot inteligente [B] com 3 estilos (SMART PRO, 3PT HUNTER, SLASHER), defesa com anti-fake + tocos/roubos, passe inteligente (2v2+) e habilidades automaticas, alem de Unlock All EXCLUSIVO para Cosmeticos (123/123) e Gamepasses (Instant Spin + Open All Packs) em GUI moderno com abas [RightShift].",
+    "description": "Suite completa para Basketball Duels: Auto Green de alta precisao Anti-Hold (sincronizado com Sim.predictOwn/FX.flash), Auto Play Bot inteligente [B] com 3 estilos (SMART PRO, 3PT HUNTER, SLASHER), defesa lockdown colada + closeout/salto para toco + roubo [J] (on-ball e bola no chao), passe inteligente (2v2+), habilidades automaticas, Unlock All EXCLUSIVO para Cosmeticos (123/123) e Gamepasses (Instant Spin + Open All Packs) com skin persistente em partida e auto-save de preset ao dar rejoin.",
     "features": [
-      "Auto Play Bot Inteligente [B] (3 Estilos + Defesa/Passe)",
+      "Auto Play Bot Lockdown [B] (Closeout, Toco e Roubo J)",
       "Auto Green Preciso Anti-Hold (Sync Sim.predictOwn)",
-      "Unlock All Cosmeticos (61 Bolas, 44 FX, 18 Anims)",
+      "Unlock All Cosmeticos + Auto-Save Preset ao Dar Rejoin",
       "Passes (Instant Spin + Open All) + GUI Abas [RShift]"
     ]
   }
