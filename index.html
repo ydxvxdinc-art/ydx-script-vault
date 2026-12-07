@@ -941,7 +941,7 @@
         <input type="text" id="searchInput" placeholder="Filtrar modulos por nome, jogo ou feature (ex: chess, wolvot, vip, unlock)..." />
       </div>
       <div class="filter-group" id="filterTabs">
-        <button class="filter-pill active" data-filter="all" type="button">ALL [<span id="totalCountBadge">22</span>]</button>
+        <button class="filter-pill active" data-filter="all" type="button">ALL [<span id="totalCountBadge">23</span>]</button>
         <button class="filter-pill" data-filter="Subway Surfing" type="button">SUBWAY SURFING</button>
         <button class="filter-pill" data-filter="Chess Duels" type="button">CHESS DUELS</button>
         <button class="filter-pill" data-filter="Turbo Soccer" type="button">TURBO SOCCER</button>
@@ -962,6 +962,7 @@
         <button class="filter-pill" data-filter="Untitled Monkey Game" type="button">MONKEY GAME [KEIS]</button>
         <button class="filter-pill" data-filter="BMX LIFE" type="button">BMX LIFE</button>
         <button class="filter-pill" data-filter="Roll a Username" type="button">ROLL A USERNAME</button>
+        <button class="filter-pill" data-filter="Basketball Duels" type="button">BASKETBALL DUELS</button>
       </div>
     </div>
 
@@ -1449,6 +1450,25 @@
           "Storage Infinito Smart + Auto Market (>20k)",
           "Auto Arcade Luck Real (5x) + HUD [RShift]"
         ]
+      },
+      {
+        id: "basketball-duels-unlock",
+        title: "Basketball Duels - Cosmetics & Gamepasses Unlock All + Auto Green",
+        game: "Basketball Duels",
+        gameUrl: "https://www.roblox.com/games/134954408729617/Basketball-Duels",
+        placeIds: [134954408729617],
+        category: "COSMETICS UNLOCK + PASSES + AUTO GREEN",
+        file: "scripts/basketball_duels_unlock_auto_green.lua",
+        badge: "123 COSMETICS + PASSES + AUTO GREEN",
+        accent: "#30e296",
+        updated: "2026-12-07",
+        description: "Suite focada para Basketball Duels: Unlock All EXCLUSIVO para Cosmeticos (61 Bolas, 44 Score FX, 18 Anim Packs) e Gamepasses (Instant Spin + Open All Packs com abertura em lote real da mochila), alem de Auto Green Anti-Hold que solta no verde exato mesmo se continuar segurando.",
+        features: [
+          "Auto Green Anti-Hold (Solta no Verde Mesmo Segurando)",
+          "Unlock All Cosmeticos (61 Bolas, 44 ScoreFX, 18 Anims)",
+          "Unlock Gamepasses (Instant Spin + Open All Packs)",
+          "Ajuste de % Green + HUD [RightShift]"
+        ]
       }
     ];
 
@@ -1563,6 +1583,10 @@
       "roll-username-4x": {
         description: "All-in-one suite for Roll a Username: 4x/6x/10x/20x Multi-Roll with responsive dynamic Grid layout, Instant Parallel Reveal, Headless Turbo Farm (~9 names/s), Smart Infinite Storage, Auto Market (> $20K auto-listing with 1.5x-5x price selector), Auto Arcade Luck (real 5x) & [RightShift] panel.",
         features: ["4x / 6x / 10x / 20x Multi-Roll + Dynamic Grid", "Instant Reveal + Turbo Farm (~9 names/s)", "Smart Infinite Storage + Auto Market (> $20K)", "Auto Arcade Luck (Real 5x) + [RShift]"]
+      },
+      "basketball-duels-unlock": {
+        description: "Focused suite for Basketball Duels: Unlock All EXCLUSIVELY for Cosmetics (61 Balls, 44 Score FX, 18 Anim Packs with working Locker & in-match equip) and Gamepasses (Instant Spin with auto-skip & Open All Packs with batch bag opener), plus Anti-Hold Auto Green that releases right on the Green center even while you keep holding.",
+        features: ["Anti-Hold Auto Green (Releases on Green While Held)", "Unlock All Cosmetics (61 Balls, 44 ScoreFX, 18 Anims)", "Unlock Gamepasses (Instant Spin + Open All Packs)", "Adjustable Green % Target + HUD [RightShift]"]
       }
     };
     let lang = localStorage.getItem("ydx_lang") || ((navigator.language || "en").toLowerCase().startsWith("pt") ? "pt" : "en");

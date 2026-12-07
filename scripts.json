@@ -563,5 +563,27 @@
       "Storage Infinito Smart + Auto Market (>20k)",
       "Auto Arcade Luck Real (5x) + HUD [RShift]"
     ]
+  },
+  {
+    "id": "basketball-duels-unlock",
+    "title": "Basketball Duels - Cosmetics & Gamepasses Unlock All + Auto Green",
+    "game": "Basketball Duels",
+    "gameUrl": "https://www.roblox.com/games/134954408729617/Basketball-Duels",
+    "placeIds": [
+      134954408729617
+    ],
+    "universeId": 10773229738,
+    "category": "COSMETICS UNLOCK + PASSES + AUTO GREEN",
+    "file": "scripts/basketball_duels_unlock_auto_green.lua",
+    "badge": "123 COSMETICS + PASSES + AUTO GREEN",
+    "accent": "#30e296",
+    "updated": "2026-12-07",
+    "description": "Suite focada para Basketball Duels: Unlock All EXCLUSIVO para Cosmeticos (61 Bolas, 44 Score FX, 18 Anim Packs com equip local funcional no Locker e em quadra) e Gamepasses (Instant Spin com auto-skip de roleta e Open All Packs com abertura em lote real dos pacotes da mochila), alem de Auto Green Anti-Hold que solta a bola automaticamente no ponto verde exato mesmo se o jogador continuar segurando o botao.",
+    "features": [
+      "Auto Green Anti-Hold (Solta no Verde Mesmo Segurando)",
+      "Unlock All Cosmeticos (61 Bolas, 44 ScoreFX, 18 Anims)",
+      "Unlock Gamepasses (Instant Spin + Open All Packs)",
+      "Ajuste de % Green + HUD [RightShift]"
+    ]
   }
 ]
