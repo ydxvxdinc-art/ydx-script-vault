@@ -566,24 +566,24 @@
   },
   {
     "id": "basketball-duels-unlock",
-    "title": "Basketball Duels - Cosmetics & Gamepasses Unlock All + Auto Green",
+    "title": "Basketball Duels - Auto Play Bot, Auto Green & Cosmetics/Passes Unlock All",
     "game": "Basketball Duels",
     "gameUrl": "https://www.roblox.com/games/134954408729617/Basketball-Duels",
     "placeIds": [
       134954408729617
     ],
     "universeId": 10773229738,
-    "category": "COSMETICS UNLOCK + PASSES + AUTO GREEN",
+    "category": "AUTO PLAY BOT + AUTO GREEN + UNLOCK ALL",
     "file": "scripts/basketball_duels_unlock_auto_green.lua",
-    "badge": "123 COSMETICS + PASSES + AUTO GREEN",
+    "badge": "SMART BOT + 100% GREEN + 123 COSMETICS",
     "accent": "#30e296",
     "updated": "2026-12-07",
-    "description": "Suite focada para Basketball Duels: Unlock All EXCLUSIVO para Cosmeticos (61 Bolas, 44 Score FX, 18 Anim Packs com equip local funcional no Locker e em quadra) e Gamepasses (Instant Spin com auto-skip de roleta e Open All Packs com abertura em lote real dos pacotes da mochila), alem de Auto Green Anti-Hold que solta a bola automaticamente no ponto verde exato mesmo se o jogador continuar segurando o botao.",
+    "description": "Suite completa para Basketball Duels: Auto Green de alta precisao Anti-Hold (sincronizado direto com Sim.predictOwn/FX.flash, solta no 80% exato mesmo segurando o botao), Auto Play Bot inteligente [B] com 3 estilos (SMART PRO, 3PT HUNTER, SLASHER), defesa com anti-fake + tocos/roubos, passe inteligente (2v2+) e habilidades automaticas, alem de Unlock All EXCLUSIVO para Cosmeticos (123/123) e Gamepasses (Instant Spin + Open All Packs) em GUI moderno com abas [RightShift].",
     "features": [
-      "Auto Green Anti-Hold (Solta no Verde Mesmo Segurando)",
-      "Unlock All Cosmeticos (61 Bolas, 44 ScoreFX, 18 Anims)",
-      "Unlock Gamepasses (Instant Spin + Open All Packs)",
-      "Ajuste de % Green + HUD [RightShift]"
+      "Auto Play Bot Inteligente [B] (3 Estilos + Defesa/Passe)",
+      "Auto Green Preciso Anti-Hold (Sync Sim.predictOwn)",
+      "Unlock All Cosmeticos (61 Bolas, 44 FX, 18 Anims)",
+      "Passes (Instant Spin + Open All) + GUI Abas [RShift]"
     ]
   }
 ]
