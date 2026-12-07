@@ -544,24 +544,24 @@
   },
   {
     "id": "roll-username-4x",
-    "title": "Roll a Username - 4x Multi-Roll, Instant Spin & Auto Arcade Luck",
+    "title": "Roll a Username - 4x Multi-Roll, Instant Spin, Inf Storage & Arcade Luck",
     "game": "Roll a Username",
     "gameUrl": "https://www.roblox.com/games/92988546226876/Roll-a-Username",
     "placeIds": [
       92988546226876
     ],
     "universeId": 10777301850,
-    "category": "4X MULTI-ROLL + INSTANT SPIN",
+    "category": "4X MULTI-ROLL + INSTANT SPIN + STORAGE",
     "file": "scripts/roll_username_4x.lua",
-    "badge": "4 NAMES + INSTANT ROLL + ARCADE LUCK",
+    "badge": "4X + INSTANT + SMART INF STORAGE",
     "accent": "#38bdf8",
     "updated": "2026-12-06",
-    "description": "Desbloqueia o seletor X4 no [❄️] Roll a Username, abre 4 nomes reais simultaneamente com reveal instantaneo (zera toda espera de animacao de roll), ativa Auto Arcade Luck real em background (ate 5x no servidor) e inclui menu [RightShift] com controle de velocidade e Luck visual.",
+    "description": "Desbloqueia X4 no [❄️] Roll a Username, abre 4 nomes reais por giro com reveal instantaneo (zera espera da animacao), Storage Infinito inteligente (999,999 no HUD + auto-libera espaco vendendo os piores sem apagar Secret/Celestial/Locked/Equipped) e Auto Arcade Luck real ate 5x.",
     "features": [
       "Desbloqueia X4 + Abre 4 Nomes Reais",
       "Instant Roll (Zero Espera de Animacao)",
-      "Auto Arcade Luck Real (Ate 5x no Server)",
-      "Menu [RightShift] + Luck Visual Config."
+      "Storage Infinito Smart (Sem Trava Full)",
+      "Auto Arcade Luck Real (Ate 5x) + [RShift]"
     ]
   }
 ]

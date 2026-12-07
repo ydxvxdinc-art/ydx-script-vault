@@ -5,6 +5,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
@@ -17,6 +18,8 @@ end
 
 local Remotes = Nameroll:WaitForChild("Remotes", 15)
 local GenScript = PlayerScripts and PlayerScripts:WaitForChild("GeneratorPad", 15)
+local InvScript = PlayerScripts and PlayerScripts:FindFirstChild("InventoryController")
+local InvCacheMod = Nameroll:FindFirstChild("InventoryCache")
 
 local AutoSell, Config, Events = nil, nil, nil
 pcall(function() AutoSell = require(Nameroll:FindFirstChild("AutoSell")) end)
@@ -29,6 +32,8 @@ if not env.__YDX_ROLL4X_STATE then
         enabled = true,
         instantRoll = true,
         autoArcadeLuck = true,
+        infiniteStorage = true,
+        realInvMax = tonumber(LocalPlayer:GetAttribute("InventoryMax")) or 65,
         visualLuckMult = 0, -- 0 = OFF (usa Luck real), >0 = mostra Luck * N ou valor fixo
         visualLuckValue = 0, -- >0 = forca texto Luck ex: 100x
         conns = {},
@@ -40,10 +45,12 @@ if not env.__YDX_ROLL4X_STATE then
         realSell = nil,
         realStorePending = nil,
         realInventoryAction = nil,
+        realGetInventory = nil,
         realArcade = nil,
         fakeRoll = nil,
         fakeSell = nil,
         fakeStorePending = nil,
+        fakeGetInventory = nil,
         origRollSpeed = nil,
         origRwait = nil,
         wrappedRollSpeed = nil,
@@ -53,6 +60,7 @@ if not env.__YDX_ROLL4X_STATE then
         patchedRoll = nil,
         patchedSell = nil,
         patchedStore = nil,
+        patchedGetInv = nil,
         handler = nil,
     }
 end
@@ -61,6 +69,13 @@ local state = env.__YDX_ROLL4X_STATE
 state.handler = nil
 state.enabled = true
 state.instantRoll = true
+state.infiniteStorage = true
+do
+    local curMax = tonumber(LocalPlayer:GetAttribute("InventoryMax"))
+    if curMax and curMax > 0 and curMax < 900000 then
+        state.realInvMax = curMax
+    end
+end
 
 for _, conn in ipairs(state.conns) do
     pcall(function() conn:Disconnect() end)
@@ -90,6 +105,9 @@ end
 if not state.realInventoryAction or typeof(state.realInventoryAction) ~= "Instance" then
     state.realInventoryAction = Remotes:WaitForChild("InventoryAction", 15)
 end
+if not state.realGetInventory or typeof(state.realGetInventory) ~= "Instance" then
+    state.realGetInventory = Remotes:WaitForChild("GetInventory", 15)
+end
 if not state.realArcade or typeof(state.realArcade) ~= "Instance" then
     state.realArcade = Remotes:FindFirstChild("Arcade")
 end
@@ -98,7 +116,103 @@ local RollReal = state.realRoll
 local SellReal = state.realSell
 local StorePendingReal = state.realStorePending
 local InventoryActionReal = state.realInventoryAction
+local GetInventoryReal = state.realGetInventory
 local ArcadeReal = state.realArcade
+
+local function freeWorstSlots(countNeeded)
+    if not state.infiniteStorage then return false end
+    local okInv, inv = pcall(function()
+        return GetInventoryReal:InvokeServer()
+    end)
+    if not (okInv and type(inv) == "table" and type(inv.items) == "table") then
+        return false
+    end
+
+    local equippedSet = {}
+    pcall(function()
+        local raw = LocalPlayer:GetAttribute("EquippedJSON")
+        if type(raw) == "string" and #raw > 0 then
+            local dec = HttpService:JSONDecode(raw)
+            if type(dec) == "table" then
+                for _, entry in pairs(dec) do
+                    if type(entry) == "table" and entry.id ~= nil then
+                        equippedSet[entry.id] = true
+                    elseif entry ~= nil then
+                        equippedSet[entry] = true
+                    end
+                end
+            end
+        end
+    end)
+
+    local candidates = {}
+    for _, item in ipairs(inv.items) do
+        if type(item) == "table" and item.id ~= nil then
+            local isProtected = item.locked == true
+                or item.equipped == true
+                or equippedSet[item.id] == true
+                or item.tier == "Secret"
+                or item.tier == "Celestial"
+                or item.original == true
+                or item.m ~= nil
+            if not isProtected then
+                table.insert(candidates, item)
+            end
+        end
+    end
+
+    if #candidates == 0 then
+        return false
+    end
+
+    table.sort(candidates, function(a, b)
+        local oa = tonumber(a.odds) or 0
+        local ob = tonumber(b.odds) or 0
+        if oa ~= ob then return oa < ob end
+        return (tonumber(a.value) or 0) < (tonumber(b.value) or 0)
+    end)
+
+    local toSell = {}
+    for i = 1, math.min(countNeeded or 1, #candidates) do
+        table.insert(toSell, candidates[i].id)
+    end
+    if #toSell == 0 then
+        return false
+    end
+
+    local okSell, resSell = pcall(function()
+        return InventoryActionReal:InvokeServer("sell", toSell, nil)
+    end)
+    return okSell and type(resSell) == "table" and resSell.ok ~= false
+end
+
+local function storePendingWithInfinite(pid)
+    local stOk, stRes = pcall(function()
+        return StorePendingReal:InvokeServer(pid)
+    end)
+    if stOk and type(stRes) == "table" and stRes.reason == "InventoryFull" and state.infiniteStorage then
+        if freeWorstSlots(1) then
+            stOk, stRes = pcall(function()
+                return StorePendingReal:InvokeServer(pid)
+            end)
+        end
+    end
+    return stOk, stRes
+end
+
+local function rollWithInfinite(countArg, sellArg)
+    local ok, res = pcall(function()
+        return RollReal:InvokeServer(countArg, sellArg)
+    end)
+    if ok and type(res) == "table" and not res.ok and res.reason == "InventoryFull" and state.infiniteStorage then
+        if freeWorstSlots(1) then
+            ok, res = pcall(function()
+                return RollReal:InvokeServer(countArg, sellArg)
+            end)
+        end
+    end
+    return ok, res
+end
 
 local function isNewBestResult(r)
     if type(r) ~= "table" then return false end
@@ -164,9 +278,7 @@ end
 local function performMultiRoll(requestedCount, prevAutoSellIds)
     local serverSellIds = flushPrevAutoSellIds(prevAutoSellIds)
 
-    local ok1, res1 = pcall(function()
-        return RollReal:InvokeServer(requestedCount, serverSellIds)
-    end)
+    local ok1, res1 = rollWithInfinite(requestedCount, serverSellIds)
     if not ok1 or type(res1) ~= "table" or not res1.ok then
         return res1
     end
@@ -200,9 +312,7 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
                     crit = false,
                 }
             else
-                local stOk, stRes = pcall(function()
-                    return StorePendingReal:InvokeServer(prevItem.id)
-                end)
+                local stOk, stRes = storePendingWithInfinite(prevItem.id)
                 if stOk and type(stRes) == "table" and stRes.ok then
                     state.storedMap[prevItem.id] = {
                         itemId = stRes.itemId,
@@ -221,9 +331,7 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
 
         local okNext, resNext = false, nil
         for _ = 1, 20 do
-            okNext, resNext = pcall(function()
-                return RollReal:InvokeServer(1, nextSellIds)
-            end)
+            okNext, resNext = rollWithInfinite(1, nextSellIds)
             if okNext and type(resNext) == "table" then
                 if resNext.ok then
                     break
@@ -361,7 +469,8 @@ state.patchedRoll = function(_, reqCount, sellIds)
     if state.enabled and n > 1 then
         return performMultiRoll(math.clamp(math.floor(n), 1, 4), sellIds)
     end
-    return RollReal:InvokeServer(reqCount, sellIds)
+    local _, res = rollWithInfinite(reqCount, sellIds)
+    return res
 end
 
 state.patchedSell = function(_, pid)
@@ -378,7 +487,20 @@ state.patchedStore = function(_, pid)
             return { ok = true, itemId = stored.itemId }
         end
     end
-    return StorePendingReal:InvokeServer(pid)
+    local _, res = storePendingWithInfinite(pid)
+    return res
+end
+
+state.patchedGetInv = function(_, ...)
+    local res = GetInventoryReal:InvokeServer(...)
+    if state.infiniteStorage and type(res) == "table" then
+        if type(res.capacity) == "number" and res.capacity < 900000 then
+            state.realInvMax = res.capacity
+        end
+        res.capacity = 999999
+        res.full = false
+    end
+    return res
 end
 
 if not state.fakeRoll then
@@ -389,6 +511,9 @@ if not state.fakeSell then
 end
 if not state.fakeStorePending then
     state.fakeStorePending = { InvokeServer = function(self, ...) return state.patchedStore(self, ...) end }
+end
+if not state.fakeGetInventory then
+    state.fakeGetInventory = { InvokeServer = function(self, ...) return state.patchedGetInv(self, ...) end }
 end
 
 if not state.wrappedRollSpeed then
@@ -487,13 +612,15 @@ local function patchGeneratorPad()
     for _, fn in ipairs(getgc(false)) do
         if type(fn) == "function" and not iscclosure(fn) then
             local okEnv, fenv = pcall(getfenv, fn)
-            if okEnv and type(fenv) == "table" and fenv.script == GenScript then
+            if okEnv and type(fenv) == "table" and (fenv.script == GenScript or (InvScript and fenv.script == InvScript) or (InvCacheMod and fenv.script == InvCacheMod)) then
                 table.insert(genFns, fn)
-                local info = debug.getinfo(fn)
-                if info and info.name == "rollSpeed" and fn ~= state.wrappedRollSpeed then
-                    state.origRollSpeed = fn
-                elseif info and info.name == "rwait" and fn ~= state.wrappedRwait then
-                    state.origRwait = fn
+                if fenv.script == GenScript then
+                    local info = debug.getinfo(fn)
+                    if info and info.name == "rollSpeed" and fn ~= state.wrappedRollSpeed then
+                        state.origRollSpeed = fn
+                    elseif info and info.name == "rwait" and fn ~= state.wrappedRwait then
+                        state.origRwait = fn
+                    end
                 end
             end
         end
@@ -512,6 +639,9 @@ local function patchGeneratorPad()
                 elseif val == StorePendingReal then
                     pcall(debug.setupvalue, fn, idx, state.fakeStorePending)
                     swapped = swapped + 1
+                elseif val == GetInventoryReal then
+                    pcall(debug.setupvalue, fn, idx, state.fakeGetInventory)
+                    swapped = swapped + 1
                 elseif state.origRollSpeed and val == state.origRollSpeed then
                     pcall(debug.setupvalue, fn, idx, state.wrappedRollSpeed)
                     swapped = swapped + 1
@@ -529,6 +659,39 @@ local function patchGeneratorPad()
 end
 
 local swappedCount = patchGeneratorPad()
+
+-- Destravar MultiRoll = 4 & Storage Infinito (999999 + Auto-Free no Servidor)
+local function enforceInfiniteStorage()
+    if state.infiniteStorage then
+        local cCap = tonumber(LocalPlayer:GetAttribute("InventoryCapacity")) or 0
+        local cMax = tonumber(LocalPlayer:GetAttribute("InventoryMax")) or 0
+        if cCap > 0 and cCap < 900000 then state.realInvMax = cCap end
+        if cMax > 0 and cMax < 900000 then state.realInvMax = cMax end
+        if cCap ~= 999999 then LocalPlayer:SetAttribute("InventoryCapacity", 999999) end
+        if cMax ~= 999999 then LocalPlayer:SetAttribute("InventoryMax", 999999) end
+    else
+        local restore = tonumber(state.realInvMax) or 65
+        if (tonumber(LocalPlayer:GetAttribute("InventoryCapacity")) or 0) >= 900000 then
+            LocalPlayer:SetAttribute("InventoryCapacity", restore)
+        end
+        if (tonumber(LocalPlayer:GetAttribute("InventoryMax")) or 0) >= 900000 then
+            LocalPlayer:SetAttribute("InventoryMax", restore)
+        end
+    end
+end
+
+enforceInfiniteStorage()
+for _, attrName in ipairs({ "InventoryCapacity", "InventoryMax" }) do
+    table.insert(state.conns, LocalPlayer:GetAttributeChangedSignal(attrName):Connect(function()
+        if state.infiniteStorage then
+            local v = tonumber(LocalPlayer:GetAttribute(attrName)) or 0
+            if v > 0 and v < 900000 then
+                state.realInvMax = v
+                task.defer(enforceInfiniteStorage)
+            end
+        end
+    end))
+end
 
 -- Destravar MultiRoll = 4 no LocalPlayer
 local function enforceMultiRoll()
@@ -664,8 +827,8 @@ local function buildHud()
     pillStroke.Thickness = 1.3
 
     local panel = Instance.new("Frame")
-    panel.Size = UDim2.fromOffset(274, 248)
-    panel.Position = UDim2.new(0, 18, 0.5, -124)
+    panel.Size = UDim2.fromOffset(274, 286)
+    panel.Position = UDim2.new(0, 18, 0.5, -143)
     panel.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
     panel.BorderSizePixel = 0
     panel.Visible = false
@@ -726,9 +889,14 @@ local function buildHud()
         applyTimingTable(state.instantRoll)
     end)
 
+    makeToggle(118, "Storage Infinito (Smart)", function() return state.infiniteStorage end, function()
+        state.infiniteStorage = not state.infiniteStorage
+        enforceInfiniteStorage()
+    end)
+
     local arcadeLabel = Instance.new("TextLabel")
     arcadeLabel.Size = UDim2.new(1, -24, 0, 16)
-    arcadeLabel.Position = UDim2.fromOffset(12, 152)
+    arcadeLabel.Position = UDim2.fromOffset(12, 190)
     arcadeLabel.BackgroundTransparency = 1
     arcadeLabel.Font = Enum.Font.Gotham
     arcadeLabel.TextSize = 10
@@ -737,7 +905,7 @@ local function buildHud()
     arcadeLabel.Text = "ArcadeLuck Server (Real, max 5x): --"
     arcadeLabel.Parent = panel
 
-    makeToggle(118, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
+    makeToggle(156, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
         state.autoArcadeLuck = not state.autoArcadeLuck
         startArcadeLuckLoop()
     end)
@@ -749,7 +917,7 @@ local function buildHud()
 
     local visTitle = Instance.new("TextLabel")
     visTitle.Size = UDim2.new(1, -24, 0, 16)
-    visTitle.Position = UDim2.fromOffset(12, 174)
+    visTitle.Position = UDim2.fromOffset(12, 212)
     visTitle.BackgroundTransparency = 1
     visTitle.Font = Enum.Font.GothamBold
     visTitle.TextSize = 10
@@ -760,7 +928,7 @@ local function buildHud()
 
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, -24, 0, 28)
-    row.Position = UDim2.fromOffset(12, 194)
+    row.Position = UDim2.fromOffset(12, 232)
     row.BackgroundTransparency = 1
     row.Parent = panel
     local layout = Instance.new("UIListLayout", row)
@@ -802,7 +970,7 @@ local function buildHud()
 
     local note = Instance.new("TextLabel")
     note.Size = UDim2.new(1, -24, 0, 18)
-    note.Position = UDim2.fromOffset(12, 226)
+    note.Position = UDim2.fromOffset(12, 264)
     note.BackgroundTransparency = 1
     note.Font = Enum.Font.Gotham
     note.TextSize = 10
