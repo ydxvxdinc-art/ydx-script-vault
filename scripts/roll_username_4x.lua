@@ -33,6 +33,7 @@ if not env.__YDX_ROLL4X_STATE then
         instantRoll = true,
         autoArcadeLuck = true,
         infiniteStorage = true,
+        turboFarm = false,
         realInvMax = tonumber(LocalPlayer:GetAttribute("InventoryMax")) or 65,
         visualLuckMult = 0, -- 0 = OFF (usa Luck real), >0 = mostra Luck * N ou valor fixo
         visualLuckValue = 0, -- >0 = forca texto Luck ex: 100x
@@ -41,6 +42,7 @@ if not env.__YDX_ROLL4X_STATE then
         storedMap = {},
         gui = nil,
         arcadeThread = nil,
+        turboThread = nil,
         realRoll = nil,
         realSell = nil,
         realStorePending = nil,
@@ -72,6 +74,7 @@ state.handler = nil
 state.enabled = true
 state.instantRoll = true
 state.infiniteStorage = true
+state.turboFarm = state.turboFarm == true
 do
     local curMax = tonumber(LocalPlayer:GetAttribute("InventoryMax"))
     if curMax and curMax > 0 and curMax < 900000 then
@@ -86,6 +89,10 @@ table.clear(state.conns)
 if state.arcadeThread then
     pcall(task.cancel, state.arcadeThread)
     state.arcadeThread = nil
+end
+if state.turboThread then
+    pcall(task.cancel, state.turboThread)
+    state.turboThread = nil
 end
 if state.gui then
     pcall(function() state.gui:Destroy() end)
@@ -236,18 +243,21 @@ local function decideAutoSell(r)
 end
 
 local function appendRollResults(dst, res)
-    if type(res) ~= "table" then return 0 end
+    local newlyAdded = {}
+    if type(res) ~= "table" then return 0, newlyAdded end
     local added = 0
     if type(res.results) == "table" and #res.results > 0 then
         for _, item in ipairs(res.results) do
             table.insert(dst, item)
+            table.insert(newlyAdded, item)
             added = added + 1
         end
     elseif res.name then
         table.insert(dst, res)
+        table.insert(newlyAdded, res)
         added = added + 1
     end
-    return added
+    return added, newlyAdded
 end
 
 local function flushPrevAutoSellIds(prevIds)
@@ -286,7 +296,7 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
     end
 
     local collected = {}
-    appendRollResults(collected, res1)
+    local _, lastBatch = appendRollResults(collected, res1)
 
     local totalCost = tonumber(res1.cost) or 0
     local lastRaw = res1
@@ -301,28 +311,29 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
     local retryDelay = state.instantRoll and 0 or 0.05
 
     while #collected < requestedCount do
-        local prevItem = collected[#collected]
         local nextSellIds = {}
         local canContinue = true
 
-        if prevItem and prevItem.id ~= nil then
-            local dec = decideAutoSell(prevItem)
-            if dec == "sell" then
-                table.insert(nextSellIds, prevItem.id)
-                state.alreadySold[prevItem.id] = {
-                    value = tonumber(prevItem.value) or 0,
-                    crit = false,
-                }
-            else
-                local stOk, stRes = storePendingWithInfinite(prevItem.id)
-                if stOk and type(stRes) == "table" and stRes.ok then
-                    state.storedMap[prevItem.id] = {
-                        itemId = stRes.itemId,
+        for _, prevItem in ipairs(lastBatch) do
+            if type(prevItem) == "table" and prevItem.id ~= nil then
+                local dec = decideAutoSell(prevItem)
+                if dec == "sell" then
+                    table.insert(nextSellIds, prevItem.id)
+                    state.alreadySold[prevItem.id] = {
                         value = tonumber(prevItem.value) or 0,
-                        r = prevItem,
+                        crit = false,
                     }
-                elseif type(stRes) == "table" and stRes.reason == "InventoryFull" then
-                    canContinue = false
+                else
+                    local stOk, stRes = storePendingWithInfinite(prevItem.id)
+                    if stOk and type(stRes) == "table" and stRes.ok then
+                        state.storedMap[prevItem.id] = {
+                            itemId = stRes.itemId,
+                            value = tonumber(prevItem.value) or 0,
+                            r = prevItem,
+                        }
+                    elseif type(stRes) == "table" and stRes.reason == "InventoryFull" then
+                        canContinue = false
+                    end
                 end
             end
         end
@@ -331,9 +342,10 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
             break
         end
 
+        local wantMore = math.max(1, requestedCount - #collected)
         local okNext, resNext = false, nil
         for _ = 1, 20 do
-            okNext, resNext = rollWithInfinite(1, nextSellIds)
+            okNext, resNext = rollWithInfinite(wantMore, nextSellIds)
             if okNext and type(resNext) == "table" then
                 if resNext.ok then
                     break
@@ -356,10 +368,11 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
             break
         end
 
-        local added = appendRollResults(collected, resNext)
+        local added, batch2 = appendRollResults(collected, resNext)
         if added <= 0 then
             break
         end
+        lastBatch = batch2
         totalCost = totalCost + (tonumber(resNext.cost) or 0)
         lastRaw = resNext
     end
@@ -818,6 +831,49 @@ end
 
 startArcadeLuckLoop()
 
+-- Turbo Farm Headless Loop: gira direto no limite maximo do servidor (~2 nomes a cada ~0.2s)
+-- sem esperar UI do Grid, vendendo os descartados na mesma chamada Roll e guardando os raros
+local function startTurboFarmLoop()
+    if state.turboThread then
+        pcall(task.cancel, state.turboThread)
+        state.turboThread = nil
+    end
+    if not state.turboFarm then return end
+    state.turboThread = task.spawn(function()
+        local sellIds = {}
+        while state.turboFarm do
+            local ok, res = rollWithInfinite(4, sellIds)
+            if ok and type(res) == "table" and res.ok then
+                table.clear(sellIds)
+                local batch = {}
+                appendRollResults(batch, res)
+                for _, item in ipairs(batch) do
+                    if type(item) == "table" and item.id ~= nil then
+                        local dec = decideAutoSell(item)
+                        if dec == "sell" or (AutoSell and AutoSell.config and not AutoSell.config.enabled and (tonumber(item.odds) or 0) < 500) then
+                            table.insert(sellIds, item.id)
+                        else
+                            storePendingWithInfinite(item.id)
+                        end
+                    end
+                end
+            elseif ok and type(res) == "table" and tostring(res.reason):lower():find("moment") then
+                task.wait()
+            elseif ok and type(res) == "table" and res.reason == "NoMoney" then
+                table.clear(sellIds)
+                task.wait(0.3)
+            else
+                task.wait(0.1)
+            end
+        end
+        if #sellIds > 0 then
+            pcall(function() SellReal:InvokeServer() end)
+        end
+    end)
+end
+
+startTurboFarmLoop()
+
 task.spawn(function()
     task.wait(0.15)
     enforceMultiRoll()
@@ -849,8 +905,8 @@ local function buildHud()
     pillStroke.Thickness = 1.3
 
     local panel = Instance.new("Frame")
-    panel.Size = UDim2.fromOffset(274, 286)
-    panel.Position = UDim2.new(0, 18, 0.5, -143)
+    panel.Size = UDim2.fromOffset(274, 324)
+    panel.Position = UDim2.new(0, 18, 0.5, -162)
     panel.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
     panel.BorderSizePixel = 0
     panel.Visible = false
@@ -916,9 +972,14 @@ local function buildHud()
         enforceInfiniteStorage()
     end)
 
+    makeToggle(156, "Turbo Farm (Headless 2x/0.2s)", function() return state.turboFarm end, function()
+        state.turboFarm = not state.turboFarm
+        startTurboFarmLoop()
+    end)
+
     local arcadeLabel = Instance.new("TextLabel")
     arcadeLabel.Size = UDim2.new(1, -24, 0, 16)
-    arcadeLabel.Position = UDim2.fromOffset(12, 190)
+    arcadeLabel.Position = UDim2.fromOffset(12, 228)
     arcadeLabel.BackgroundTransparency = 1
     arcadeLabel.Font = Enum.Font.Gotham
     arcadeLabel.TextSize = 10
@@ -927,7 +988,7 @@ local function buildHud()
     arcadeLabel.Text = "ArcadeLuck Server (Real, max 5x): --"
     arcadeLabel.Parent = panel
 
-    makeToggle(156, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
+    makeToggle(194, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
         state.autoArcadeLuck = not state.autoArcadeLuck
         startArcadeLuckLoop()
     end)
@@ -939,7 +1000,7 @@ local function buildHud()
 
     local visTitle = Instance.new("TextLabel")
     visTitle.Size = UDim2.new(1, -24, 0, 16)
-    visTitle.Position = UDim2.fromOffset(12, 212)
+    visTitle.Position = UDim2.fromOffset(12, 250)
     visTitle.BackgroundTransparency = 1
     visTitle.Font = Enum.Font.GothamBold
     visTitle.TextSize = 10
@@ -950,7 +1011,7 @@ local function buildHud()
 
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, -24, 0, 28)
-    row.Position = UDim2.fromOffset(12, 232)
+    row.Position = UDim2.fromOffset(12, 270)
     row.BackgroundTransparency = 1
     row.Parent = panel
     local layout = Instance.new("UIListLayout", row)
@@ -992,7 +1053,7 @@ local function buildHud()
 
     local note = Instance.new("TextLabel")
     note.Size = UDim2.new(1, -24, 0, 18)
-    note.Position = UDim2.fromOffset(12, 264)
+    note.Position = UDim2.fromOffset(12, 302)
     note.BackgroundTransparency = 1
     note.Font = Enum.Font.Gotham
     note.TextSize = 10
