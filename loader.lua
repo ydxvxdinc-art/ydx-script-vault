@@ -32,6 +32,7 @@ local SCRIPTS_BY_ID = {
     ["luta-asas-unlock"]         = "scripts/luta_asas_unlock_all.lua",
     ["keis-monkey-stamina"]      = "scripts/keis_monkey_infinite_stamina.lua",
     ["bmx-life-unlock"]          = "scripts/bmx_life_unlock_all.lua",
+    ["roll-username-4x"]         = "scripts/roll_username_4x.lua",
 }
 
 local PLACE_TO_SCRIPT = {
@@ -164,6 +165,9 @@ local PLACE_TO_SCRIPT = {
 
     -- BMX LIFE
     [74239662143166]  = "bmx-life-unlock",          -- BMX LIFE
+
+    -- Roll a Username
+    [92988546226876]  = "roll-username-4x",         -- Roll a Username
 }
 
 -- Universe GameId fallback (detects any future sub-place created inside the same game universe!)
@@ -187,6 +191,7 @@ local GAME_TO_SCRIPT = {
     [10774598960] = "luta-asas-unlock",         -- Wings Fight / Luta de Asas Universe
     [10777305926] = "keis-monkey-stamina",      -- Untitled Monkey Game Universe
     [10772618682] = "bmx-life-unlock",          -- BMX LIFE Universe
+    [10777301850] = "roll-username-4x",         -- Roll a Username Universe
 }
 
 local forcedId = (getgenv and getgenv().YDX_SCRIPT) or _G.YDX_SCRIPT

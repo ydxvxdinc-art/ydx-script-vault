@@ -941,7 +941,7 @@
         <input type="text" id="searchInput" placeholder="Filtrar modulos por nome, jogo ou feature (ex: chess, wolvot, vip, unlock)..." />
       </div>
       <div class="filter-group" id="filterTabs">
-        <button class="filter-pill active" data-filter="all" type="button">ALL [<span id="totalCountBadge">21</span>]</button>
+        <button class="filter-pill active" data-filter="all" type="button">ALL [<span id="totalCountBadge">22</span>]</button>
         <button class="filter-pill" data-filter="Subway Surfing" type="button">SUBWAY SURFING</button>
         <button class="filter-pill" data-filter="Chess Duels" type="button">CHESS DUELS</button>
         <button class="filter-pill" data-filter="Turbo Soccer" type="button">TURBO SOCCER</button>
@@ -961,6 +961,7 @@
         <button class="filter-pill" data-filter="Wings Fight" type="button">WINGS FIGHT / LUTA DE ASAS</button>
         <button class="filter-pill" data-filter="Untitled Monkey Game" type="button">MONKEY GAME [KEIS]</button>
         <button class="filter-pill" data-filter="BMX LIFE" type="button">BMX LIFE</button>
+        <button class="filter-pill" data-filter="Roll a Username" type="button">ROLL A USERNAME</button>
       </div>
     </div>
 
@@ -1429,6 +1430,25 @@
           "Unlock Direto na Loja Oficial + Remotes",
           "GUI Pesquisavel por Categoria [RightShift]"
         ]
+      },
+      {
+        id: "roll-username-4x",
+        title: "Roll a Username - 4x Multi-Roll Unlocker (4 Nomes por Giro)",
+        game: "Roll a Username",
+        gameUrl: "https://www.roblox.com/games/92988546226876/Roll-a-Username",
+        placeIds: [92988546226876],
+        category: "4X MULTI-ROLL + AUTOSELL",
+        file: "scripts/roll_username_4x.lua",
+        badge: "4 NAMES PER SPIN + REAL 4X GRID",
+        accent: "#38bdf8",
+        updated: "2026-12-06",
+        description: "Desbloqueia X4 no Roll a Username e abre 4 nomes reais simultaneamente na grade 4x do GeneratorPad por giro (compativel com AutoRoll, AutoSell, StorePending, Sell individual e Sell All).",
+        features: [
+          "Desbloqueia Botao X4 Nativo",
+          "Abre 4 Nomes Reais em 4 Telas",
+          "Compativel com AutoRoll & AutoSell",
+          "HUD Discreto ON/OFF [RightShift]"
+        ]
       }
     ];
 
@@ -1539,6 +1559,10 @@
       "bmx-life-unlock": {
         description: "Complete Unlock All Vehicles for [SEASON 1] BMX LIFE: unlocks every BMX, MTB, E-Bike, Scooter, and Skateboard in the shop and searchable [RightShift] GUI, swapping full 3D visual models and real bike physics/attributes live.",
         features: ["100% Vehicles (BMX, MTB, E-Bike, Scooter, Skate)", "Live Full 3D Model & Real Physics Swap", "Instant Shop Unlock + Remote Bypass", "Searchable Category GUI [RightShift]"]
+      },
+      "roll-username-4x": {
+        description: "4x Multi-Roll unlocker for [WINTER] Roll a Username: unlocks the X4 picker and opens 4 real server-rolled usernames at once on the native 4-screen grid per spin, with full AutoRoll, AutoSell, StorePending, single Sell & Sell All support.",
+        features: ["Unlocks Native X4 Multi-Picker", "Opens 4 Real Usernames Per Spin", "Full AutoRoll & AutoSell Support", "Clean Toggle Pill [RightShift]"]
       }
     };
     let lang = localStorage.getItem("ydx_lang") || ((navigator.language || "en").toLowerCase().startsWith("pt") ? "pt" : "en");

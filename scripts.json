@@ -541,5 +541,27 @@
       "Unlock Direto na Loja Oficial + Remotes",
       "GUI Pesquisavel por Categoria [RightShift]"
     ]
+  },
+  {
+    "id": "roll-username-4x",
+    "title": "Roll a Username - 4x Multi-Roll Unlocker (4 Nomes por Giro)",
+    "game": "Roll a Username",
+    "gameUrl": "https://www.roblox.com/games/92988546226876/Roll-a-Username",
+    "placeIds": [
+      92988546226876
+    ],
+    "universeId": 10777301850,
+    "category": "4X MULTI-ROLL + AUTOSELL",
+    "file": "scripts/roll_username_4x.lua",
+    "badge": "4 NAMES PER SPIN + REAL 4X GRID",
+    "accent": "#38bdf8",
+    "updated": "2026-12-06",
+    "description": "Desbloqueia o seletor X4 no [❄️] Roll a Username e abre 4 nomes reais simultaneamente na grade 4x nativa do GeneratorPad em cada giro, com suporte completo a AutoRoll, AutoSell, guardar no inventario real (StorePending), venda individual e Sell All.",
+    "features": [
+      "Desbloqueia Botao X4 Nativo",
+      "Abre 4 Nomes Reais em 4 Telas",
+      "Compativel com AutoRoll & AutoSell",
+      "HUD Discreto ON/OFF [RightShift]"
+    ]
   }
 ]
