@@ -536,28 +536,32 @@ local BotMem = {
 	lastCrossAt = 0,
 	lastStepAt = 0,
 	lastDriveAt = 0,
+	lastSpinAt = 0,
+	lastFakeAt = 0,
 	lastSlideAt = 0,
 	lastJumpAt = 0,
 	lastTapAt = 0,
 	lastPassAt = 0,
+	lastCheckPassAt = 0,
 	lastShootAt = 0,
 	lastAbilityAt = 0,
 	spotAt = 0,
 	spot = nil,
 	cutUntil = 0,
 	crossSide = 1,
+	bagStep = 1,
 	botHolding = false,
 	holdStartAt = 0,
 }
 
 local OFFBALL_SPOTS = {
 	{ 25, 31 },
-	{ 8, 24.5 },
-	{ 42, 24.5 },
-	{ 14, 19.5 },
-	{ 36, 19.5 },
-	{ 10, 11 },
-	{ 40, 11 },
+	{ 7.5, 25.5 },
+	{ 42.5, 25.5 },
+	{ 14.5, 29.0 },
+	{ 35.5, 29.0 },
+	{ 2.0, 11.5 },
+	{ 48.0, 11.5 },
 }
 
 local function len2(dx, dy)
@@ -834,18 +838,40 @@ local function bestIsoDir(me, opps, mates, wantToHoopWeight)
 	return bestUx, bestUy, (sideDot >= 0 and 1 or -1)
 end
 
-local function triggerBotAbility(me, opp, role, actions)
+local function triggerBotAbility(s, me, opp, role, ctx, actions)
 	if not (CFG.BotAbilities and me and me.abil) then return end
 	local now = os.clock()
-	if now - BotMem.lastAbilityAt < 0.8 then return end
+	if now - BotMem.lastAbilityAt < 0.75 then return end
+	local dOpp = opp and len2((opp.x or 0) - (me.x or 0), (opp.y or 0) - (me.y or 0)) or 99
+	local dHoop = Court.distHoop(me.x or 25, me.y or 25)
 	for slot, ab in ipairs(me.abil) do
 		if type(ab) == "table" and (ab.cd or 1) <= 0 and ab.id then
-			local info = Abilities.BY_ID and Abilities.BY_ID[ab.id]
+			local id = ab.id
+			local info = Abilities.BY_ID and Abilities.BY_ID[id]
 			if info then
-				local okKind = (info.kind == "any")
-					or (role == "offense" and info.kind == "offense")
-					or (role == "defense" and info.kind == "defense")
-				if okKind then
+				local okUse = false
+				if role == "offense" and (info.kind == "offense" or info.kind == "any") then
+					if id == "deadeye" or id == "the_zone" or id == "hot_hand" or id == "steady_hands" then
+						okUse = (ctx == "preShot")
+					elseif id == "box_out" then
+						okUse = (ctx == "preShot" and s and s.players and #s.players > 2)
+					elseif id == "phase_step" or id == "sky_walk" then
+						okUse = (ctx == "drive" and dHoop < 18)
+					elseif id == "ankle_taker" then
+						okUse = (dOpp < 5.6 and ctx ~= "preShot")
+					elseif id == "glitch_step" or id == "quick_feet" or id == "afterburner" then
+						okUse = (ctx == "create" or (ctx == "drive" and dOpp < 7.5))
+					end
+				elseif role == "defense" and (info.kind == "defense" or info.kind == "any") then
+					if id == "rim_protector" then
+						okUse = (ctx == "contest" or dHoop < 14.5)
+					elseif id == "lock_on" then
+						okUse = (dOpp < 9.5)
+					elseif id == "glitch_step" or id == "quick_feet" or id == "afterburner" then
+						okUse = (ctx == "closeout" or ctx == "loose" or dOpp > 5.8)
+					end
+				end
+				if okUse then
 					table.insert(actions, { t = "ability", slot = slot })
 					BotMem.lastAbilityAt = now
 					return
@@ -868,10 +894,58 @@ local function computeBotFrame(s)
 		return out
 	end
 
+	local now = os.clock()
+	local ball = s.ball
+	local HOOP = Config.HOOP
+	local holder = nil
+	if Sim.holder then
+		local okH, h = pcall(Sim.holder, s)
+		if okH then holder = h end
+	elseif ball and ball.state == "held" and ball.owner and s.players then
+		holder = s.players[ball.owner]
+	end
+
+	-- 0. CHECK BALL: pre-queue open pass, position off-ball, or set lockdown defense before live frame 1
 	if s.phase ~= "live" then
 		BotMem.botHolding = false
 		if s.phase == "check" then
-			STATE.BotAction = "Check Ball"
+			local mates, opps = getTeamRosters(s, me)
+			if holder == me then
+				if CFG.BotSmartPass and #mates > 0 and now - BotMem.lastCheckPassAt > 0.75 then
+					local openMate = pickOpenTeammate(s, me, mates, opps)
+					if openMate then
+						table.insert(out.actions, { t = "pass", to = openMate.idx })
+						BotMem.lastCheckPassAt = now
+						STATE.BotAction = "CHECK: Pre-Queue Pass"
+						return out
+					end
+				end
+			elseif holder and holder.team == me.team and #mates > 0 then
+				-- Move smoothly toward best 3PT wing/corner spot during check
+				local sp = OFFBALL_SPOTS[1]
+				for _, cand in ipairs(OFFBALL_SPOTS) do
+					if len2(cand[1] - holder.x, cand[2] - holder.y) >= 12 then
+						sp = cand
+						break
+					end
+				end
+				local dx, dy = sp[1] - me.x, sp[2] - me.y
+				if len2(dx, dy) > 1.0 then
+					local ux, uy = Court.unit(dx, dy)
+					out.mx, out.my = ux, uy
+				end
+			elseif holder and holder.team ~= me.team then
+				local target = (Sim.manOf and Sim.manOf(s, me)) or holder
+				if target and not target.out then
+					local uxH, uyH = Court.unit(HOOP.x - target.x, HOOP.y - target.y)
+					local gx, gy = target.x + uxH * 2.0, target.y + uyH * 2.0
+					local dx, dy = gx - me.x, gy - me.y
+					if len2(dx, dy) > 0.4 then
+						out.mx, out.my = Court.unit(dx, dy)
+					end
+				end
+			end
+			STATE.BotAction = "Check Ball (Ready)"
 		elseif s.phase == "dead" then
 			STATE.BotAction = "Dead Ball"
 		else
@@ -885,28 +959,52 @@ local function computeBotFrame(s)
 		return out
 	end
 
-	local now = os.clock()
-	local ball = s.ball
-	local HOOP = Config.HOOP
-	local holder = nil
-	if Sim.holder then
-		local okH, h = pcall(Sim.holder, s)
-		if okH then holder = h end
-	elseif ball and ball.state == "held" and ball.owner and s.players then
-		holder = s.players[ball.owner]
+	-- 1. Pass in air (Alley-Oop catch jump!), Shot Chase-Down Block, and Loose Ball Recovery
+	local looseBlocked = false
+	if ball and ball.state == "loose" then
+		local resv = ball.reserved or 0
+		if (resv ~= 0 and resv ~= me.team) or (ball.defl and (ball.defl.lock or 0) > 0 and me.team == ball.defl.from) then
+			looseBlocked = true
+		end
 	end
 
-	-- 1. Loose ball / Ground ball / Rebound chase (+ "J" lunge steal & grab)
-	if not holder and ball and (ball.state == "loose" or ball.state == "shot" or ball.state == "pass") then
-		-- Closeout & jump if an opponent JUST released a shot right in front of us!
-		if ball.state == "shot" and ball.shot and (ball.shot.t or 1) < 0.24 and not ball.shot.oop then
+	if not holder and ball and not looseBlocked and (ball.state == "loose" or ball.state == "shot" or ball.state == "pass") then
+		-- Catch Alley-Oop lob cleanly via jump inside Sim.oopJump window
+		if ball.state == "pass" and ball.pass and ball.pass.to == (me.idx or MyIdx) then
+			local p = ball.pass
+			local tx = p.x1 or HOOP.x
+			local ty = p.y1 or (HOOP.y + 2.5)
+			local dx, dy = tx - me.x, ty - me.y
+			if len2(dx, dy) > 0.4 then
+				out.mx, out.my = Court.unit(dx, dy)
+			end
+			if p.lob and (p.dur or 0) > 0 then
+				local rem = p.dur - (p.t or 0)
+				if rem <= 0.16 or (p.t or 0) / p.dur >= 0.72 then
+					if now - BotMem.lastJumpAt > 0.55 then
+						table.insert(out.actions, { t = "jump" })
+						BotMem.lastJumpAt = now
+					end
+					STATE.BotAction = "OOP: Catch & Slam!"
+					return out
+				end
+				STATE.BotAction = "OOP: Tracking Lob"
+				return out
+			end
+			STATE.BotAction = "Receiving Pass"
+			return out
+		end
+
+		-- Closeout & chase-down jump if an opponent JUST released a shot within block radius!
+		if ball.state == "shot" and ball.shot and (ball.shot.t or 1) < 0.22 and not ball.shot.oop then
 			local shooter = s.players and s.players[ball.shot.pi or ball.shot.shooter]
 			if shooter and shooter.team ~= me.team then
 				local distSh = len2(shooter.x - me.x, shooter.y - me.y)
-				if distSh <= 9.5 then
+				if distSh <= 8.5 then
 					local ux, uy = Court.unit(shooter.x - me.x, shooter.y - me.y)
 					out.mx, out.my = ux, uy
-					if now - BotMem.lastJumpAt > 0.65 then
+					triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
+					if now - BotMem.lastJumpAt > 0.60 then
 						table.insert(out.actions, { t = "jump" })
 						BotMem.lastJumpAt = now
 					end
@@ -916,14 +1014,8 @@ local function computeBotFrame(s)
 			end
 		end
 
-		local tx = (ball.x or HOOP.x) + (ball.vx or 0) * 0.12
-		local ty = (ball.y or HOOP.y + 8) + (ball.vy or 0) * 0.12
-		if ball.state == "pass" and ball.pass and ball.pass.to == (me.idx or MyIdx) then
-			if now - BotMem.lastPassAt > 0.6 then
-				table.insert(out.actions, { t = "pass" })
-				BotMem.lastPassAt = now
-			end
-		end
+		local tx = (ball.x or HOOP.x) + (ball.vx or 0) * 0.14
+		local ty = (ball.y or HOOP.y + 8) + (ball.vy or 0) * 0.14
 		local dx, dy = tx - me.x, ty - me.y
 		local d = len2(dx, dy)
 		if d > 0.25 then
@@ -931,11 +1023,20 @@ local function computeBotFrame(s)
 			out.mx, out.my = ux, uy
 		end
 		if ball.state == "loose" and (ball.z or 0) < 4.5 then
-			if d <= 5.2 and (now - BotMem.lastTapAt) > 0.78 then
+			local _, opps = getTeamRosters(s, me)
+			local enemyNearBall = 999
+			for _, op in ipairs(opps) do
+				local ed = len2(op.x - (ball.x or tx), op.y - (ball.y or ty))
+				if ed < enemyNearBall then enemyNearBall = ed end
+			end
+			if d > 5.5 then
+				triggerBotAbility(s, me, opps[1], "defense", "loose", out.actions)
+			end
+			if d <= 4.8 and enemyNearBall < 6.0 and (now - BotMem.lastTapAt) > 0.78 then
 				table.insert(out.actions, { t = "tap" })
 				BotMem.lastTapAt = now
 			end
-			if d <= 3.6 then
+			if d <= 3.5 then
 				table.insert(out.actions, { t = "grab" })
 			end
 			STATE.BotAction = "Loose Ball: Steal/Grab [J]"
@@ -1002,15 +1103,22 @@ local function computeBotFrame(s)
 			or (myContest < 0.14)
 			or (def and (def.fall or (def.stumble or 0) > 0.12 or (def.z or 0) > 0.35) and myContest < 0.25)
 
+		-- Avoid 0.8s post-check cold-shot 3PT penalty (Sim.lua:gather cold=true)
+		local clk = (s.cfg and s.cfg.clock) or Config.CLOCK or 10
+		local coldPenalty = s.fromCheck and ((clk - (s.shotClock or clk)) < 0.88)
+
 		-- Wait until dribble/move animation completes so client & server gather start in exact lockstep
 		local moveBusy = me.move ~= nil or me.pend ~= nil or me.air ~= nil or (me.z or 0) > 0.3
 
-		-- Helper to start shot cleanly without move/pend desync or double holdStart
-		local function startShot(reason)
+		-- Helper to start shot cleanly with optimal finish type (jumper/dunk/float/euro)
+		local function startShot(reason, finType)
 			if moveBusy or BotMem.botHolding then return false end
 			if (now - BotMem.lastShootAt) > 1.15 and (now - LastAutoReleaseAt) > 0.85 then
+				triggerBotAbility(s, me, frontDef or def, "offense", (finType == "dunk" or finType == "euro") and "drive" or "preShot", out.actions)
 				out.mx, out.my = 0, 0
-				table.insert(out.actions, { t = "holdStart", pre = 0, at = now })
+				local act = { t = "holdStart", pre = 0, at = now }
+				if finType then act.fin = finType end
+				table.insert(out.actions, act)
 				BotMem.botHolding = true
 				BotMem.holdStartAt = now
 				BotMem.lastShootAt = now
@@ -1026,7 +1134,7 @@ local function computeBotFrame(s)
 		if CFG.BotSmartPass and #mates > 0 and now - BotMem.lastPassAt > 1.05 then
 			local openMate, _, isOop = pickOpenTeammate(s, me, mates, opps)
 			local iHaveOpenShot = (dHoop <= 7.2 and laneMinDist > 2.4)
-				or (is3 and inRange and myContest < 0.18 and nearOpps == 0)
+				or (is3 and not coldPenalty and inRange and myContest < 0.18 and nearOpps == 0)
 			if openMate and (isOop or not iHaveOpenShot) then
 				local ux, uy = Court.unit(openMate.x - me.x, openMate.y - me.y)
 				out.mx, out.my = ux * 0.2, uy * 0.2
@@ -1053,7 +1161,7 @@ local function computeBotFrame(s)
 		if #opps == 0 then
 			if CFG.BotStyle == "SLASHER" then
 				if dHoop < 8.5 then
-					if startShot("OFF: Solo Dunk") then return out end
+					if startShot("OFF: Solo Dunk", "dunk") then return out end
 				else
 					local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
 					out.mx, out.my = ux, uy
@@ -1061,7 +1169,7 @@ local function computeBotFrame(s)
 					return out
 				end
 			else
-				if (is3 and inRange) or dHoop < 9 then
+				if (is3 and not coldPenalty and inRange) or dHoop < 9 then
 					if startShot("OFF: Open Pull-Up") then return out end
 				else
 					local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
@@ -1072,26 +1180,81 @@ local function computeBotFrame(s)
 			end
 		end
 
-		-- Multi-Enemy Contest-Gated Shot Selection (uses exact Sim.greenWindow cone across ALL enemies)
+		-- Multi-Enemy Contest-Gated Shot & Finish Selection (Floater, Euro, Power Dunk, Green 3)
+		local hx0, hy0 = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+		local toward = (me.vx or 0) * hx0 + (me.vy or 0) * hy0
+
+		if (me.euroT or 0) > 0 and dHoop < 15.0 and myContest < 0.44 then
+			if startShot("OFF: Euro Finish", "euro") then return out end
+		end
+		if dHoop >= 6.5 and dHoop <= 16.5 and rimCampers > 0 and myContest < 0.36 and (toward > 3.5 or laneMinDist > 2.2) then
+			if startShot("OFF: Rim Floater", "float") then return out end
+		end
+		if dHoop < 13.5 and laneMinDist > 2.3 and rimCampers == 0 and ((me.buff and me.buff.sky and toward > 6.8) or (dHoop < 9.5 and toward > 11.2)) then
+			if startShot("OFF: Power Dunk", "dunk") then return out end
+		end
 		if dHoop < 7.2 and (laneMinDist > 2.4 or myContest < 0.34 or defBeat) then
 			if startShot("OFF: Rim Finish") then return out end
 		end
 		local hasShotBuff = me.buff and (me.buff.dead or me.buff.hot or me.buff.steady)
-		if is3 and inRange and ((myContest < 0.28 and nearOpps <= 1) or (hasShotBuff and myContest < 0.45) or defBeat) then
-			if startShot("OFF: Open Green 3") then return out end
+		if is3 and inRange and not coldPenalty and ((myContest < 0.28 and nearOpps <= 1) or (hasShotBuff and myContest < 0.48) or defBeat) then
+			if startShot("OFF: Open Green 3", "jumper") then return out end
 		end
-		if CFG.BotStyle == "SMART PRO" and inRange and dHoop < 18 and myContest < 0.24 then
-			if startShot("OFF: Open Midrange") then return out end
+		if CFG.BotStyle == "SMART PRO" and inRange and dHoop < 18 and not coldPenalty and myContest < 0.24 then
+			if startShot("OFF: Open Midrange", "jumper") then return out end
 		end
 
-		-- Multi-Enemy Creation Logic (considers ALL opponents, help defense & double teams)
-		local hx, hy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+		-- Multi-Enemy Creation Logic (Spin Stun, Ankle-Punish Cross, Hesi-Boost Drive, Pump Fake Bait)
+		local hx, hy = hx0, hy0
 		local spaceWeight = (CFG.BotStyle == "3PT HUNTER") and -0.9 or (CFG.BotStyle == "SLASHER" and (rimCampers > 0 and 0.1 or 1.4) or 0.6)
 		local isoX, isoY, openSide = bestIsoDir(me, opps, mates, spaceWeight)
 
+		-- React immediately to opponent reaching or diving on a slide: Ankle-Breaker Cross!
+		local threatOpp = frontDef or def
+		if threatOpp and not threatOpp.fall and len2(threatOpp.x - me.x, threatOpp.y - me.y) <= 7.2 and (now - BotMem.lastCrossAt) > 0.50 then
+			local oppReaching = (threatOpp.reach or 0) > 0 or (threatOpp.reachCd or 0) > 0.45
+			local oppSliding = threatOpp.move and threatOpp.move.m == "slide"
+			if oppReaching or oppSliding then
+				local bIdx = (me.bag and not me.bag.closed and me.bag.b and #me.bag.b == 1) and ((BotMem.bagStep % 2 == 0) and 2 or 3) or 1
+				BotMem.bagStep = BotMem.bagStep + 1
+				triggerBotAbility(s, me, threatOpp, "offense", "create", out.actions)
+				table.insert(out.actions, { t = "cross", b = bIdx, dx = (-hy) * openSide, dy = hx * openSide })
+				BotMem.lastCrossAt = now
+				out.mx, out.my = isoX, isoY
+				STATE.BotAction = "OFF: Ankle Punish!"
+				return out
+			end
+		end
+
+		-- Spin-Stun or Euro-Step when actively driving past a front defender inside 13 studs!
+		if me.move and me.move.m == "drive" and (me.move.t or 1) < 0.16 and threatOpp and not threatOpp.fall and len2(threatOpp.x - me.x, threatOpp.y - me.y) <= 6.4 and (now - BotMem.lastSpinAt) > 1.0 then
+			table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
+			BotMem.lastSpinAt = now
+			STATE.BotAction = dHoop < 13 and "OFF: Euro Move!" or "OFF: Spin Stun!"
+			return out
+		end
+
+		-- Explode on Hesi boost (33 speed drive) or chain open bag move!
+		if me.bag and me.bag.v == "hesi" and (now - BotMem.lastDriveAt) > 0.65 and not me.move then
+			triggerBotAbility(s, me, threatOpp, "offense", "drive", out.actions)
+			table.insert(out.actions, { t = "drive" })
+			BotMem.lastDriveAt = now
+			out.mx, out.my = Court.unit(hx * 0.86 + (-hy) * openSide * 0.45, hy * 0.86 + hx * openSide * 0.45)
+			STATE.BotAction = "OFF: Hesi Blow-By!"
+			return out
+		end
+
+		-- Pump Fake to bait tight grounded defenders into jumping out of contest
+		if not moveBusy and myContest >= 0.34 and dDef <= 5.0 and threatOpp and (threatOpp.z or 0) < 0.25 and not threatOpp.fall and (now - BotMem.lastFakeAt) > 2.3 and (CFG.BotStyle ~= "SLASHER") then
+			table.insert(out.actions, { t = "fake" })
+			BotMem.lastFakeAt = now
+			STATE.BotAction = "OFF: Pump Fake Bait"
+			return out
+		end
+
 		if CFG.BotStyle == "3PT HUNTER" then
-			if not is3 or dHoop < 24.0 then
-				if now - BotMem.lastStepAt > 1.3 and (myContest > 0.28 or dDef < 6.5) then
+			if not is3 or dHoop < 24.1 then
+				if now - BotMem.lastStepAt > 1.25 and (myContest > 0.28 or dDef < 6.5) then
 					table.insert(out.actions, { t = "step" })
 					BotMem.lastStepAt = now
 					STATE.BotAction = "OFF: Stepback 3PT"
@@ -1101,14 +1264,15 @@ local function computeBotFrame(s)
 				STATE.BotAction = "OFF: Hunting 3PT"
 				return out
 			elseif myContest >= 0.28 or dDef < 5.4 then
-				if now - BotMem.lastCrossAt > 0.75 then
-					triggerBotAbility(me, frontDef or def, "offense", out.actions)
+				if now - BotMem.lastCrossAt > 0.70 then
+					triggerBotAbility(s, me, threatOpp, "offense", "create", out.actions)
+					local bIdx = (me.bag and not me.bag.closed and me.bag.b and #me.bag.b == 1) and 2 or 1
 					BotMem.crossSide = openSide
-					table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
+					table.insert(out.actions, { t = "cross", b = bIdx, dx = (-hy) * openSide, dy = hx * openSide })
 					BotMem.lastCrossAt = now
 					STATE.BotAction = "OFF: Cross Create"
 					return out
-				elseif now - BotMem.lastStepAt > 1.6 then
+				elseif now - BotMem.lastStepAt > 1.45 then
 					table.insert(out.actions, { t = "step" })
 					BotMem.lastStepAt = now
 					STATE.BotAction = "OFF: Stepback Space"
@@ -1119,12 +1283,12 @@ local function computeBotFrame(s)
 				return out
 			end
 		elseif CFG.BotStyle == "SLASHER" then
-			triggerBotAbility(me, frontDef or def, "offense", out.actions)
-			if (laneBlocker or (defBetween and dDef < 5.2)) and now - BotMem.lastCrossAt > 0.95 then
+			triggerBotAbility(s, me, threatOpp, "offense", "drive", out.actions)
+			if (laneBlocker or (defBetween and dDef < 5.2)) and now - BotMem.lastCrossAt > 0.85 then
 				table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
 				BotMem.lastCrossAt = now
 				STATE.BotAction = "OFF: Ankle Cross"
-			elseif laneMinDist > 2.6 and rimCampers == 0 and now - BotMem.lastDriveAt > 1.4 and dHoop > 7 then
+			elseif laneMinDist > 2.6 and rimCampers == 0 and now - BotMem.lastDriveAt > 1.3 and dHoop > 7 then
 				table.insert(out.actions, { t = "drive" })
 				BotMem.lastDriveAt = now
 				STATE.BotAction = "OFF: Rim Drive"
@@ -1134,21 +1298,24 @@ local function computeBotFrame(s)
 			out.mx, out.my = isoX, isoY
 			return out
 		else
-			-- SMART PRO: Mixes ankles, open-lane drives, stepbacks, and escapes around help defenders
-			triggerBotAbility(me, frontDef or def, "offense", out.actions)
-			if (laneBlocker or (defBetween and dDef < 4.9)) and now - BotMem.lastCrossAt > 0.85 then
-				table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
+			-- SMART PRO: Mixes bagwork, spin-stuns, open-lane drives, stepbacks, and escapes
+			if (laneBlocker or (defBetween and dDef < 4.9)) and now - BotMem.lastCrossAt > 0.78 then
+				triggerBotAbility(s, me, threatOpp, "offense", "create", out.actions)
+				local bIdx = (me.bag and not me.bag.closed and me.bag.b and #me.bag.b == 1) and ((BotMem.bagStep % 2 == 0) and 2 or 3) or 1
+				BotMem.bagStep = BotMem.bagStep + 1
+				table.insert(out.actions, { t = "cross", b = bIdx, dx = (-hy) * openSide, dy = hx * openSide })
 				BotMem.lastCrossAt = now
 				out.mx, out.my = isoX, isoY
-				STATE.BotAction = nearOpps >= 2 and "OFF: Split Double" or "OFF: Iso Cross"
+				STATE.BotAction = nearOpps >= 2 and "OFF: Split Double" or "OFF: Bag Combo"
 				return out
-			elseif (myContest >= 0.30 or nearOpps >= 2) and is3 and inRange and now - BotMem.lastStepAt > 1.6 then
+			elseif (myContest >= 0.30 or nearOpps >= 2) and is3 and inRange and now - BotMem.lastStepAt > 1.45 then
 				table.insert(out.actions, { t = "step" })
 				BotMem.lastStepAt = now
 				STATE.BotAction = "OFF: Stepback Create"
 				return out
 			elseif laneMinDist > 2.8 and rimCampers == 0 and dHoop > 7.5 then
-				if now - BotMem.lastDriveAt > 1.55 then
+				triggerBotAbility(s, me, threatOpp, "offense", "drive", out.actions)
+				if now - BotMem.lastDriveAt > 1.45 then
 					table.insert(out.actions, { t = "drive" })
 					BotMem.lastDriveAt = now
 				end
@@ -1169,6 +1336,7 @@ local function computeBotFrame(s)
 		local mates, opps = getTeamRosters(s, me)
 		local def, dDef = nearestOpponent(s, me, opps)
 		local dHoop = Court.distHoop(me.x, me.y)
+		local is3 = Court.isThree(me.x, me.y)
 		local laneMin, rimCampers = checkDriveLane(me, opps)
 		local passLane = getPassLaneSafety(holder, me, opps)
 		local mateInPaint = false
@@ -1180,11 +1348,11 @@ local function computeBotFrame(s)
 		end
 
 		if dDef > 6.5 and dHoop > 12 and not mateInPaint and rimCampers == 0 and laneMin > 2.6 then
-			-- Backdoor cut into open paint! Only call for pass when pass lane is safe
+			-- Backdoor cut into open paint! Only call when pass lane is clear
 			local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y + 3.5 - me.y)
 			out.mx, out.my = ux, uy
 			if passLane >= 2.7 and now - BotMem.lastPassAt > 0.9 then
-				table.insert(out.actions, { t = "pass" })
+				table.insert(out.actions, { t = "pass", call = true })
 				BotMem.lastPassAt = now
 			end
 			STATE.BotAction = "OFF-BALL: Cut & Call"
@@ -1192,24 +1360,21 @@ local function computeBotFrame(s)
 		end
 
 		if now >= BotMem.spotAt or not BotMem.spot then
-			BotMem.spotAt = now + 1.2
+			BotMem.spotAt = now + 1.0
 			local bestSpot, bestScore = OFFBALL_SPOTS[1], -999
 			for _, sp in ipairs(OFFBALL_SPOTS) do
 				local sc = 0
-				-- Maximize nearest enemy distance across ALL opponents
 				local minOppD = 999
 				for _, op in ipairs(opps) do
 					local od = len2(sp[1] - op.x, sp[2] - op.y)
 					if od < minOppD then minOppD = od end
 				end
 				if minOppD < 999 then
-					sc = sc + math.min(20, minOppD) * 1.3
+					sc = sc + math.min(20, minOppD) * 1.35
 				end
-				-- Maintain clear passing lane from ball holder to this spot
 				local spLane = getPassLaneSafety(holder, { x = sp[1], y = sp[2] }, opps)
-				sc = sc + math.min(spLane, 7) * 0.7
-				if spLane < 2.4 then sc = sc - 8 end
-				-- Avoid crowding ANY active teammate (including holder)
+				sc = sc + math.min(spLane, 7) * 0.75
+				if spLane < 2.5 then sc = sc - 8.5 end
 				for _, pl in ipairs(mates) do
 					local md = len2(sp[1] - pl.x, sp[2] - pl.y)
 					if md < 10.5 then
@@ -1231,6 +1396,12 @@ local function computeBotFrame(s)
 				local ux, uy = Court.unit(dx, dy)
 				local spd = math.min(1, d / 1.8)
 				out.mx, out.my = ux * spd, uy * spd
+			elseif is3 and dHoop <= 29 and dDef > 6.5 and passLane >= 2.8 and now - BotMem.lastPassAt > 1.35 then
+				-- Wide-open 3PT spot with clear passing lane: call for catch-and-shoot!
+				table.insert(out.actions, { t = "pass", call = true })
+				BotMem.lastPassAt = now
+				STATE.BotAction = "OFF-BALL: Open 3 Call"
+				return out
 			end
 		end
 		STATE.BotAction = "OFF-BALL: Spacing"
@@ -1269,23 +1440,30 @@ local function computeBotFrame(s)
 	if targetOpp then
 		local distToCarrier = len2(targetOpp.x - me.x, targetOpp.y - me.y)
 		local isShooting = targetOpp.gather ~= nil or (targetOpp.air ~= nil)
-		local predTime = isShooting and 0.02 or 0.06
-		local predX = targetOpp.x + (targetOpp.vx or 0) * predTime
-		local predY = targetOpp.y + (targetOpp.vy or 0) * predTime
+		local predTime = isShooting and 0.02 or 0.085
+		local mv = targetOpp.move
+		local predVx = targetOpp.vx or 0
+		local predVy = targetOpp.vy or 0
+		if not isShooting and mv and mv.dx and mv.dy then
+			local mvSpd = mv.spd or 24
+			predVx = mv.dx * mvSpd
+			predVy = mv.dy * mvSpd
+		end
+		local predX = math.clamp(targetOpp.x + predVx * predTime, 2.0, 48.0)
+		local predY = math.clamp(targetOpp.y + predVy * predTime, 2.0, 46.5)
 		local dOppHoop = Court.distHoop(predX, predY)
 		local uxH, uyH = Court.unit(HOOP.x - predX, HOOP.y - predY)
 
-		-- Tight lockdown gap (never walk backwards or leave open 3s!)
-		-- When opponent starts shooting/gathering, smother straight into their face!
+		-- Tight lockdown gap + cut-off angle against active dribble moves
 		local guardGap
 		if isShooting then
 			guardGap = 0.55
 		elseif dOppHoop < 10 then
-			guardGap = 1.50
+			guardGap = 1.45
 		elseif dOppHoop <= 25.5 then
-			guardGap = 1.70
+			guardGap = 1.65
 		else
-			guardGap = 2.40
+			guardGap = 2.30
 		end
 
 		local gx = predX + uxH * guardGap
@@ -1298,19 +1476,18 @@ local function computeBotFrame(s)
 
 		local mxDx, mxDy = gx - me.x, gy - me.y
 		local distSpot = len2(mxDx, mxDy)
-		if distSpot > 0.18 then
+		local slideCd = (me.buff and me.buff.lock) and 0.24 or 0.45
+		if distSpot > 0.16 then
 			local sx, sy = Court.unit(mxDx, mxDy)
-			local mul = math.min(1, distSpot / 0.60)
+			local mul = math.min(1, distSpot / 0.55)
 			out.mx, out.my = sx * mul, sy * mul
-			if distSpot > 1.85 and now - BotMem.lastSlideAt > 0.85 then
+			if distSpot > 1.35 and (now - BotMem.lastSlideAt) > slideCd and not (me.z and me.z > 0.25) then
 				table.insert(out.actions, { t = "slide", dx = sx, dy = sy })
 				BotMem.lastSlideAt = now
 			end
 		end
 
-		triggerBotAbility(me, targetOpp, "defense", out.actions)
-
-		-- Fast Anti-Fake Closeout & Block Jump on ANY nearby opponent shooting
+		-- Fast Anti-Fake Closeout & Peak-Apex Block Jump on ANY nearby opponent shooting
 		local shooter = targetOpp
 		if not (shooter.gather and not (shooter.fake and shooter.fake > 0)) then
 			for _, op in ipairs(opps) do
@@ -1326,13 +1503,17 @@ local function computeBotFrame(s)
 		if shooter and shooter.gather and not (shooter.fake and shooter.fake > 0) then
 			local distSh = len2(shooter.x - me.x, shooter.y - me.y)
 			local gT = tonumber(shooter.gather.t) or 0
-			local gG = tonumber(shooter.gather.ground) or 0.16
-			-- Smother directly toward shooter so we never back away
+			local gG = tonumber(shooter.gather.ground) or 0.18
+			local isLay = shooter.gather.layup == true
 			local cx, cy = Court.unit(shooter.x - me.x, shooter.y - me.y)
 			if distSh > 0.5 then
 				out.mx, out.my = cx, cy
 			end
-			if (shooter.gather.jumped or gT >= math.min(0.11, gG * 0.60)) and distSh <= 10.5 and (now - BotMem.lastJumpAt) > 0.65 then
+			triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
+			local maxJumpRange = isLay and 8.2 or 9.8
+			local jumpRatio = isLay and 0.84 or 0.68
+			local jumpMin = isLay and 0.16 or 0.11
+			if (shooter.gather.jumped or gT >= math.min(jumpMin, gG * jumpRatio)) and distSh <= maxJumpRange and (now - BotMem.lastJumpAt) > 0.60 and (me.stumble or 0) <= 0.1 then
 				table.insert(out.actions, { t = "jump" })
 				BotMem.lastJumpAt = now
 				STATE.BotAction = "DEF: Jumping Contest!"
@@ -1342,11 +1523,18 @@ local function computeBotFrame(s)
 			return out
 		end
 
-		-- Aggressive "J" (tap) Steal on ball handler
+		triggerBotAbility(s, me, targetOpp, "defense", distToCarrier > 5.8 and "closeout" or "guard", out.actions)
+
+		-- Surgical "J" (tap) Steal: never waste cooldown on ball.secure > 0 or ankle_taker/phase_step!
 		local carrierSpd = len2(targetOpp.vx or 0, targetOpp.vy or 0)
-		local noAnkleTrap = not (targetOpp.buff and targetOpp.buff.ankle)
-		if targetOpp == holder and distToCarrier <= 5.0 and noAnkleTrap and (now - BotMem.lastTapAt) > 0.85 then
-			if targetOpp.move or distToCarrier <= 4.1 or carrierSpd < 4.5 then
+		local ballSecured = (ball and (ball.secure or 0) > 0.05) or false
+		local noAnkleTrap = not (targetOpp.buff and (targetOpp.buff.ankle or targetOpp.buff.phasing))
+		local oppMoveV = targetOpp.move and targetOpp.move.v
+		local highStealWindow = oppMoveV == "sham" or oppMoveV == "hesi" or oppMoveV == "btb" or oppMoveV == "legs"
+			or (targetOpp.move and (targetOpp.move.m == "cross" or targetOpp.move.m == "spin"))
+			or carrierSpd < 3.5
+		if targetOpp == holder and not ballSecured and noAnkleTrap and (me.z or 0) < 0.25 and (now - BotMem.lastTapAt) > 0.80 then
+			if (highStealWindow and distToCarrier <= 4.6) or distToCarrier <= 3.9 then
 				table.insert(out.actions, { t = "tap" })
 				BotMem.lastTapAt = now
 				STATE.BotAction = "DEF: Stealing [J]"
@@ -2255,4 +2443,4 @@ task.spawn(function()
 		end
 	end
 end)
-print("[BasketballDuels] v4 Loaded! Smart Pass, Team & Enemy Vision + Auto-Save Preset + Auto Green.")
+print("[BasketballDuels] v5 Loaded! Pro Bag/Spin/Floater + Smart Steal/Block + Team AI + Auto Green.")
