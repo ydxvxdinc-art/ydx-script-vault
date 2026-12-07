@@ -995,16 +995,23 @@ local function computeBotFrame(s)
 			return out
 		end
 
-		-- Closeout & chase-down jump if an opponent JUST released a shot within block radius!
-		if ball.state == "shot" and ball.shot and (ball.shot.t or 1) < 0.22 and not ball.shot.oop then
+		-- Closeout & chase-down jump if an opponent JUST released a shot within block radius (no sideways drift!)
+		if ball.state == "shot" and ball.shot and (ball.shot.t or 1) < 0.20 and not ball.shot.oop then
 			local shooter = s.players and s.players[ball.shot.pi or ball.shot.shooter]
-			if shooter and shooter.team ~= me.team then
+			if shooter and shooter.team ~= me.team and not shooter.out then
 				local distSh = len2(shooter.x - me.x, shooter.y - me.y)
-				if distSh <= 8.5 then
-					local ux, uy = Court.unit(shooter.x - me.x, shooter.y - me.y)
-					out.mx, out.my = ux, uy
+				if distSh <= 6.8 then
+					local uxS, uyS = Court.unit(HOOP.x - shooter.x, HOOP.y - shooter.y)
+					local bx, by = shooter.x + uxS * 0.85, shooter.y + uyS * 0.85
+					local distB = len2(bx - me.x, by - me.y)
+					if distB > 0.45 and distSh > 2.2 then
+						local ux, uy = Court.unit(bx - me.x, by - me.y)
+						out.mx, out.my = ux, uy
+					else
+						out.mx, out.my = 0, 0
+					end
 					triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
-					if now - BotMem.lastJumpAt > 0.60 then
+					if (me.jumpT or -1) < 0 and (me.z or 0) <= 0.25 and (me.stumble or 0) <= 0.1 and now - BotMem.lastJumpAt > 0.60 then
 						table.insert(out.actions, { t = "jump" })
 						BotMem.lastJumpAt = now
 					end
@@ -1438,6 +1445,65 @@ local function computeBotFrame(s)
 	end
 
 	if targetOpp then
+		-- 1) Detect ANY nearby opponent actively shooting BEFORE deciding to slide/reposition!
+		-- Never lunge-slide sideways when a shooter is in gather; close straight to their release line and jump cleanly.
+		local shooter = (targetOpp.gather and not (targetOpp.fake and targetOpp.fake > 0)) and targetOpp or nil
+		if not shooter then
+			local bestShD = 11.5
+			for _, op in ipairs(opps) do
+				if op.gather and not (op.fake and op.fake > 0) then
+					local dOp = len2(op.x - me.x, op.y - me.y)
+					if dOp < bestShD then
+						bestShD = dOp
+						shooter = op
+					end
+				end
+			end
+		end
+
+		if shooter and shooter.gather and not (shooter.fake and shooter.fake > 0) then
+			local distSh = len2(shooter.x - me.x, shooter.y - me.y)
+			local gT = tonumber(shooter.gather.t) or 0
+			local gG = tonumber(shooter.gather.ground) or 0.18
+			local isLay = shooter.gather.layup == true
+
+			-- Aim strictly at shooter's front release pocket toward the hoop (not behind or past them to the side!)
+			local uxS, uyS = Court.unit(HOOP.x - shooter.x, HOOP.y - shooter.y)
+			local bx, by = shooter.x + uxS * 0.85, shooter.y + uyS * 0.85
+			local dxB, dyB = bx - me.x, by - me.y
+			local distB = len2(dxB, dyB)
+
+			if distB > 0.35 then
+				local cx, cy = Court.unit(dxB, dyB)
+				local mul = math.min(1, distB / 0.50)
+				out.mx, out.my = cx * mul, cy * mul
+			else
+				out.mx, out.my = 0, 0
+			end
+
+			triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
+
+			local jumpRange = isLay and 5.8 or 6.2
+			local lateRange = isLay and 6.8 or 7.4
+			local jumpRatio = isLay and 0.84 or 0.68
+			local jumpMin = isLay and 0.16 or 0.11
+			local canReachJump = (distSh <= jumpRange) or (shooter.gather.jumped and distSh <= lateRange)
+			local readyTime = shooter.gather.jumped or gT >= math.min(jumpMin, gG * jumpRatio)
+
+			if canReachJump and readyTime and (me.jumpT or -1) < 0 and (me.z or 0) <= 0.25 and (now - BotMem.lastJumpAt) > 0.60 and (me.stumble or 0) <= 0.1 then
+				-- Hold straight on contest line when jumping close so we don't fly sideways past the shooter
+				if distSh <= 2.4 then
+					out.mx, out.my = 0, 0
+				end
+				table.insert(out.actions, { t = "jump" })
+				BotMem.lastJumpAt = now
+				STATE.BotAction = "DEF: Jumping Contest!"
+				return out
+			end
+			STATE.BotAction = "DEF: Closing Out!"
+			return out
+		end
+
 		local distToCarrier = len2(targetOpp.x - me.x, targetOpp.y - me.y)
 		local isShooting = targetOpp.gather ~= nil or (targetOpp.air ~= nil)
 		local predTime = isShooting and 0.02 or 0.085
@@ -1457,7 +1523,7 @@ local function computeBotFrame(s)
 		-- Tight lockdown gap + cut-off angle against active dribble moves
 		local guardGap
 		if isShooting then
-			guardGap = 0.55
+			guardGap = 0.70
 		elseif dOppHoop < 10 then
 			guardGap = 1.45
 		elseif dOppHoop <= 25.5 then
@@ -1477,50 +1543,16 @@ local function computeBotFrame(s)
 		local mxDx, mxDy = gx - me.x, gy - me.y
 		local distSpot = len2(mxDx, mxDy)
 		local slideCd = (me.buff and me.buff.lock) and 0.24 or 0.45
+		-- Slide travels ~5.9 studs (8.2 with Lock On); only slide on genuine cross-court recovery (>= 3.8 studs), NEVER in tight guard!
+		local slideMinDist = (me.buff and me.buff.lock) and 5.2 or 3.8
 		if distSpot > 0.16 then
 			local sx, sy = Court.unit(mxDx, mxDy)
-			local mul = math.min(1, distSpot / 0.55)
+			local mul = math.min(1, distSpot / 0.45)
 			out.mx, out.my = sx * mul, sy * mul
-			if distSpot > 1.35 and (now - BotMem.lastSlideAt) > slideCd and not (me.z and me.z > 0.25) then
+			if not isShooting and distSpot >= slideMinDist and (now - BotMem.lastSlideAt) > slideCd and not (me.z and me.z > 0.25) then
 				table.insert(out.actions, { t = "slide", dx = sx, dy = sy })
 				BotMem.lastSlideAt = now
 			end
-		end
-
-		-- Fast Anti-Fake Closeout & Peak-Apex Block Jump on ANY nearby opponent shooting
-		local shooter = targetOpp
-		if not (shooter.gather and not (shooter.fake and shooter.fake > 0)) then
-			for _, op in ipairs(opps) do
-				if op.gather and not (op.fake and op.fake > 0) then
-					if len2(op.x - me.x, op.y - me.y) < 10.5 then
-						shooter = op
-						break
-					end
-				end
-			end
-		end
-
-		if shooter and shooter.gather and not (shooter.fake and shooter.fake > 0) then
-			local distSh = len2(shooter.x - me.x, shooter.y - me.y)
-			local gT = tonumber(shooter.gather.t) or 0
-			local gG = tonumber(shooter.gather.ground) or 0.18
-			local isLay = shooter.gather.layup == true
-			local cx, cy = Court.unit(shooter.x - me.x, shooter.y - me.y)
-			if distSh > 0.5 then
-				out.mx, out.my = cx, cy
-			end
-			triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
-			local maxJumpRange = isLay and 8.2 or 9.8
-			local jumpRatio = isLay and 0.84 or 0.68
-			local jumpMin = isLay and 0.16 or 0.11
-			if (shooter.gather.jumped or gT >= math.min(jumpMin, gG * jumpRatio)) and distSh <= maxJumpRange and (now - BotMem.lastJumpAt) > 0.60 and (me.stumble or 0) <= 0.1 then
-				table.insert(out.actions, { t = "jump" })
-				BotMem.lastJumpAt = now
-				STATE.BotAction = "DEF: Jumping Contest!"
-				return out
-			end
-			STATE.BotAction = "DEF: Closing Out!"
-			return out
 		end
 
 		triggerBotAbility(s, me, targetOpp, "defense", distToCarrier > 5.8 and "closeout" or "guard", out.actions)
