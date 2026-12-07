@@ -1,6 +1,6 @@
 -- Roll a Username (PlaceId 92988546226876 / GameId 10777301850)
--- 4x Multi-Roll Unlocker: abre 4 nomes reais por giro com todas as 4 telas animadas,
--- suporte total a AutoSell, StorePending (guardar no inventario), Sell individual e Sell All!
+-- 4x Multi-Roll Unlocker: desbloqueia X4 e abre 4 nomes reais por giro no GeneratorPad
+-- Usa Proxy de Upvalues puro em Luau (sem hookmetamethod/__namecall -> zero bugs de yield)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local PlayerScripts = LocalPlayer:WaitForChild("PlayerScripts", 15)
 local Nameroll = ReplicatedStorage:WaitForChild("Nameroll", 15)
 if not Nameroll then
     warn("[YDX 4x Roll] Nameroll folder not found")
@@ -15,10 +16,7 @@ if not Nameroll then
 end
 
 local Remotes = Nameroll:WaitForChild("Remotes", 15)
-local RollRemote = Remotes:WaitForChild("Roll", 15)
-local SellRemote = Remotes:WaitForChild("Sell", 15)
-local StorePendingRemote = Remotes:WaitForChild("StorePending", 15)
-local InventoryActionRemote = Remotes:WaitForChild("InventoryAction", 15)
+local GenScript = PlayerScripts and PlayerScripts:WaitForChild("GeneratorPad", 15)
 
 local AutoSell = nil
 pcall(function()
@@ -32,22 +30,30 @@ local env = (type(getgenv) == "function" and getgenv()) or _G
 if not env.__YDX_ROLL4X_STATE then
     env.__YDX_ROLL4X_STATE = {
         enabled = true,
-        hooked = false,
-        oldNamecall = nil,
         conns = {},
         alreadySold = {},
         storedMap = {},
-        internalThreads = {},
-        hookVer = 0,
         gui = nil,
+        realRoll = nil,
+        realSell = nil,
+        realStorePending = nil,
+        realInventoryAction = nil,
+        fakeRoll = nil,
+        fakeSell = nil,
+        fakeStorePending = nil,
+        patchedRoll = nil,
+        patchedSell = nil,
+        patchedStore = nil,
         handler = nil,
     }
 end
 
 local state = env.__YDX_ROLL4X_STATE
-state.internalThreads = state.internalThreads or {}
 
--- Limpar conexoes e UI de execucoes anteriores mantendo o mesmo hook __namecall
+-- Garantir que qualquer handler antigo de __namecall nao interfira
+state.handler = nil
+state.enabled = true
+
 for _, conn in ipairs(state.conns) do
     pcall(function() conn:Disconnect() end)
 end
@@ -58,21 +64,25 @@ if state.gui then
 end
 table.clear(state.alreadySold)
 table.clear(state.storedMap)
-state.enabled = true
 
-local function invokeRaw(remote, ...)
-    local th = coroutine.running()
-    local prev = state.internalThreads[th]
-    state.internalThreads[th] = true
-    local packed = table.pack(pcall(function(...)
-        return remote:InvokeServer(...)
-    end, ...))
-    state.internalThreads[th] = prev
-    if not packed[1] then
-        error(packed[2])
-    end
-    return table.unpack(packed, 2, packed.n)
+-- Guardar sempre os RemoteFunctions reais (mesmo em re-execucoes)
+if not state.realRoll or typeof(state.realRoll) ~= "Instance" then
+    state.realRoll = Remotes:WaitForChild("Roll", 15)
 end
+if not state.realSell or typeof(state.realSell) ~= "Instance" then
+    state.realSell = Remotes:WaitForChild("Sell", 15)
+end
+if not state.realStorePending or typeof(state.realStorePending) ~= "Instance" then
+    state.realStorePending = Remotes:WaitForChild("StorePending", 15)
+end
+if not state.realInventoryAction or typeof(state.realInventoryAction) ~= "Instance" then
+    state.realInventoryAction = Remotes:WaitForChild("InventoryAction", 15)
+end
+
+local RollReal = state.realRoll
+local SellReal = state.realSell
+local StorePendingReal = state.realStorePending
+local InventoryActionReal = state.realInventoryAction
 
 local function isNewBestResult(r)
     if type(r) ~= "table" then return false end
@@ -128,7 +138,9 @@ local function flushPrevAutoSellIds(prevIds)
         end
     end
     if #invSellIds > 0 then
-        pcall(invokeRaw, InventoryActionRemote, "sell", invSellIds, nil)
+        pcall(function()
+            return InventoryActionReal:InvokeServer("sell", invSellIds, nil)
+        end)
     end
     return serverSellIds
 end
@@ -136,8 +148,9 @@ end
 local function performMultiRoll(requestedCount, prevAutoSellIds)
     local serverSellIds = flushPrevAutoSellIds(prevAutoSellIds)
 
-    -- 1o giro real
-    local ok1, res1 = pcall(invokeRaw, RollRemote, requestedCount, serverSellIds)
+    local ok1, res1 = pcall(function()
+        return RollReal:InvokeServer(requestedCount, serverSellIds)
+    end)
     if not ok1 or type(res1) ~= "table" or not res1.ok then
         return res1
     end
@@ -155,7 +168,6 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
         end
     end
 
-    -- Se o servidor limitou abaixo de requestedCount (ex: retornou 1 ou 2), completa ate requestedCount
     while #collected < requestedCount do
         local prevItem = collected[#collected]
         local nextSellIds = {}
@@ -170,8 +182,9 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
                     crit = false,
                 }
             else
-                -- Guarda no inventario real antes do proximo Roll sobrescrever o pending no servidor
-                local stOk, stRes = pcall(invokeRaw, StorePendingRemote, prevItem.id)
+                local stOk, stRes = pcall(function()
+                    return StorePendingReal:InvokeServer(prevItem.id)
+                end)
                 if stOk and type(stRes) == "table" and stRes.ok then
                     state.storedMap[prevItem.id] = {
                         itemId = stRes.itemId,
@@ -179,7 +192,6 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
                         r = prevItem,
                     }
                 elseif type(stRes) == "table" and stRes.reason == "InventoryFull" then
-                    -- Nao perde o nome anterior nem trava: devolve os nomes obtidos ate aqui
                     canContinue = false
                 end
             end
@@ -190,8 +202,10 @@ local function performMultiRoll(requestedCount, prevAutoSellIds)
         end
 
         local okNext, resNext = false, nil
-        for _ = 1, 14 do
-            okNext, resNext = pcall(invokeRaw, RollRemote, 1, nextSellIds)
+        for _ = 1, 16 do
+            okNext, resNext = pcall(function()
+                return RollReal:InvokeServer(1, nextSellIds)
+            end)
             if okNext and type(resNext) == "table" then
                 if resNext.ok then
                     break
@@ -245,7 +259,9 @@ local function handleSellCall(pendingId)
         if stored then
             state.storedMap[pendingId] = nil
             if stored.itemId ~= nil then
-                local ok, invRes = pcall(invokeRaw, InventoryActionRemote, "sell", { stored.itemId }, nil)
+                local ok, invRes = pcall(function()
+                    return InventoryActionReal:InvokeServer("sell", { stored.itemId }, nil)
+                end)
                 if ok and type(invRes) == "table" and invRes.ok ~= false then
                     return {
                         ok = true,
@@ -257,10 +273,9 @@ local function handleSellCall(pendingId)
             return { ok = false, reason = "Nothing to sell" }
         end
 
-        return invokeRaw(SellRemote, pendingId)
+        return SellReal:InvokeServer(pendingId)
     end
 
-    -- Sell All (sem argumento): vende itens salvos do batch em storedMap + pending atual do servidor
     local sales = {}
     local totalValue = 0
     local anyCrit = false
@@ -275,9 +290,11 @@ local function handleSellCall(pendingId)
     end
 
     if #invIds > 0 then
-        local ok, invRes = pcall(invokeRaw, InventoryActionRemote, "sell", invIds, nil)
+        local ok, invRes = pcall(function()
+            return InventoryActionReal:InvokeServer("sell", invIds, nil)
+        end)
         if ok and type(invRes) == "table" and invRes.ok ~= false then
-            for itemId, meta in pairs(pendingByItemId) do
+            for _, meta in pairs(pendingByItemId) do
                 state.storedMap[meta.pid] = nil
                 table.insert(sales, {
                     id = meta.pid,
@@ -290,7 +307,9 @@ local function handleSellCall(pendingId)
         end
     end
 
-    local okPending, pendingRes = pcall(invokeRaw, SellRemote)
+    local okPending, pendingRes = pcall(function()
+        return SellReal:InvokeServer()
+    end)
     if okPending and type(pendingRes) == "table" and pendingRes.ok then
         totalValue = totalValue + (tonumber(pendingRes.value) or 0)
         if pendingRes.crit then anyCrit = true end
@@ -301,7 +320,6 @@ local function handleSellCall(pendingId)
         end
     end
 
-    -- Limpa qualquer resquicio de alreadySold
     for pid, info in pairs(state.alreadySold) do
         table.insert(sales, { id = pid, value = info.value or 0, crit = false })
         totalValue = totalValue + (info.value or 0)
@@ -319,49 +337,87 @@ local function handleSellCall(pendingId)
     return pendingRes or { ok = false, reason = "Nothing to sell" }
 end
 
-state.handler = function(oldNc, self, method, ...)
-    if state.enabled and method == "InvokeServer" then
-        if self == RollRemote then
-            local reqCount, sellIds = ...
-            local n = tonumber(reqCount) or 1
-            if n > 1 then
-                return performMultiRoll(math.clamp(math.floor(n), 1, 4), sellIds)
-            end
-        elseif self == StorePendingRemote then
-            local pid = ...
-            local stored = pid and state.storedMap[pid]
-            if stored and stored.itemId ~= nil then
-                return { ok = true, itemId = stored.itemId }
-            end
-        elseif self == SellRemote then
-            local pid = ...
-            if pid == nil or state.alreadySold[pid] or state.storedMap[pid] then
-                return handleSellCall(pid)
+-- Criar / atualizar Proxies puros em Luau (mantendo a mesma referencia de tabela entre re-execucoes)
+state.patchedRoll = function(_, reqCount, sellIds)
+    local n = tonumber(reqCount) or 1
+    if state.enabled and n > 1 then
+        return performMultiRoll(math.clamp(math.floor(n), 1, 4), sellIds)
+    end
+    return RollReal:InvokeServer(reqCount, sellIds)
+end
+
+state.patchedSell = function(_, pid)
+    if state.enabled and (pid == nil or state.alreadySold[pid] or state.storedMap[pid]) then
+        return handleSellCall(pid)
+    end
+    return SellReal:InvokeServer(pid)
+end
+
+state.patchedStore = function(_, pid)
+    if state.enabled and pid ~= nil then
+        local stored = state.storedMap[pid]
+        if stored and stored.itemId ~= nil then
+            return { ok = true, itemId = stored.itemId }
+        end
+    end
+    return StorePendingReal:InvokeServer(pid)
+end
+
+if not state.fakeRoll then
+    state.fakeRoll = {
+        InvokeServer = function(self, ...)
+            return state.patchedRoll(self, ...)
+        end,
+    }
+end
+if not state.fakeSell then
+    state.fakeSell = {
+        InvokeServer = function(self, ...)
+            return state.patchedSell(self, ...)
+        end,
+    }
+end
+if not state.fakeStorePending then
+    state.fakeStorePending = {
+        InvokeServer = function(self, ...)
+            return state.patchedStore(self, ...)
+        end,
+    }
+end
+
+-- Injetar os Proxies diretamente nas upvalues do GeneratorPad (sem metamethod!)
+local function patchGeneratorPad()
+    if type(getgc) ~= "function" or not debug or type(debug.getupvalues) ~= "function" or type(debug.setupvalue) ~= "function" then
+        warn("[YDX 4x Roll] getgc/debug.setupvalue indisponivel")
+        return 0
+    end
+    local swapped = 0
+    for _, fn in ipairs(getgc(false)) do
+        if type(fn) == "function" and not iscclosure(fn) then
+            local okEnv, fenv = pcall(getfenv, fn)
+            if okEnv and type(fenv) == "table" and fenv.script == GenScript then
+                local okUp, ups = pcall(debug.getupvalues, fn)
+                if okUp and type(ups) == "table" then
+                    for idx, val in pairs(ups) do
+                        if val == RollReal then
+                            pcall(debug.setupvalue, fn, idx, state.fakeRoll)
+                            swapped = swapped + 1
+                        elseif val == SellReal then
+                            pcall(debug.setupvalue, fn, idx, state.fakeSell)
+                            swapped = swapped + 1
+                        elseif val == StorePendingReal then
+                            pcall(debug.setupvalue, fn, idx, state.fakeStorePending)
+                            swapped = swapped + 1
+                        end
+                    end
+                end
             end
         end
     end
-    return oldNc(self, ...)
+    return swapped
 end
 
-if state.hookVer ~= 2 and type(hookmetamethod) == "function" then
-    local ncWrap = type(newcclosure) == "function" and newcclosure or function(fn) return fn end
-    local oldNc
-    oldNc = hookmetamethod(game, "__namecall", ncWrap(function(self, ...)
-        local method = getnamecallmethod()
-        local th = coroutine.running()
-        if not state.internalThreads[th] and state.handler then
-            if method == "InvokeServer" and (self == RollRemote or self == StorePendingRemote or self == SellRemote) then
-                return state.handler(oldNc, self, method, ...)
-            end
-        end
-        return oldNc(self, ...)
-    end))
-    state.oldNamecall = oldNc
-    state.hooked = true
-    state.hookVer = 2
-elseif state.hookVer ~= 2 then
-    warn("[YDX 4x Roll] hookmetamethod indisponivel neste executor")
-end
+local swappedCount = patchGeneratorPad()
 
 -- Destravar MultiRoll = 4 no LocalPlayer e impedir downgrade pelo servidor
 local function enforceMultiRoll()
@@ -393,7 +449,9 @@ local function selectX4Picker()
             pcall(firesignal, x4.Activated)
         elseif type(getconnections) == "function" then
             for _, c in ipairs(getconnections(x4.Activated)) do
-                pcall(function() c:Fire() end)
+                if type(c.Function) == "function" then
+                    task.spawn(c.Function)
+                end
             end
         end
     end
@@ -467,4 +525,4 @@ local function buildHud()
 end
 
 pcall(buildHud)
-print("[YDX] 4x Multi-Roll ativado! X4 selecionado.")
+print(string.format("[YDX] 4x Multi-Roll Proxy ativado! (upvals=%d) X4 selecionado.", swappedCount))
