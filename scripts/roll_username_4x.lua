@@ -84,8 +84,11 @@ state.enabled = true
 state.instantRoll = true
 state.infiniteStorage = true
 state.autoMarket = true
+state.autoArcadeLuck = state.autoArcadeLuck ~= false
 state.marketThreshold = state.marketThreshold or 20000
 state.marketPriceMult = state.marketPriceMult or 2
+state.visualLuckMult = tonumber(state.visualLuckMult) or 0
+state.visualLuckValue = tonumber(state.visualLuckValue) or 0
 state.marketBusy = false
 state.turboFarm = state.turboFarm == true
 do
@@ -911,7 +914,7 @@ local function applyVisualLuck()
 end
 
 table.insert(state.conns, LocalPlayer:GetAttributeChangedSignal("Luck"):Connect(function()
-    if state.visualLuckValue > 0 or state.visualLuckMult > 0 then
+    if (tonumber(state.visualLuckValue) or 0) > 0 or (tonumber(state.visualLuckMult) or 0) > 0 then
         task.defer(applyVisualLuck)
     end
 end))
