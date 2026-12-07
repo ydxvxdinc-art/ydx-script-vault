@@ -1,4 +1,4 @@
--- Basketball Duels - Cosmetics & Gamepasses Unlock All + Auto Green
+-- Basketball Duels - Precision Auto Green, Smart Auto Play Bot & Cosmetics/Passes Unlock All
 -- PlaceId: 134954408729617 | GameId: 10773229738
 
 local Players = game:GetService("Players")
@@ -6,7 +6,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
-local TweenService = game:GetService("TweenService")
 
 local LP = Players.LocalPlayer
 while not LP do
@@ -18,8 +17,9 @@ local Iso = ReplicatedStorage:WaitForChild("Iso", 15)
 
 local Profile = require(Iso:WaitForChild("Profile"))
 local Cosmetics = require(Iso:WaitForChild("Cosmetics"))
-local ShopConfig = require(Iso:WaitForChild("ShopConfig"))
 local Config = require(Iso:WaitForChild("Config"))
+local Court = require(Iso:WaitForChild("Court"))
+local Abilities = require(Iso:WaitForChild("Abilities"))
 local Input = require(Iso:WaitForChild("Input"))
 local FX = require(Iso:WaitForChild("FX"))
 local Sim = require(Iso:WaitForChild("Sim"))
@@ -30,7 +30,6 @@ pcall(function()
 	C_Data = Core.GetController("C_Data")
 end)
 
--- Persistent shared state across re-executions
 local GENV = (getgenv and getgenv()) or _G
 if GENV.__YDX_BBALL_CLEANUP then
 	pcall(GENV.__YDX_BBALL_CLEANUP)
@@ -39,32 +38,39 @@ end
 local CFG = {
 	AutoGreen = true,
 	GreenPct = 80, -- 80% = exact Config.FE (0.8)
+	AutoPlay = false,
+	BotStyle = "SMART PRO", -- "SMART PRO", "3PT HUNTER", "SLASHER"
+	BotSmartPass = true,
+	BotAbilities = true,
 	UnlockCosmetics = true,
 	UnlockPasses = true,
 	AutoSkipSpin = true,
 	GuiVisible = true,
+	Minimized = false,
 }
 
 local STATE = {
 	Running = true,
-	LastShotStatus = "Idle",
+	LastShotStatus = "Ready",
 	GreensHit = 0,
+	ShotsTaken = 0,
+	BotAction = "Standby",
 	OpeningBag = false,
+	Dirty = true,
 }
 
--- Preserve original table functions across reloads
-local ORIG = GENV.__YDX_BBALL_ORIG
-if not ORIG then
-	ORIG = {
-		ProfileCall = Profile.call,
-		FXMeter = FX.meter,
-		InputPoll = Input.poll,
-		CosmeticsResolve = Cosmetics.resolve,
-	}
-	GENV.__YDX_BBALL_ORIG = ORIG
-end
+-- Preserve original module table functions across reloads
+local ORIG = GENV.__YDX_BBALL_ORIG or {}
+GENV.__YDX_BBALL_ORIG = ORIG
+if not ORIG.ProfileCall then ORIG.ProfileCall = Profile.call end
+if not ORIG.FXMeter then ORIG.FXMeter = FX.meter end
+if not ORIG.FXFlash then ORIG.FXFlash = FX.flash end
+if not ORIG.FXCourt then ORIG.FXCourt = FX.court end
+if not ORIG.SimPredictOwn then ORIG.SimPredictOwn = Sim.predictOwn end
+if not ORIG.InputPoll then ORIG.InputPoll = Input.poll end
+if not ORIG.CosmeticsResolve then ORIG.CosmeticsResolve = Cosmetics.resolve end
 
--- Track real server data across reloads so toggling OFF restores cleanly
+-- Preserve real server backup across reloads
 local BACKUP = GENV.__YDX_BBALL_BACKUP
 if not BACKUP then
 	BACKUP = {
@@ -88,6 +94,9 @@ local function trackConn(c)
 	return c
 end
 
+-- =========================================================================
+-- UNLOCK ALL (COSMETICS & GAMEPASSES ONLY)
+-- =========================================================================
 local function safeFireProfileChanged()
 	if Profile and Profile.changed and Profile.data then
 		PatchingData = true
@@ -139,7 +148,6 @@ end
 local function syncReplicaData(data)
 	if type(data) ~= "table" then return end
 
-	-- Unlock Cosmetics (only cosmetics: ball, scorefx, anim)
 	if type(data.cosmetics) ~= "table" then
 		data.cosmetics = { owned = {}, equipped = {}, migrated = {} }
 	end
@@ -178,7 +186,6 @@ local function syncReplicaData(data)
 		end
 	end
 
-	-- Unlock Gamepasses (Instant Spin + Open All Packs)
 	if type(data.passes) ~= "table" then
 		data.passes = {}
 	end
@@ -247,7 +254,6 @@ local function applyAllUnlocks()
 	end
 end
 
--- Helper to open all real packs currently in player's bag using server openPack
 local function openAllBagPacksClient()
 	if STATE.OpeningBag then
 		return { ok = false, msg = "Already opening packs..." }
@@ -284,9 +290,6 @@ local function openAllBagPacksClient()
 			})
 		elseif okC and type(res) == "table" then
 			lastErr = res.msg or "Pack open failed"
-			if not res.ok then
-				-- Keep trying others unless inventory empty
-			end
 		end
 		task.wait(0.06)
 	end
@@ -298,7 +301,6 @@ local function openAllBagPacksClient()
 	return { ok = false, msg = lastErr or "Couldn't open packs" }
 end
 
--- Hook Profile.call cleanly
 Profile.call = function(method, ...)
 	local args = table.pack(...)
 
@@ -328,7 +330,6 @@ Profile.call = function(method, ...)
 			safeFireProfileChanged()
 			return realRes
 		end
-		-- Client-side equip for unlocked cosmetics
 		if type(kind) == "string" and (kind == "ball" or kind == "scorefx" or kind == "anim") then
 			local resolvedStored = rawId
 			if rawId == "@random" then
@@ -356,7 +357,6 @@ Profile.call = function(method, ...)
 	return res
 end
 
--- Hook Cosmetics.resolve so locally equipped cosmetics render in-match too
 Cosmetics.resolve = function(plr, kind, round)
 	if CFG.UnlockCosmetics and plr == LP and LocalEquipped[kind] ~= nil then
 		local eq = LocalEquipped[kind]
@@ -378,7 +378,6 @@ Cosmetics.resolve = function(plr, kind, round)
 	return ORIG.CosmeticsResolve(plr, kind, round)
 end
 
--- Enforce LocalEquipped attributes if server sync resets them while unlocked
 for kind, attrName in pairs(Cosmetics.EQUIP_ATTR or {}) do
 	trackConn(LP:GetAttributeChangedSignal(attrName):Connect(function()
 		if not STATE.Running or not CFG.UnlockCosmetics then return end
@@ -396,7 +395,6 @@ for kind, attrName in pairs(Cosmetics.EQUIP_ATTR or {}) do
 	end))
 end
 
--- Keep replica/profile patched whenever game data updates
 trackConn(Profile.changed.Event:Connect(function(newData)
 	if PatchingData or not STATE.Running then return end
 	if CFG.UnlockCosmetics or CFG.UnlockPasses then
@@ -409,7 +407,6 @@ trackConn(Profile.changed.Event:Connect(function(newData)
 	end
 end))
 
--- Auto-Skip Spin Reel watcher (for Instant Spin pass)
 local IsoLocker = PlayerGui and PlayerGui:FindFirstChild("IsoLocker")
 if IsoLocker then
 	trackConn(IsoLocker:GetAttributeChangedSignal("Rolling"):Connect(function()
@@ -419,10 +416,8 @@ if IsoLocker then
 				if not (STATE.Running and CFG.UnlockPasses and CFG.AutoSkipSpin) then return end
 				local root = IsoLocker:FindFirstChild("Root")
 				local skipBtn = root and root:FindFirstChild("Skip")
-				if skipBtn and skipBtn.Visible then
-					if firesignal then
-						pcall(firesignal, skipBtn.Activated)
-					end
+				if skipBtn and skipBtn.Visible and firesignal then
+					pcall(firesignal, skipBtn.Activated)
 				end
 			end)
 		end
@@ -430,55 +425,630 @@ if IsoLocker then
 end
 
 -- =========================================================================
--- AUTO GREEN ENGINE
+-- LIVE MATCH STATE TRACKING + PRECISION AUTO GREEN + SMART BOT ENGINE
 -- =========================================================================
--- Hooks FX.meter(playerState, simState, isLocal) & Input.poll().
--- Triggers Input.touchUp("Shoot") -> clears u5 & emits holdEnd at exact FE center
--- even if the player keeps physically holding Space / ButtonX / Touch Shoot!
+local LiveSim = nil
+local LiveSimAt = 0
+local LiveOwn = nil
+local LiveOwnAt = 0
+local MyIdx = 1
+local MyTeam = 1
 
-local LastGatherTriggered = nil
-local LastMeterRatio = 0
+-- Auto Green tracking (100% deduplicated + true OwnGather fill)
+local ShotAutoReleased = false
+local LastAutoReleaseAt = 0
+local LastM = 0
 local PendingExactHeld = nil
 local PendingExactAt = 0
-local OnStatusUpdate = nil
+local BotQueuedHoldEnd = false
+local LastFlashCountAt = 0
+
+-- Smart Bot memory
+local BotMem = {
+	lastMoveAt = 0,
+	lastCrossAt = 0,
+	lastStepAt = 0,
+	lastDriveAt = 0,
+	lastSlideAt = 0,
+	lastJumpAt = 0,
+	lastTapAt = 0,
+	lastPassAt = 0,
+	lastShootAt = 0,
+	lastAbilityAt = 0,
+	spotAt = 0,
+	spot = nil,
+	cutUntil = 0,
+	crossSide = 1,
+	botHolding = false,
+	holdStartAt = 0,
+}
+
+local OFFBALL_SPOTS = {
+	{ 25, 31 },
+	{ 8, 24.5 },
+	{ 42, 24.5 },
+	{ 14, 19.5 },
+	{ 36, 19.5 },
+	{ 10, 11 },
+	{ 40, 11 },
+}
+
+local function len2(dx, dy)
+	return math.sqrt(dx * dx + dy * dy)
+end
+
+local function findMyPlayer(s)
+	if LiveOwn and (os.clock() - LiveOwnAt) < 0.15 then
+		return LiveOwn
+	end
+	if type(s) ~= "table" or type(s.players) ~= "table" then return nil end
+	return s.players[MyIdx] or s.players[MyTeam] or s.players[1]
+end
+
+local function nearestOpponent(s, me)
+	if not (s and s.players and me) then return nil, 999 end
+	local best, bestD = nil, 999
+	for _, p in ipairs(s.players) do
+		if p ~= me and p.team ~= me.team then
+			local d = len2((p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0))
+			if d < bestD then
+				best = p
+				bestD = d
+			end
+		end
+	end
+	return best, bestD
+end
+
+local function isOppBetweenHoop(me, opp)
+	if not (me and opp) then return false end
+	local hx, hy = Config.HOOP.x - me.x, Config.HOOP.y - me.y
+	local ux, uy = Court.unit(hx, hy)
+	local ox, oy = opp.x - me.x, opp.y - me.y
+	local dot = ox * ux + oy * uy
+	local perp = math.abs(ox * (-uy) + oy * ux)
+	return dot > 0.5 and dot < len2(hx, hy) + 1.5 and perp < 3.6
+end
+
+local function pickOpenTeammate(s, me)
+	if not (s and s.players and me) then return nil end
+	local _, myDefD = nearestOpponent(s, me)
+	local best, bestScore = nil, -999
+	for _, p in ipairs(s.players) do
+		if p ~= me and p.team == me.team then
+			local _, defD = nearestOpponent(s, p)
+			local dHoop = Court.distHoop(p.x or 25, p.y or 25)
+			if defD > myDefD + 2.8 and defD > 5.8 and dHoop < 27.5 then
+				local score = defD - dHoop * 0.15
+				if score > bestScore then
+					bestScore = score
+					best = p
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function triggerBotAbility(me, opp, role, actions)
+	if not (CFG.BotAbilities and me and me.abil) then return end
+	local now = os.clock()
+	if now - BotMem.lastAbilityAt < 0.8 then return end
+	for slot, ab in ipairs(me.abil) do
+		if type(ab) == "table" and (ab.cd or 1) <= 0 and ab.id then
+			local info = Abilities.BY_ID and Abilities.BY_ID[ab.id]
+			if info then
+				local okKind = (info.kind == "any")
+					or (role == "offense" and info.kind == "offense")
+					or (role == "defense" and info.kind == "defense")
+				if okKind then
+					table.insert(actions, { t = "ability", slot = slot })
+					BotMem.lastAbilityAt = now
+					return
+				end
+			end
+		end
+	end
+end
+
+local function computeBotFrame(s)
+	local out = { mx = 0, my = 0, actions = {} }
+	if type(s) ~= "table" then
+		STATE.BotAction = "No Match"
+		return out
+	end
+
+	local me = findMyPlayer(s)
+	if not me then
+		STATE.BotAction = "Waiting..."
+		return out
+	end
+
+	if s.phase ~= "live" then
+		BotMem.botHolding = false
+		if s.phase == "check" then
+			STATE.BotAction = "Check Ball"
+		elseif s.phase == "dead" then
+			STATE.BotAction = "Dead Ball"
+		else
+			STATE.BotAction = "Lobby / Wait"
+		end
+		return out
+	end
+
+	if me.fall or (me.stumble or 0) > 0.2 then
+		STATE.BotAction = "Recovering..."
+		return out
+	end
+
+	local now = os.clock()
+	local ball = s.ball
+	local HOOP = Config.HOOP
+	local holder = nil
+	if Sim.holder then
+		local okH, h = pcall(Sim.holder, s)
+		if okH then holder = h end
+	elseif ball and ball.state == "held" and ball.owner and s.players then
+		holder = s.players[ball.owner]
+	end
+
+	-- 1. Loose ball / Rebound chase
+	if not holder and ball and (ball.state == "loose" or ball.state == "shot" or ball.state == "pass") then
+		local tx = (ball.x or HOOP.x) + (ball.vx or 0) * 0.14
+		local ty = (ball.y or HOOP.y + 8) + (ball.vy or 0) * 0.14
+		if ball.state == "pass" and ball.pass and ball.pass.to == (me.idx or MyIdx) then
+			if now - BotMem.lastPassAt > 0.6 then
+				table.insert(out.actions, { t = "pass" })
+				BotMem.lastPassAt = now
+			end
+		end
+		local dx, dy = tx - me.x, ty - me.y
+		local d = len2(dx, dy)
+		if d > 0.4 then
+			local ux, uy = Court.unit(dx, dy)
+			out.mx, out.my = ux, uy
+		end
+		STATE.BotAction = "Chasing Rebound"
+		BotMem.botHolding = false
+		return out
+	end
+
+	-- 2. OFFENSE: We have the ball
+	if holder == me or (ball and ball.state == "held" and (ball.owner == MyIdx or ball.owner == me.idx)) then
+		-- If already gathering shot, stand still and let Auto Green hit!
+		if me.gather then
+			out.mx, out.my = 0, 0
+			STATE.BotAction = "OFF: Shooting (Auto Green)"
+			return out
+		end
+		BotMem.botHolding = false
+
+		-- Need to clear past 3-point arc
+		if s.needClear and not Court.isThree(me.x, me.y) then
+			local ux, uy = Court.unit(me.x - HOOP.x, me.y - HOOP.y)
+			local def, dDef = nearestOpponent(s, me)
+			if def and dDef < 6 then
+				local side = ((def.x - me.x) * (-uy) + (def.y - me.y) * ux) > 0 and -1 or 1
+				ux, uy = Court.unit(ux + (-uy) * 0.45 * side, uy + ux * 0.45 * side)
+			end
+			out.mx, out.my = ux, uy
+			STATE.BotAction = "OFF: Clearing Arc"
+			return out
+		end
+
+		local def, dDef = nearestOpponent(s, me)
+		local dHoop = Court.distHoop(me.x, me.y)
+		local is3 = Court.isThree(me.x, me.y)
+		local maxRange = ((Config.play and Config.play.range) or 30) - 1.5
+		local inRange = dHoop <= maxRange
+		local defBetween = def and isOppBetweenHoop(me, def) or false
+		local defBeat = (not def) or def.fall or (def.stumble or 0) > 0.12 or (def.z or 0) > 0.35
+
+		-- Helper to start shot cleanly
+		local function startShot(reason)
+			if now - BotMem.lastShootAt > 0.45 then
+				triggerBotAbility(me, def, "offense", out.actions)
+				table.insert(out.actions, { t = "holdStart", pre = 0, at = now })
+				BotMem.botHolding = true
+				BotMem.holdStartAt = now
+				BotMem.lastShootAt = now
+				ShotAutoReleased = false
+				STATE.BotAction = reason
+				return true
+			end
+			return false
+		end
+
+		-- Smart Pass check in team modes
+		if CFG.BotSmartPass and s.players and #s.players > 2 and now - BotMem.lastPassAt > 1.2 then
+			local openMate = pickOpenTeammate(s, me)
+			if openMate and not (defBeat and inRange) and dHoop > 7.5 then
+				table.insert(out.actions, { t = "pass" })
+				BotMem.lastPassAt = now
+				STATE.BotAction = "OFF: Open Pass"
+				return out
+			end
+		end
+
+		-- Shot clock emergency
+		if (s.shotClock or 10) < 2.2 then
+			if inRange then
+				if startShot("OFF: Buzzer Shot") then return out end
+			else
+				local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+				out.mx, out.my = ux, uy
+				STATE.BotAction = "OFF: Rush Range"
+				return out
+			end
+		end
+
+		-- Solo practice / no defender
+		if not def then
+			if CFG.BotStyle == "SLASHER" then
+				if dHoop < 8.5 then
+					if startShot("OFF: Solo Dunk") then return out end
+				else
+					local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+					out.mx, out.my = ux, uy
+					STATE.BotAction = "OFF: Driving Solo"
+					return out
+				end
+			else
+				if (is3 and inRange) or dHoop < 9 then
+					if startShot("OFF: Open Pull-Up") then return out end
+				else
+					local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+					out.mx, out.my = ux, uy
+					STATE.BotAction = "OFF: Reposition"
+					return out
+				end
+			end
+		end
+
+		-- Evaluate Open Shots
+		if dHoop < 7.2 and (not defBetween or dDef > 3.9 or defBeat) then
+			if startShot("OFF: Rim Finish") then return out end
+		end
+		if is3 and inRange and (dDef >= 5.1 or defBeat or (me.buff and (me.buff.dead or me.buff.hot or me.buff.steady))) then
+			if startShot("OFF: Open Green 3") then return out end
+		end
+		if CFG.BotStyle == "SMART PRO" and inRange and dHoop < 18 and (dDef >= 5.6 or defBeat) then
+			if startShot("OFF: Open Midrange") then return out end
+		end
+
+		-- Playstyle Creation Logic (vs active defender)
+		local hx, hy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+		local openSide = 1
+		if def then
+			local crossDet = (def.x - me.x) * (-hy) + (def.y - me.y) * hx
+			openSide = crossDet > 0 and -1 or 1
+		end
+
+		if CFG.BotStyle == "3PT HUNTER" then
+			if not is3 or dHoop < 24.0 then
+				-- Step back or sprint out behind 3PT arc
+				if now - BotMem.lastStepAt > 1.3 and dDef < 6.5 then
+					table.insert(out.actions, { t = "step" })
+					BotMem.lastStepAt = now
+					STATE.BotAction = "OFF: Stepback 3PT"
+					return out
+				end
+				local ux, uy = Court.unit(-hx + (-hy) * openSide * 0.65, -hy + hx * openSide * 0.65)
+				out.mx, out.my = ux, uy
+				STATE.BotAction = "OFF: Hunting 3PT"
+				return out
+			elseif dDef < 5.1 then
+				if now - BotMem.lastCrossAt > 0.75 then
+					triggerBotAbility(me, def, "offense", out.actions)
+					BotMem.crossSide = openSide
+					table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
+					BotMem.lastCrossAt = now
+					STATE.BotAction = "OFF: Cross Create"
+					return out
+				elseif now - BotMem.lastStepAt > 1.6 then
+					table.insert(out.actions, { t = "step" })
+					BotMem.lastStepAt = now
+					STATE.BotAction = "OFF: Stepback Space"
+					return out
+				end
+				out.mx = (-hy) * openSide
+				out.my = hx * openSide
+				STATE.BotAction = "OFF: Perimeter Iso"
+				return out
+			end
+		elseif CFG.BotStyle == "SLASHER" then
+			triggerBotAbility(me, def, "offense", out.actions)
+			if defBetween and dDef < 5.2 and now - BotMem.lastCrossAt > 0.95 then
+				table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
+				BotMem.lastCrossAt = now
+				STATE.BotAction = "OFF: Ankle Cross"
+			elseif now - BotMem.lastDriveAt > 1.4 and dHoop > 7 then
+				table.insert(out.actions, { t = "drive" })
+				BotMem.lastDriveAt = now
+				STATE.BotAction = "OFF: Rim Drive"
+			else
+				STATE.BotAction = "OFF: Attacking Lane"
+			end
+			local ux, uy = Court.unit(hx * 0.88 + (-hy) * openSide * 0.52, hy * 0.88 + hx * openSide * 0.52)
+			out.mx, out.my = ux, uy
+			return out
+		else
+			-- SMART PRO: Mixes ankles, drives, and pullup 3s dynamically
+			triggerBotAbility(me, def, "offense", out.actions)
+			if defBetween and dDef < 4.7 and now - BotMem.lastCrossAt > 0.85 then
+				table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
+				BotMem.lastCrossAt = now
+				out.mx = (-hy) * openSide * 0.8 + hx * 0.3
+				out.my = hx * openSide * 0.8 + hy * 0.3
+				STATE.BotAction = "OFF: Iso Cross"
+				return out
+			elseif dDef < 5.5 and is3 and inRange and now - BotMem.lastStepAt > 1.7 then
+				table.insert(out.actions, { t = "step" })
+				BotMem.lastStepAt = now
+				STATE.BotAction = "OFF: Stepback Create"
+				return out
+			elseif (not defBetween or dDef > 5.0) and dHoop > 7.5 then
+				if now - BotMem.lastDriveAt > 1.6 then
+					table.insert(out.actions, { t = "drive" })
+					BotMem.lastDriveAt = now
+				end
+				local ux, uy = Court.unit(hx * 0.86 + (-hy) * openSide * 0.45, hy * 0.86 + hx * openSide * 0.45)
+				out.mx, out.my = ux, uy
+				STATE.BotAction = "OFF: Blow-By Drive"
+				return out
+			else
+				local ux, uy = Court.unit(hx * 0.45 + (-hy) * openSide * 0.85, hy * 0.45 + hx * openSide * 0.85)
+				out.mx, out.my = ux, uy
+				STATE.BotAction = "OFF: Pro Spacing"
+				return out
+			end
+		end
+	end
+
+	-- 3. OFF-BALL OFFENSE (Teammate holds the ball)
+	if holder and holder.team == me.team then
+		local def, dDef = nearestOpponent(s, me)
+		local dHoop = Court.distHoop(me.x, me.y)
+		if def and dDef > 6.5 and dHoop > 12 then
+			-- Backdoor cut!
+			local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y + 3.5 - me.y)
+			out.mx, out.my = ux, uy
+			if now - BotMem.lastPassAt > 0.9 then
+				table.insert(out.actions, { t = "pass" })
+				BotMem.lastPassAt = now
+			end
+			STATE.BotAction = "OFF-BALL: Cut & Call"
+			return out
+		end
+
+		if now >= BotMem.spotAt or not BotMem.spot then
+			BotMem.spotAt = now + 1.5
+			local bestSpot, bestScore = OFFBALL_SPOTS[1], -999
+			for _, sp in ipairs(OFFBALL_SPOTS) do
+				local sc = 0
+				if def then
+					sc = sc + math.min(20, len2(sp[1] - def.x, sp[2] - def.y))
+				end
+				for _, pl in ipairs(s.players or {}) do
+					if pl ~= me and pl.team == me.team then
+						if len2(sp[1] - pl.x, sp[2] - pl.y) < 10 then
+							sc = sc - 10
+						end
+					end
+				end
+				if sc > bestScore then
+					bestScore = sc
+					bestSpot = sp
+				end
+			end
+			BotMem.spot = bestSpot
+		end
+
+		if BotMem.spot then
+			local dx, dy = BotMem.spot[1] - me.x, BotMem.spot[2] - me.y
+			local d = len2(dx, dy)
+			if d > 0.6 then
+				local ux, uy = Court.unit(dx, dy)
+				local spd = math.min(1, d / 1.8)
+				out.mx, out.my = ux * spd, uy * spd
+			end
+		end
+		STATE.BotAction = "OFF-BALL: Spacing"
+		return out
+	end
+
+	-- 4. DEFENSE (Opponent holds the ball)
+	local targetOpp = nil
+	if holder and holder.team ~= me.team then
+		if s.players and #s.players <= 2 then
+			targetOpp = holder
+		else
+			local man = Sim.manOf and Sim.manOf(s, me) or nil
+			local dCarrier = len2(holder.x - me.x, holder.y - me.y)
+			if dCarrier < 10 then
+				targetOpp = holder
+			else
+				targetOpp = man or holder
+			end
+		end
+	else
+		targetOpp = (nearestOpponent(s, me))
+	end
+
+	if targetOpp then
+		local predX = targetOpp.x + (targetOpp.vx or 0) * 0.13
+		local predY = targetOpp.y + (targetOpp.vy or 0) * 0.13
+		local dOppHoop = Court.distHoop(predX, predY)
+		local uxH, uyH = Court.unit(HOOP.x - predX, HOOP.y - predY)
+		local guardGap = dOppHoop < 25 and 3.4 or 4.3
+		local gx = predX + uxH * guardGap
+		local gy = predY + uyH * guardGap
+
+		if Court.distHoop(gx, gy) < 2.2 then
+			gx = HOOP.x - uxH * 2.2
+			gy = HOOP.y - uyH * 2.2
+		end
+
+		local mxDx, mxDy = gx - me.x, gy - me.y
+		local distSpot = len2(mxDx, mxDy)
+		if distSpot > 0.25 then
+			local sx, sy = Court.unit(mxDx, mxDy)
+			local mul = math.min(1, distSpot / 1.35)
+			out.mx, out.my = sx * mul, sy * mul
+			if distSpot > 2.8 and now - BotMem.lastSlideAt > 1.2 then
+				table.insert(out.actions, { t = "slide", dx = sx, dy = sy })
+				BotMem.lastSlideAt = now
+			end
+		end
+
+		local distToCarrier = len2(targetOpp.x - me.x, targetOpp.y - me.y)
+		triggerBotAbility(me, targetOpp, "defense", out.actions)
+
+		-- Anti-Fake Block / Contest
+		if targetOpp.gather and not (targetOpp.fake and targetOpp.fake > 0) then
+			local gT = tonumber(targetOpp.gather.t) or 0
+			local gG = tonumber(targetOpp.gather.ground) or 0.16
+			if (targetOpp.gather.jumped or gT >= gG * 0.85) and distToCarrier < 7.6 and now - BotMem.lastJumpAt > 0.75 then
+				table.insert(out.actions, { t = "jump" })
+				BotMem.lastJumpAt = now
+				STATE.BotAction = "DEF: Blocking Shot!"
+				return out
+			end
+		end
+
+		-- Smart Steal (avoid ankle-taker buff & spam cooldown)
+		local carrierSpd = len2(targetOpp.vx or 0, targetOpp.vy or 0)
+		local noAnkleTrap = not (targetOpp.buff and targetOpp.buff.ankle)
+		if targetOpp == holder and distToCarrier < 3.9 and noAnkleTrap and (targetOpp.move or carrierSpd < 3.0) and now - BotMem.lastTapAt > 1.85 then
+			table.insert(out.actions, { t = "tap" })
+			BotMem.lastTapAt = now
+			STATE.BotAction = "DEF: Smart Steal"
+			return out
+		end
+
+		STATE.BotAction = "DEF: Guarding Ball"
+	end
+
+	return out
+end
+
+-- =========================================================================
+-- HOOKS: FX.court / Sim.predictOwn / FX.meter / FX.flash / Input.poll
+-- =========================================================================
+if ORIG.FXCourt then
+	FX.court = function(simState, ...)
+		LiveSim = simState
+		LiveSimAt = os.clock()
+		return ORIG.FXCourt(simState, ...)
+	end
+end
+
+if ORIG.SimPredictOwn then
+	Sim.predictOwn = function(simState, own, inp, dt, ball, ...)
+		if type(simState) == "table" then
+			LiveSim = simState
+			LiveSimAt = os.clock()
+		end
+		if type(own) == "table" then
+			LiveOwn = own
+			LiveOwnAt = os.clock()
+			if own.idx then MyIdx = own.idx end
+			if own.team then MyTeam = own.team end
+		end
+		return ORIG.SimPredictOwn(simState, own, inp, dt, ball, ...)
+	end
+end
+
+if ORIG.FXFlash then
+	FX.flash = function(ev, ...)
+		if type(ev) == "table" then
+			local now = os.clock()
+			local isOurs = (ev.pi == MyIdx) or (ev.pi == nil and ev.team == MyTeam) or (now - LastAutoReleaseAt < 0.9)
+			if isOurs and (now - LastFlashCountAt) > 0.35 then
+				LastFlashCountAt = now
+				STATE.ShotsTaken = STATE.ShotsTaken + 1
+				if ev.grade == "GREEN" then
+					STATE.GreensHit = STATE.GreensHit + 1
+					STATE.LastShotStatus = string.format("GREEN! (%.0f%%)", (ev.m or 0.8) * 100)
+				else
+					STATE.LastShotStatus = string.format("%s (%.0fms)", tostring(ev.grade or "SHOT"), tonumber(ev.ms) or 0)
+				end
+				STATE.Dirty = true
+			end
+		end
+		return ORIG.FXFlash(ev, ...)
+	end
+end
+
+local function getTrueGather(pState)
+	if LiveOwn and (os.clock() - LiveOwnAt) < 0.08 and type(LiveOwn.gather) == "table" then
+		return LiveOwn.gather
+	end
+	if type(pState) == "table" and type(pState.gather) == "table" then
+		return pState.gather
+	end
+	return nil
+end
 
 FX.meter = function(pState, simState, isLocal)
 	ORIG.FXMeter(pState, simState, isLocal)
 
-	if not (STATE.Running and CFG.AutoGreen and isLocal) then return end
-	if type(pState) ~= "table" or type(pState.gather) ~= "table" or pState.gather.oop then
-		LastGatherTriggered = nil
-		LastMeterRatio = 0
+	if type(simState) == "table" then
+		LiveSim = simState
+		LiveSimAt = os.clock()
+	end
+	if isLocal and type(pState) == "table" then
+		if pState.idx then MyIdx = pState.idx end
+		if pState.team then MyTeam = pState.team end
+	end
+
+	if not (STATE.Running and CFG.AutoGreen and isLocal) then
 		return
 	end
 
-	local gather = pState.gather
-	if gather == LastGatherTriggered then
+	local ownHasNoGather = (LiveOwn and (os.clock() - LiveOwnAt) < 0.08 and LiveOwn.gather == nil)
+	if type(pState) ~= "table" or type(pState.gather) ~= "table" or pState.gather.oop or ownHasNoGather then
+		if not (type(pState) == "table" and type(pState.gather) == "table") then
+			if (os.clock() - LastAutoReleaseAt) > 0.25 then
+				ShotAutoReleased = false
+				LastM = 0
+			end
+			if STATE.LastShotStatus:sub(1, 8) == "Charging" then
+				STATE.LastShotStatus = "Ready"
+				STATE.Dirty = true
+			end
+		end
 		return
 	end
 
-	local fill = tonumber(gather.fill) or 0
-	local t = tonumber(gather.t) or 0
+	if ShotAutoReleased then
+		return
+	end
+
+	local trueG = getTrueGather(pState)
+	if not trueG then return end
+
+	local fill = tonumber(trueG.fill) or tonumber(pState.gather.fill) or 0
+	local t = tonumber(trueG.t) or tonumber(pState.gather.t) or 0
 	if fill <= 0.05 then return end
 
 	local m = t / fill
-	local targetRatio = math.clamp((CFG.GreenPct or 80) / 100, 0.70, 0.90)
-	local delta = math.max(0, m - LastMeterRatio)
-	LastMeterRatio = m
+	local targetRatio = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86)
+	local delta = math.max(0, m - LastM)
+	LastM = m
 
-	-- Wait until past pump-fake threshold (ground) so normal pump-fakes work
-	local canRelease = gather.jumped == true or t >= (gather.ground or 0)
+	local canRelease = (trueG.jumped == true) or (t >= (trueG.ground or 0))
 	if not canRelease then
 		STATE.LastShotStatus = string.format("Charging %.0f%%", math.clamp(m * 100, 0, 100))
-		STATE.StatusDirty = true
+		STATE.Dirty = true
 		return
 	end
 
-	-- Lead by ~0.6 of one frame delta (capped cleanly) so we hit right on center
-	local lead = math.clamp(delta * 0.6, 0.008, 0.022)
+	local lead = math.clamp(delta * 0.55, 0.008, 0.022)
 	if m >= (targetRatio - lead) then
-		LastGatherTriggered = gather
-		local exactHeld = math.max(gather.ground or 0, targetRatio * fill)
+		ShotAutoReleased = true
+		LastAutoReleaseAt = os.clock()
+		local exactHeld = math.max(trueG.ground or 0, targetRatio * fill)
 		PendingExactHeld = exactHeld
 		PendingExactAt = os.clock()
 
@@ -487,40 +1057,95 @@ FX.meter = function(pState, simState, isLocal)
 			FX.shown.at = os.clock()
 		end
 
-		pcall(Input.touchUp, "Shoot")
-		STATE.GreensHit = STATE.GreensHit + 1
-		STATE.LastShotStatus = string.format("GREEN! (%.0f%%)", targetRatio * 100)
-		STATE.StatusDirty = true
+		if BotMem.botHolding then
+			BotMem.botHolding = false
+			BotQueuedHoldEnd = true
+		else
+			pcall(Input.touchUp, "Shoot")
+		end
+
+		STATE.LastShotStatus = string.format("Released (%.0f%%)", targetRatio * 100)
+		STATE.Dirty = true
 	else
 		STATE.LastShotStatus = string.format("Charging %.0f%%", math.clamp(m * 100, 0, 100))
-		STATE.StatusDirty = true
+		STATE.Dirty = true
 	end
 end
 
 Input.poll = function(...)
 	local res = ORIG.InputPoll(...)
-	if STATE.Running and CFG.AutoGreen and PendingExactHeld and (os.clock() - PendingExactAt) < 0.25 then
-		if type(res) == "table" and type(res.actions) == "table" then
-			for _, act in ipairs(res.actions) do
-				if act.t == "holdEnd" then
-					act.held = PendingExactHeld
-					if type(FX.shown) == "table" then
-						FX.shown.t = PendingExactHeld
-						FX.shown.at = os.clock()
-					end
-					PendingExactHeld = nil
-					break
-				end
+	if type(res) ~= "table" then
+		res = { mx = 0, my = 0, actions = {} }
+	end
+	if type(res.actions) ~= "table" then
+		res.actions = {}
+	end
+
+	local now = os.clock()
+
+	-- Reset shot lock cleanly on manual holdStart
+	for _, act in ipairs(res.actions) do
+		if act.t == "holdStart" then
+			ShotAutoReleased = false
+			LastM = 0
+		end
+	end
+
+	-- Inject Auto-Play Bot actions & movement when active and live
+	if STATE.Running and CFG.AutoPlay and LiveSim and (now - LiveSimAt) < 0.30 then
+		local okB, botOut = pcall(computeBotFrame, LiveSim)
+		if okB and type(botOut) == "table" then
+			res.mx = botOut.mx
+			res.my = botOut.my
+			for _, a in ipairs(botOut.actions) do
+				table.insert(res.actions, a)
 			end
 		end
-	elseif PendingExactHeld and (os.clock() - PendingExactAt) >= 0.25 then
+		STATE.Dirty = true
+	end
+
+	-- Inject bot holdEnd if Auto Green triggered during bot hold
+	if BotQueuedHoldEnd then
+		BotQueuedHoldEnd = false
+		table.insert(res.actions, {
+			t = "holdEnd",
+			held = PendingExactHeld or 0.4,
+		})
+	end
+
+	-- Enforce exact TrueGather green duration on ANY holdEnd when Auto Green is ON
+	if STATE.Running and CFG.AutoGreen then
+		local trueG = getTrueGather(LiveOwn)
+		local targetRatio = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86)
+		for _, act in ipairs(res.actions) do
+			if act.t == "holdEnd" then
+				local exactHeld = nil
+				if trueG and tonumber(trueG.fill) and tonumber(trueG.fill) > 0.05 then
+					exactHeld = math.max(trueG.ground or 0, targetRatio * trueG.fill)
+				elseif PendingExactHeld and (now - PendingExactAt) < 0.25 then
+					exactHeld = PendingExactHeld
+				end
+				if exactHeld then
+					act.held = exactHeld
+					if type(FX.shown) == "table" then
+						FX.shown.t = exactHeld
+						FX.shown.at = now
+					end
+				end
+				PendingExactHeld = nil
+			end
+		end
+	end
+
+	if PendingExactHeld and (now - PendingExactAt) >= 0.25 then
 		PendingExactHeld = nil
 	end
+
 	return res
 end
 
 -- =========================================================================
--- CLEAN DRAGGABLE GUI ([RightShift])
+-- MODERN TABBED GUI ([RightShift] Toggle | [B] Auto Play)
 -- =========================================================================
 local guiCandidates = {}
 if gethui then
@@ -550,9 +1175,7 @@ SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local parented = false
 for _, parent in ipairs(guiCandidates) do
-	local okP = pcall(function()
-		SG.Parent = parent
-	end)
+	local okP = pcall(function() SG.Parent = parent end)
 	if okP and SG.Parent == parent then
 		parented = true
 		break
@@ -564,56 +1187,83 @@ end
 
 local Main = Instance.new("Frame")
 Main.Name = "Main"
-Main.Size = UDim2.fromOffset(308, 344)
-Main.Position = UDim2.new(0, 22, 0.5, -172)
-Main.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
+Main.Size = UDim2.fromOffset(338, 0)
+Main.AutomaticSize = Enum.AutomaticSize.Y
+Main.Position = UDim2.new(0, 22, 0.5, -190)
+Main.BackgroundColor3 = Color3.fromRGB(13, 16, 23)
 Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
 Main.Parent = SG
-
-local MainCorner = Instance.new("UICorner", Main)
-MainCorner.CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 14)
 
 local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Color = Color3.fromRGB(48, 226, 150)
+MainStroke.Color = Color3.fromRGB(46, 230, 150)
 MainStroke.Thickness = 1.4
-MainStroke.Transparency = 0.25
+MainStroke.Transparency = 0.28
 
--- Top Header (Draggable)
+local RootList = Instance.new("UIListLayout", Main)
+RootList.SortOrder = Enum.SortOrder.LayoutOrder
+RootList.Padding = UDim.new(0, 0)
+
+-- Header
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 42)
-Header.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+Header.Size = UDim2.new(1, 0, 0, 46)
+Header.BackgroundColor3 = Color3.fromRGB(19, 23, 33)
 Header.BorderSizePixel = 0
+Header.LayoutOrder = 1
 Header.Parent = Main
-Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
 
-local HeaderFix = Instance.new("Frame")
-HeaderFix.Size = UDim2.new(1, 0, 0, 12)
-HeaderFix.Position = UDim2.new(0, 0, 1, -12)
-HeaderFix.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
-HeaderFix.BorderSizePixel = 0
-HeaderFix.Parent = Header
+local AccentBar = Instance.new("Frame")
+AccentBar.Size = UDim2.new(1, 0, 0, 2)
+AccentBar.Position = UDim2.new(0, 0, 1, -2)
+AccentBar.BackgroundColor3 = Color3.fromRGB(46, 230, 150)
+AccentBar.BorderSizePixel = 0
+AccentBar.BackgroundTransparency = 0.35
+AccentBar.Parent = Header
 
 local TitleLbl = Instance.new("TextLabel")
-TitleLbl.Size = UDim2.new(1, -90, 1, 0)
-TitleLbl.Position = UDim2.fromOffset(14, 0)
+TitleLbl.Size = UDim2.new(1, -145, 0, 20)
+TitleLbl.Position = UDim2.fromOffset(14, 6)
 TitleLbl.BackgroundTransparency = 1
 TitleLbl.Font = Enum.Font.GothamBold
 TitleLbl.TextSize = 14
 TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
-TitleLbl.TextColor3 = Color3.fromRGB(240, 246, 255)
+TitleLbl.TextColor3 = Color3.fromRGB(242, 247, 255)
 TitleLbl.Text = "BASKETBALL DUELS"
 TitleLbl.Parent = Header
 
-local SubTag = Instance.new("TextLabel")
-SubTag.Size = UDim2.fromOffset(82, 20)
-SubTag.Position = UDim2.new(1, -92, 0.5, -10)
-SubTag.BackgroundColor3 = Color3.fromRGB(28, 36, 48)
-SubTag.Font = Enum.Font.GothamBold
-SubTag.TextSize = 10
-SubTag.TextColor3 = Color3.fromRGB(80, 245, 165)
-SubTag.Text = "[RightShift]"
-SubTag.Parent = Header
-Instance.new("UICorner", SubTag).CornerRadius = UDim.new(0, 6)
+local MiniStatLbl = Instance.new("TextLabel")
+MiniStatLbl.Size = UDim2.new(1, -145, 0, 14)
+MiniStatLbl.Position = UDim2.fromOffset(14, 25)
+MiniStatLbl.BackgroundTransparency = 1
+MiniStatLbl.Font = Enum.Font.GothamMedium
+MiniStatLbl.TextSize = 10
+MiniStatLbl.TextXAlignment = Enum.TextXAlignment.Left
+MiniStatLbl.TextColor3 = Color3.fromRGB(90, 238, 170)
+MiniStatLbl.Text = "GREEN: ON  |  BOT: OFF"
+MiniStatLbl.Parent = Header
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.fromOffset(26, 24)
+MinBtn.Position = UDim2.new(1, -118, 0.5, -12)
+MinBtn.BackgroundColor3 = Color3.fromRGB(30, 36, 50)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 14
+MinBtn.TextColor3 = Color3.fromRGB(210, 222, 242)
+MinBtn.Text = "-"
+MinBtn.Parent = Header
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+
+local KeyPill = Instance.new("TextLabel")
+KeyPill.Size = UDim2.fromOffset(78, 24)
+KeyPill.Position = UDim2.new(1, -88, 0.5, -12)
+KeyPill.BackgroundColor3 = Color3.fromRGB(26, 33, 46)
+KeyPill.Font = Enum.Font.GothamBold
+KeyPill.TextSize = 10
+KeyPill.TextColor3 = Color3.fromRGB(80, 245, 165)
+KeyPill.Text = "[RShift]"
+KeyPill.Parent = Header
+Instance.new("UICorner", KeyPill).CornerRadius = UDim.new(0, 6)
 
 -- Drag logic
 local dragging, dragStart, startPos = false, nil, nil
@@ -636,62 +1286,139 @@ trackConn(UserInputService.InputEnded:Connect(function(inp)
 	end
 end))
 
-local Body = Instance.new("Frame")
-Body.Size = UDim2.new(1, -20, 1, -54)
-Body.Position = UDim2.fromOffset(10, 48)
-Body.BackgroundTransparency = 1
-Body.Parent = Main
+-- Content Wrapper (hidden cleanly when minimized)
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, 0, 0, 0)
+Content.AutomaticSize = Enum.AutomaticSize.Y
+Content.BackgroundTransparency = 1
+Content.LayoutOrder = 2
+Content.Parent = Main
 
-local Layout = Instance.new("UIListLayout", Body)
-Layout.Padding = UDim.new(0, 8)
-Layout.SortOrder = Enum.SortOrder.LayoutOrder
+local ContentPad = Instance.new("UIPadding", Content)
+ContentPad.PaddingLeft = UDim.new(0, 12)
+ContentPad.PaddingRight = UDim.new(0, 12)
+ContentPad.PaddingTop = UDim.new(0, 10)
+ContentPad.PaddingBottom = UDim.new(0, 12)
 
-local function makeSectionLabel(text, order)
+local ContentList = Instance.new("UIListLayout", Content)
+ContentList.SortOrder = Enum.SortOrder.LayoutOrder
+ContentList.Padding = UDim.new(0, 9)
+
+-- Tab Bar
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(1, 0, 0, 32)
+TabBar.BackgroundColor3 = Color3.fromRGB(19, 23, 33)
+TabBar.BorderSizePixel = 0
+TabBar.LayoutOrder = 1
+TabBar.Parent = Content
+Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 9)
+
+local TabPad = Instance.new("UIPadding", TabBar)
+TabPad.PaddingLeft = UDim.new(0, 4)
+TabPad.PaddingRight = UDim.new(0, 4)
+TabPad.PaddingTop = UDim.new(0, 4)
+TabPad.PaddingBottom = UDim.new(0, 4)
+
+local TabLayout = Instance.new("UIListLayout", TabBar)
+TabLayout.FillDirection = Enum.FillDirection.Horizontal
+TabLayout.Padding = UDim.new(0, 4)
+
+local Tabs = {}
+local Pages = {}
+local ActiveTab = "GAME"
+
+local function makePage(name)
+	local p = Instance.new("Frame")
+	p.Size = UDim2.new(1, 0, 0, 0)
+	p.AutomaticSize = Enum.AutomaticSize.Y
+	p.BackgroundTransparency = 1
+	p.Visible = (name == ActiveTab)
+	p.LayoutOrder = 2
+	p.Parent = Content
+	local l = Instance.new("UIListLayout", p)
+	l.SortOrder = Enum.SortOrder.LayoutOrder
+	l.Padding = UDim.new(0, 7)
+	Pages[name] = p
+	return p
+end
+
+local function selectTab(name)
+	ActiveTab = name
+	for tName, btn in pairs(Tabs) do
+		local active = (tName == name)
+		btn.BackgroundColor3 = active and Color3.fromRGB(46, 214, 138) or Color3.fromRGB(26, 31, 44)
+		btn.TextColor3 = active and Color3.fromRGB(10, 16, 20) or Color3.fromRGB(170, 184, 208)
+	end
+	for pName, page in pairs(Pages) do
+		page.Visible = (pName == name)
+	end
+end
+
+for idx, name in ipairs({ "GAME", "UNLOCKS", "SETTINGS" }) do
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0.333, -3, 1, 0)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Text = name
+	btn.LayoutOrder = idx
+	btn.AutoButtonColor = false
+	btn.Parent = TabBar
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	Tabs[name] = btn
+	makePage(name)
+	btn.Activated:Connect(function() selectTab(name) end)
+end
+selectTab("GAME")
+
+-- UI Builders
+local function makeSection(parent, text, order)
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, 0, 0, 16)
+	lbl.Size = UDim2.new(1, 0, 0, 14)
 	lbl.BackgroundTransparency = 1
 	lbl.LayoutOrder = order
 	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 11
+	lbl.TextSize = 10
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextColor3 = Color3.fromRGB(130, 150, 175)
+	lbl.TextColor3 = Color3.fromRGB(122, 142, 170)
 	lbl.Text = string.upper(text)
-	lbl.Parent = Body
+	lbl.Parent = parent
 end
 
-local function makeToggleRow(label, sub, initial, order, onToggle)
+local ToggleSetters = {}
+
+local function makeToggle(parent, key, label, sub, initial, order, onToggle)
 	local Row = Instance.new("TextButton")
 	Row.Size = UDim2.new(1, 0, 0, 42)
-	Row.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+	Row.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
 	Row.AutoButtonColor = false
 	Row.Text = ""
 	Row.LayoutOrder = order
-	Row.Parent = Body
+	Row.Parent = parent
 	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 9)
 
 	local St = Instance.new("UIStroke", Row)
-	St.Color = Color3.fromRGB(45, 55, 72)
+	St.Color = Color3.fromRGB(42, 50, 68)
 	St.Thickness = 1
 
 	local L = Instance.new("TextLabel")
-	L.Size = UDim2.new(1, -74, 0, 18)
+	L.Size = UDim2.new(1, -74, 0, 17)
 	L.Position = UDim2.fromOffset(12, 5)
 	L.BackgroundTransparency = 1
 	L.Font = Enum.Font.GothamBold
-	L.TextSize = 13
+	L.TextSize = 12
 	L.TextXAlignment = Enum.TextXAlignment.Left
 	L.TextColor3 = Color3.fromRGB(238, 244, 255)
 	L.Text = label
 	L.Parent = Row
 
 	local S = Instance.new("TextLabel")
-	S.Size = UDim2.new(1, -74, 0, 14)
+	S.Size = UDim2.new(1, -74, 0, 13)
 	S.Position = UDim2.fromOffset(12, 23)
 	S.BackgroundTransparency = 1
 	S.Font = Enum.Font.Gotham
 	S.TextSize = 10
 	S.TextXAlignment = Enum.TextXAlignment.Left
-	S.TextColor3 = Color3.fromRGB(145, 162, 185)
+	S.TextColor3 = Color3.fromRGB(140, 158, 182)
 	S.Text = sub
 	S.Parent = Row
 
@@ -713,101 +1440,91 @@ local function makeToggleRow(label, sub, initial, order, onToggle)
 	local function paint()
 		if val then
 			Pill.BackgroundColor3 = Color3.fromRGB(46, 214, 138)
-			PillLbl.TextColor3 = Color3.fromRGB(12, 18, 22)
+			PillLbl.TextColor3 = Color3.fromRGB(10, 16, 20)
 			PillLbl.Text = "ON"
 			St.Color = Color3.fromRGB(46, 214, 138)
-			St.Transparency = 0.45
+			St.Transparency = 0.48
 		else
-			Pill.BackgroundColor3 = Color3.fromRGB(44, 50, 66)
-			PillLbl.TextColor3 = Color3.fromRGB(170, 180, 200)
+			Pill.BackgroundColor3 = Color3.fromRGB(42, 48, 64)
+			PillLbl.TextColor3 = Color3.fromRGB(165, 178, 200)
 			PillLbl.Text = "OFF"
-			St.Color = Color3.fromRGB(45, 55, 72)
+			St.Color = Color3.fromRGB(42, 50, 68)
 			St.Transparency = 0
 		end
 	end
 	paint()
 
-	Row.Activated:Connect(function()
-		val = not val
+	local function setVal(newV)
+		val = newV
 		paint()
 		onToggle(val)
+	end
+	if key then ToggleSetters[key] = setVal end
+
+	Row.Activated:Connect(function()
+		setVal(not val)
 	end)
 end
 
--- Section 1: Shooting / Auto Green
-makeSectionLabel("Shooting", 1)
-makeToggleRow("Auto Green (Anti-Hold)", "Releases right on Green even while held", CFG.AutoGreen, 2, function(v)
+-- === TAB 1: GAME (Auto Green + Smart Auto Play Bot) ===
+local PGame = Pages.GAME
+
+makeSection(PGame, "Shooting", 1)
+makeToggle(PGame, "AutoGreen", "Auto Green (Anti-Hold)", "Hits exact 80% Green even while held", CFG.AutoGreen, 2, function(v)
 	CFG.AutoGreen = v
 	STATE.LastShotStatus = v and "Ready" or "Auto Green OFF"
-	if OnStatusUpdate then OnStatusUpdate() end
+	STATE.Dirty = true
 end)
 
--- Timing Target adjuster + Live status row
-local TimingCard = Instance.new("Frame")
-TimingCard.Size = UDim2.new(1, 0, 0, 38)
-TimingCard.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
-TimingCard.BorderSizePixel = 0
-TimingCard.LayoutOrder = 3
-TimingCard.Parent = Body
-Instance.new("UICorner", TimingCard).CornerRadius = UDim.new(0, 9)
+local ShotCard = Instance.new("Frame")
+ShotCard.Size = UDim2.new(1, 0, 0, 38)
+ShotCard.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
+ShotCard.BorderSizePixel = 0
+ShotCard.LayoutOrder = 3
+ShotCard.Parent = PGame
+Instance.new("UICorner", ShotCard).CornerRadius = UDim.new(0, 9)
 
-local StatusLbl = Instance.new("TextLabel")
-StatusLbl.Size = UDim2.new(1, -118, 1, 0)
-StatusLbl.Position = UDim2.fromOffset(12, 0)
-StatusLbl.BackgroundTransparency = 1
-StatusLbl.Font = Enum.Font.GothamMedium
-StatusLbl.TextSize = 11
-StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
-StatusLbl.TextColor3 = Color3.fromRGB(80, 245, 165)
-StatusLbl.Text = "Shot: Ready | Greens: 0"
-StatusLbl.Parent = TimingCard
-
-OnStatusUpdate = function()
-	pcall(function()
-		if StatusLbl and StatusLbl.Parent then
-			StatusLbl.Text = string.format("%s | Greens: %d", STATE.LastShotStatus, STATE.GreensHit)
-		end
-	end)
-end
-
-trackConn(RunService.Heartbeat:Connect(function()
-	if not STATE.Running then return end
-	if STATE.StatusDirty then
-		STATE.StatusDirty = false
-		OnStatusUpdate()
-	end
-end))
+local ShotStatusLbl = Instance.new("TextLabel")
+ShotStatusLbl.Size = UDim2.new(1, -120, 1, 0)
+ShotStatusLbl.Position = UDim2.fromOffset(12, 0)
+ShotStatusLbl.BackgroundTransparency = 1
+ShotStatusLbl.Font = Enum.Font.GothamMedium
+ShotStatusLbl.TextSize = 11
+ShotStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+ShotStatusLbl.TextColor3 = Color3.fromRGB(80, 245, 165)
+ShotStatusLbl.Text = "Ready | Greens: 0"
+ShotStatusLbl.Parent = ShotCard
 
 local MinusBtn = Instance.new("TextButton")
 MinusBtn.Size = UDim2.fromOffset(24, 24)
 MinusBtn.Position = UDim2.new(1, -108, 0.5, -12)
-MinusBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 56)
+MinusBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 54)
 MinusBtn.Font = Enum.Font.GothamBold
 MinusBtn.TextSize = 14
-MinusBtn.TextColor3 = Color3.fromRGB(220, 230, 245)
+MinusBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
 MinusBtn.Text = "-"
-MinusBtn.Parent = TimingCard
+MinusBtn.Parent = ShotCard
 Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 6)
 
 local PctLbl = Instance.new("TextLabel")
-PctLbl.Size = UDim2.fromOffset(46, 24)
+PctLbl.Size = UDim2.fromOffset(44, 24)
 PctLbl.Position = UDim2.new(1, -80, 0.5, -12)
 PctLbl.BackgroundTransparency = 1
 PctLbl.Font = Enum.Font.GothamBold
 PctLbl.TextSize = 12
 PctLbl.TextColor3 = Color3.fromRGB(240, 246, 255)
 PctLbl.Text = tostring(CFG.GreenPct) .. "%"
-PctLbl.Parent = TimingCard
+PctLbl.Parent = ShotCard
 
 local PlusBtn = Instance.new("TextButton")
 PlusBtn.Size = UDim2.fromOffset(24, 24)
-PlusBtn.Position = UDim2.new(1, -32, 0.5, -12)
-PlusBtn.BackgroundColor3 = Color3.fromRGB(34, 40, 56)
+PlusBtn.Position = UDim2.new(1, -34, 0.5, -12)
+PlusBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 54)
 PlusBtn.Font = Enum.Font.GothamBold
 PlusBtn.TextSize = 14
-PlusBtn.TextColor3 = Color3.fromRGB(220, 230, 245)
+PlusBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
 PlusBtn.Text = "+"
-PlusBtn.Parent = TimingCard
+PlusBtn.Parent = ShotCard
 Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 6)
 
 MinusBtn.Activated:Connect(function()
@@ -819,33 +1536,87 @@ PlusBtn.Activated:Connect(function()
 	PctLbl.Text = tostring(CFG.GreenPct) .. "%"
 end)
 
--- Section 2: Cosmetics & Gamepasses Unlock All
-makeSectionLabel("Unlock All (Cosmetics & Gamepasses)", 4)
+makeSection(PGame, "Smart Auto Play Bot [B]", 4)
+makeToggle(PGame, "AutoPlay", "Auto Play Bot", "AI Offense, Iso, Defense, Blocks & Steals", CFG.AutoPlay, 5, function(v)
+	CFG.AutoPlay = v
+	BotMem.botHolding = false
+	STATE.BotAction = v and "Active" or "Standby"
+	STATE.Dirty = true
+end)
 
-makeToggleRow("Unlock All Cosmetics", "61 Balls + 44 ScoreFX + 18 Anim Packs", CFG.UnlockCosmetics, 5, function(v)
+-- Bot Style selector + Live Bot Action pill
+local StyleCard = Instance.new("Frame")
+StyleCard.Size = UDim2.new(1, 0, 0, 40)
+StyleCard.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
+StyleCard.BorderSizePixel = 0
+StyleCard.LayoutOrder = 6
+StyleCard.Parent = PGame
+Instance.new("UICorner", StyleCard).CornerRadius = UDim.new(0, 9)
+
+local BotStatusLbl = Instance.new("TextLabel")
+BotStatusLbl.Size = UDim2.new(1, -124, 1, 0)
+BotStatusLbl.Position = UDim2.fromOffset(12, 0)
+BotStatusLbl.BackgroundTransparency = 1
+BotStatusLbl.Font = Enum.Font.GothamMedium
+BotStatusLbl.TextSize = 11
+BotStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+BotStatusLbl.TextColor3 = Color3.fromRGB(95, 195, 255)
+BotStatusLbl.Text = "Bot: Standby"
+BotStatusLbl.Parent = StyleCard
+
+local StyleBtn = Instance.new("TextButton")
+StyleBtn.Size = UDim2.fromOffset(102, 26)
+StyleBtn.Position = UDim2.new(1, -110, 0.5, -13)
+StyleBtn.BackgroundColor3 = Color3.fromRGB(32, 42, 62)
+StyleBtn.Font = Enum.Font.GothamBold
+StyleBtn.TextSize = 10
+StyleBtn.TextColor3 = Color3.fromRGB(115, 210, 255)
+StyleBtn.Text = CFG.BotStyle
+StyleBtn.Parent = StyleCard
+Instance.new("UICorner", StyleBtn).CornerRadius = UDim.new(0, 7)
+
+local STYLES_ORDER = { "SMART PRO", "3PT HUNTER", "SLASHER" }
+StyleBtn.Activated:Connect(function()
+	local idx = table.find(STYLES_ORDER, CFG.BotStyle) or 1
+	CFG.BotStyle = STYLES_ORDER[(idx % #STYLES_ORDER) + 1]
+	StyleBtn.Text = CFG.BotStyle
+end)
+
+makeToggle(PGame, "BotSmartPass", "Bot: Smart Pass (2v2+)", "Passes to wide-open teammates & cuts", CFG.BotSmartPass, 7, function(v)
+	CFG.BotSmartPass = v
+end)
+
+makeToggle(PGame, "BotAbilities", "Bot: Auto Abilities", "Uses equipped offense/defense abilities", CFG.BotAbilities, 8, function(v)
+	CFG.BotAbilities = v
+end)
+
+-- === TAB 2: UNLOCKS (Cosmetics & Gamepasses) ===
+local PUnlocks = Pages.UNLOCKS
+
+makeSection(PUnlocks, "Cosmetics & Gamepasses Only", 1)
+makeToggle(PUnlocks, "UnlockCosmetics", "Unlock All Cosmetics", "61 Balls + 44 ScoreFX + 18 Anim Packs", CFG.UnlockCosmetics, 2, function(v)
 	CFG.UnlockCosmetics = v
 	applyAllUnlocks()
 end)
 
-makeToggleRow("Unlock Gamepasses", "Instant Spin + Open All Packs", CFG.UnlockPasses, 6, function(v)
+makeToggle(PUnlocks, "UnlockPasses", "Unlock Gamepasses", "Instant Spin + Open All Packs", CFG.UnlockPasses, 3, function(v)
 	CFG.UnlockPasses = v
 	applyAllUnlocks()
 end)
 
-makeToggleRow("Auto-Skip Spin Reel", "Skips Locker spin wait with Instant Spin", CFG.AutoSkipSpin, 7, function(v)
+makeToggle(PUnlocks, "AutoSkipSpin", "Auto-Skip Spin Reel", "Skips Locker wait automatically", CFG.AutoSkipSpin, 4, function(v)
 	CFG.AutoSkipSpin = v
 end)
 
--- Action button: Open All Bag Packs now
 local OpenBtn = Instance.new("TextButton")
-OpenBtn.Size = UDim2.new(1, 0, 0, 36)
-OpenBtn.BackgroundColor3 = Color3.fromRGB(42, 185, 122)
+OpenBtn.Size = UDim2.new(1, 0, 0, 38)
+OpenBtn.BackgroundColor3 = Color3.fromRGB(44, 198, 130)
 OpenBtn.Font = Enum.Font.GothamBold
-OpenBtn.TextSize = 13
-OpenBtn.TextColor3 = Color3.fromRGB(10, 16, 18)
+OpenBtn.TextSize = 12
+OpenBtn.TextColor3 = Color3.fromRGB(10, 16, 20)
 OpenBtn.Text = "OPEN ALL BAG PACKS NOW"
-OpenBtn.LayoutOrder = 8
-OpenBtn.Parent = Body
+OpenBtn.LayoutOrder = 5
+OpenBtn.Parent = PUnlocks
 Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(0, 9)
 
 OpenBtn.Activated:Connect(function()
@@ -864,16 +1635,106 @@ OpenBtn.Activated:Connect(function()
 	end)
 end)
 
--- Keybind [RightShift]
+-- === TAB 3: SETTINGS ===
+local PSettings = Pages.SETTINGS
+
+makeSection(PSettings, "Controls & Counters", 1)
+
+local InfoBox = Instance.new("Frame")
+InfoBox.Size = UDim2.new(1, 0, 0, 52)
+InfoBox.BackgroundColor3 = Color3.fromRGB(21, 25, 35)
+InfoBox.BorderSizePixel = 0
+InfoBox.LayoutOrder = 2
+InfoBox.Parent = PSettings
+Instance.new("UICorner", InfoBox).CornerRadius = UDim.new(0, 9)
+
+local InfoTxt = Instance.new("TextLabel")
+InfoTxt.Size = UDim2.new(1, -20, 1, -10)
+InfoTxt.Position = UDim2.fromOffset(10, 5)
+InfoTxt.BackgroundTransparency = 1
+InfoTxt.Font = Enum.Font.Gotham
+InfoTxt.TextSize = 11
+InfoTxt.TextWrapped = true
+InfoTxt.TextXAlignment = Enum.TextXAlignment.Left
+InfoTxt.TextColor3 = Color3.fromRGB(185, 200, 224)
+InfoTxt.Text = "[RightShift] Hide/Show GUI   |   [B] Toggle Auto Play Bot\nNote: Cosmetics apply in Locker & in-match locally."
+InfoTxt.Parent = InfoBox
+
+local ResetBtn = Instance.new("TextButton")
+ResetBtn.Size = UDim2.new(1, 0, 0, 36)
+ResetBtn.BackgroundColor3 = Color3.fromRGB(32, 38, 54)
+ResetBtn.Font = Enum.Font.GothamBold
+ResetBtn.TextSize = 12
+ResetBtn.TextColor3 = Color3.fromRGB(220, 232, 248)
+ResetBtn.Text = "RESET GREEN COUNTER"
+ResetBtn.LayoutOrder = 3
+ResetBtn.Parent = PSettings
+Instance.new("UICorner", ResetBtn).CornerRadius = UDim.new(0, 9)
+
+ResetBtn.Activated:Connect(function()
+	STATE.GreensHit = 0
+	STATE.ShotsTaken = 0
+	STATE.LastShotStatus = "Counter Reset"
+	STATE.Dirty = true
+end)
+
+local UnloadBtn = Instance.new("TextButton")
+UnloadBtn.Size = UDim2.new(1, 0, 0, 36)
+UnloadBtn.BackgroundColor3 = Color3.fromRGB(175, 52, 66)
+UnloadBtn.Font = Enum.Font.GothamBold
+UnloadBtn.TextSize = 12
+UnloadBtn.TextColor3 = Color3.fromRGB(255, 240, 242)
+UnloadBtn.Text = "UNLOAD SCRIPT & RESTORE"
+UnloadBtn.LayoutOrder = 4
+UnloadBtn.Parent = PSettings
+Instance.new("UICorner", UnloadBtn).CornerRadius = UDim.new(0, 9)
+
+UnloadBtn.Activated:Connect(function()
+	if GENV.__YDX_BBALL_CLEANUP then
+		pcall(GENV.__YDX_BBALL_CLEANUP)
+	end
+end)
+
+-- Minimize Toggle
+MinBtn.Activated:Connect(function()
+	CFG.Minimized = not CFG.Minimized
+	Content.Visible = not CFG.Minimized
+	MinBtn.Text = CFG.Minimized and "+" or "-"
+end)
+
+-- Safe Elevated Heartbeat UI Sync (zero cross-identity errors)
+trackConn(RunService.Heartbeat:Connect(function()
+	if not STATE.Running or not STATE.Dirty then return end
+	STATE.Dirty = false
+	pcall(function()
+		if ShotStatusLbl and ShotStatusLbl.Parent then
+			ShotStatusLbl.Text = string.format("%s | Greens: %d", STATE.LastShotStatus, STATE.GreensHit)
+		end
+		if BotStatusLbl and BotStatusLbl.Parent then
+			BotStatusLbl.Text = "Bot: " .. tostring(STATE.BotAction)
+		end
+		if MiniStatLbl and MiniStatLbl.Parent then
+			MiniStatLbl.Text = string.format("GREEN: %s  |  BOT: %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
+		end
+	end)
+end))
+
+-- Keybinds: [RightShift] Show/Hide GUI, [B] Quick Toggle Auto Play Bot
 trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
 	if gp then return end
 	if inp.KeyCode == Enum.KeyCode.RightShift then
 		CFG.GuiVisible = not CFG.GuiVisible
 		Main.Visible = CFG.GuiVisible
+	elseif inp.KeyCode == Enum.KeyCode.B then
+		if ToggleSetters.AutoPlay then
+			ToggleSetters.AutoPlay(not CFG.AutoPlay)
+		else
+			CFG.AutoPlay = not CFG.AutoPlay
+		end
 	end
 end))
 
--- Cleanup on re-inject or unload
+-- Cleanup / Restore
 GENV.__YDX_BBALL_CLEANUP = function()
 	STATE.Running = false
 	for _, c in ipairs(Connections) do
@@ -883,6 +1744,9 @@ GENV.__YDX_BBALL_CLEANUP = function()
 	if ORIG then
 		Profile.call = ORIG.ProfileCall
 		FX.meter = ORIG.FXMeter
+		if ORIG.FXFlash then FX.flash = ORIG.FXFlash end
+		if ORIG.FXCourt then FX.court = ORIG.FXCourt end
+		if ORIG.SimPredictOwn then Sim.predictOwn = ORIG.SimPredictOwn end
 		Input.poll = ORIG.InputPoll
 		Cosmetics.resolve = ORIG.CosmeticsResolve
 	end
@@ -891,6 +1755,5 @@ GENV.__YDX_BBALL_CLEANUP = function()
 	end
 end
 
--- Initial Unlock Application
 applyAllUnlocks()
-print("[BasketballDuels] Loaded! Unlock All (Cosmetics & Gamepasses) + Auto Green Ready.")
+print("[BasketballDuels] v2 Loaded! Precision Auto Green + Smart Auto Play Bot + Tabbed GUI Ready.")
