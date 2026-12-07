@@ -55,6 +55,16 @@ local State = {
 
 local MODES = { "Smart Pro", "3PT Hunter", "Slasher" }
 
+-- Helper: Borda real no contorno do componente (evita contorno nas letras de TextButton/TextLabel)
+local function addStroke(inst, color, thickness)
+	local st = Instance.new("UIStroke", inst)
+	st.Color = color
+	st.Thickness = thickness or 1
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.LineJoinMode = Enum.LineJoinMode.Round
+	return st
+end
+
 -- Helper: Tactile 0.97 press feedback (emil-design-eng + make-interfaces-feel-better)
 local function attachPress(btn)
 	local sc = btn:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", btn)
@@ -94,32 +104,30 @@ Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
 local MainScale = Instance.new("UIScale", Main)
 MainScale.Scale = 0.96
 
-local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Color = C.Border
-MainStroke.Thickness = 1
+local MainStroke = addStroke(Main, C.BorderHi, 1)
 
 local RootList = Instance.new("UIListLayout", Main)
 RootList.SortOrder = Enum.SortOrder.LayoutOrder
 RootList.Padding = UDim.new(0, 0)
 
--- 1. Header compacto e limpo
+-- 1. Header transparente (deixa o Shell externo arredondar os 4 cantos sem sobras retangulares)
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 44)
-Header.BackgroundColor3 = C.Surface
+Header.Size = UDim2.new(1, 0, 0, 46)
+Header.BackgroundTransparency = 1
 Header.BorderSizePixel = 0
 Header.LayoutOrder = 1
 Header.Parent = Main
 
 local StatusDot = Instance.new("Frame")
 StatusDot.Size = UDim2.fromOffset(7, 7)
-StatusDot.Position = UDim2.fromOffset(14, 18)
+StatusDot.Position = UDim2.fromOffset(14, 14)
 StatusDot.BackgroundColor3 = C.Copper
 StatusDot.BorderSizePixel = 0
 StatusDot.Parent = Header
 Instance.new("UICorner", StatusDot).CornerRadius = UDim.new(1, 0)
 
 local TitleLbl = Instance.new("TextLabel")
-TitleLbl.Size = UDim2.new(1, -148, 0, 18)
+TitleLbl.Size = UDim2.new(1, -138, 0, 18)
 TitleLbl.Position = UDim2.fromOffset(28, 7)
 TitleLbl.BackgroundTransparency = 1
 TitleLbl.Font = Enum.Font.GothamBold
@@ -130,7 +138,7 @@ TitleLbl.Text = "Basketball Duels"
 TitleLbl.Parent = Header
 
 local SubStatLbl = Instance.new("TextLabel")
-SubStatLbl.Size = UDim2.new(1, -148, 0, 13)
+SubStatLbl.Size = UDim2.new(1, -138, 0, 13)
 SubStatLbl.Position = UDim2.fromOffset(28, 25)
 SubStatLbl.BackgroundTransparency = 1
 SubStatLbl.Font = Enum.Font.Gotham
@@ -141,21 +149,23 @@ SubStatLbl.Text = "Green ativo  /  Bot OFF"
 SubStatLbl.Parent = Header
 
 local KeyHint = Instance.new("TextLabel")
-KeyHint.Size = UDim2.fromOffset(58, 22)
-KeyHint.Position = UDim2.new(1, -96, 0.5, -11)
-KeyHint.BackgroundColor3 = C.Recessed
+KeyHint.Size = UDim2.fromOffset(54, 24)
+KeyHint.AnchorPoint = Vector2.new(0, 0.5)
+KeyHint.Position = UDim2.new(1, -94, 0.5, 0)
+KeyHint.BackgroundColor3 = C.Surface
 KeyHint.Font = Enum.Font.GothamMedium
 KeyHint.TextSize = 10
 KeyHint.TextColor3 = C.TextMuted
 KeyHint.Text = "RShift"
 KeyHint.Parent = Header
 Instance.new("UICorner", KeyHint).CornerRadius = UDim.new(0, 6)
+addStroke(KeyHint, C.Border, 1)
 
--- Concentricidade: Header radius top 12, pad ~11 -> MinBtn radius = 6
 local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.fromOffset(24, 22)
-MinBtn.Position = UDim2.new(1, -32, 0.5, -11)
-MinBtn.BackgroundColor3 = C.Recessed
+MinBtn.Size = UDim2.fromOffset(24, 24)
+MinBtn.AnchorPoint = Vector2.new(0, 0.5)
+MinBtn.Position = UDim2.new(1, -34, 0.5, 0)
+MinBtn.BackgroundColor3 = C.Surface
 MinBtn.AutoButtonColor = false
 MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
@@ -163,11 +173,12 @@ MinBtn.TextColor3 = C.Text
 MinBtn.Text = "-"
 MinBtn.Parent = Header
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+addStroke(MinBtn, C.Border, 1)
 attachPress(MinBtn)
 
 local HeaderRule = Instance.new("Frame")
-HeaderRule.Size = UDim2.new(1, 0, 0, 1)
-HeaderRule.Position = UDim2.new(0, 0, 1, -1)
+HeaderRule.Size = UDim2.new(1, -20, 0, 1)
+HeaderRule.Position = UDim2.new(0, 10, 1, -1)
 HeaderRule.BackgroundColor3 = C.Border
 HeaderRule.BorderSizePixel = 0
 HeaderRule.Parent = Header
@@ -221,9 +232,7 @@ HeroCard.BorderSizePixel = 0
 HeroCard.LayoutOrder = 1
 HeroCard.Parent = Content
 Instance.new("UICorner", HeroCard).CornerRadius = UDim.new(0, 8)
-local HeroStroke = Instance.new("UIStroke", HeroCard)
-HeroStroke.Color = C.Border
-HeroStroke.Thickness = 1
+addStroke(HeroCard, C.Border, 1)
 
 local HeroPad = Instance.new("UIPadding", HeroCard)
 HeroPad.PaddingLeft = UDim.new(0, 12)
@@ -271,6 +280,7 @@ MinusBtn.TextColor3 = C.Text
 MinusBtn.Text = "-"
 MinusBtn.Parent = StepBox
 Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
+addStroke(MinusBtn, C.Border, 1)
 attachPress(MinusBtn)
 
 local PctLbl = Instance.new("TextLabel")
@@ -294,6 +304,7 @@ PlusBtn.TextColor3 = C.Text
 PlusBtn.Text = "+"
 PlusBtn.Parent = StepBox
 Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
+addStroke(PlusBtn, C.Border, 1)
 attachPress(PlusBtn)
 
 -- Trilha do medidor com tick dourado
@@ -331,9 +342,7 @@ TabRail.BorderSizePixel = 0
 TabRail.LayoutOrder = 2
 TabRail.Parent = Content
 Instance.new("UICorner", TabRail).CornerRadius = UDim.new(0, 8)
-local RailStroke = Instance.new("UIStroke", TabRail)
-RailStroke.Color = C.Border
-RailStroke.Thickness = 1
+addStroke(TabRail, C.Border, 1)
 
 local TabPill = Instance.new("Frame")
 TabPill.Size = UDim2.new(1 / #TAB_NAMES, -6, 1, -6)
@@ -343,9 +352,7 @@ TabPill.BorderSizePixel = 0
 TabPill.ZIndex = 1
 TabPill.Parent = TabRail
 Instance.new("UICorner", TabPill).CornerRadius = UDim.new(0, 5)
-local PillStroke = Instance.new("UIStroke", TabPill)
-PillStroke.Color = C.BorderHi
-PillStroke.Thickness = 1
+addStroke(TabPill, C.BorderHi, 1)
 
 local TabBtns = {}
 local Pages = {}
@@ -529,9 +536,7 @@ local function addAction(parent, text, bg, fg, strokeColor, order, onClick)
 	Btn.Parent = Wrap
 	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
 	if strokeColor then
-		local st = Instance.new("UIStroke", Btn)
-		st.Color = strokeColor
-		st.Thickness = 1
+		addStroke(Btn, strokeColor, 1)
 	end
 	attachPress(Btn)
 	Btn.Activated:Connect(function()
@@ -586,9 +591,7 @@ ModeBtn.TextColor3 = C.Gold
 ModeBtn.Text = MODES[State.ModeIdx]
 ModeBtn.Parent = ModeRow
 Instance.new("UICorner", ModeBtn).CornerRadius = UDim.new(0, 6)
-local ModeStroke = Instance.new("UIStroke", ModeBtn)
-ModeStroke.Color = C.BorderHi
-ModeStroke.Thickness = 1
+addStroke(ModeBtn, C.BorderHi, 1)
 attachPress(ModeBtn)
 
 local ModeRule = Instance.new("Frame")

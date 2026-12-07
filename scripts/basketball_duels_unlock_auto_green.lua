@@ -1837,6 +1837,15 @@ local UI_C = {
 local TWEEN_FAST = TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local TWEEN_UI = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
+local function addStroke(inst, color, thickness)
+	local st = Instance.new("UIStroke", inst)
+	st.Color = color
+	st.Thickness = thickness or 1
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.LineJoinMode = Enum.LineJoinMode.Round
+	return st
+end
+
 local function attachPress(btn)
 	local sc = btn:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", btn)
 	trackConn(btn.InputBegan:Connect(function(inp)
@@ -1907,25 +1916,23 @@ Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
 local MainScale = Instance.new("UIScale", Main)
 MainScale.Scale = 0.96
 
-local MainStroke = Instance.new("UIStroke", Main)
-MainStroke.Color = UI_C.Line
-MainStroke.Thickness = 1
+local MainStroke = addStroke(Main, UI_C.BorderHi, 1)
 
 local RootList = Instance.new("UIListLayout", Main)
 RootList.SortOrder = Enum.SortOrder.LayoutOrder
 RootList.Padding = UDim.new(0, 0)
 
--- Top Header Bar
+-- Top Header Bar (transparent so outer rounded shell & stroke clip zero rectangular child edges)
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 44)
-Header.BackgroundColor3 = UI_C.Surface
+Header.Size = UDim2.new(1, 0, 0, 46)
+Header.BackgroundTransparency = 1
 Header.BorderSizePixel = 0
 Header.LayoutOrder = 1
 Header.Parent = Main
 
 local StatusDot = Instance.new("Frame")
 StatusDot.Size = UDim2.fromOffset(7, 7)
-StatusDot.Position = UDim2.fromOffset(14, 18)
+StatusDot.Position = UDim2.fromOffset(14, 14)
 StatusDot.BackgroundColor3 = CFG.AutoPlay and UI_C.Gold or UI_C.Copper
 StatusDot.BorderSizePixel = 0
 StatusDot.Parent = Header
@@ -1933,7 +1940,7 @@ Instance.new("UICorner", StatusDot).CornerRadius = UDim.new(1, 0)
 
 do
 	local TitleLbl = Instance.new("TextLabel")
-	TitleLbl.Size = UDim2.new(1, -150, 0, 18)
+	TitleLbl.Size = UDim2.new(1, -138, 0, 18)
 	TitleLbl.Position = UDim2.fromOffset(28, 7)
 	TitleLbl.BackgroundTransparency = 1
 	TitleLbl.Font = Enum.Font.GothamBold
@@ -1944,26 +1951,28 @@ do
 	TitleLbl.Parent = Header
 
 	local KeyHint = Instance.new("TextLabel")
-	KeyHint.Size = UDim2.fromOffset(58, 22)
-	KeyHint.Position = UDim2.new(1, -96, 0.5, -11)
-	KeyHint.BackgroundColor3 = UI_C.Track
+	KeyHint.Size = UDim2.fromOffset(54, 24)
+	KeyHint.AnchorPoint = Vector2.new(0, 0.5)
+	KeyHint.Position = UDim2.new(1, -94, 0.5, 0)
+	KeyHint.BackgroundColor3 = UI_C.Surface
 	KeyHint.Font = Enum.Font.GothamMedium
 	KeyHint.TextSize = 10
 	KeyHint.TextColor3 = UI_C.Ash
 	KeyHint.Text = "RShift"
 	KeyHint.Parent = Header
 	Instance.new("UICorner", KeyHint).CornerRadius = UDim.new(0, 6)
+	addStroke(KeyHint, UI_C.Line, 1)
 
 	local HeaderRule = Instance.new("Frame")
-	HeaderRule.Size = UDim2.new(1, 0, 0, 1)
-	HeaderRule.Position = UDim2.new(0, 0, 1, -1)
+	HeaderRule.Size = UDim2.new(1, -20, 0, 1)
+	HeaderRule.Position = UDim2.new(0, 10, 1, -1)
 	HeaderRule.BackgroundColor3 = UI_C.Line
 	HeaderRule.BorderSizePixel = 0
 	HeaderRule.Parent = Header
 end
 
 local MiniStatLbl = Instance.new("TextLabel")
-MiniStatLbl.Size = UDim2.new(1, -150, 0, 13)
+MiniStatLbl.Size = UDim2.new(1, -138, 0, 13)
 MiniStatLbl.Position = UDim2.fromOffset(28, 25)
 MiniStatLbl.BackgroundTransparency = 1
 MiniStatLbl.Font = Enum.Font.Gotham
@@ -1974,9 +1983,10 @@ MiniStatLbl.Text = "Green ativo  /  Bot OFF"
 MiniStatLbl.Parent = Header
 
 local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.fromOffset(24, 22)
-MinBtn.Position = UDim2.new(1, -32, 0.5, -11)
-MinBtn.BackgroundColor3 = UI_C.Track
+MinBtn.Size = UDim2.fromOffset(24, 24)
+MinBtn.AnchorPoint = Vector2.new(0, 0.5)
+MinBtn.Position = UDim2.new(1, -34, 0.5, 0)
+MinBtn.BackgroundColor3 = UI_C.Surface
 MinBtn.AutoButtonColor = false
 MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
@@ -1984,6 +1994,7 @@ MinBtn.TextColor3 = UI_C.Chalk
 MinBtn.Text = "-"
 MinBtn.Parent = Header
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+addStroke(MinBtn, UI_C.Line, 1)
 attachPress(MinBtn)
 
 -- Drag logic
@@ -2039,9 +2050,7 @@ do
 	HeroCard.LayoutOrder = 1
 	HeroCard.Parent = Content
 	Instance.new("UICorner", HeroCard).CornerRadius = UDim.new(0, 8)
-	local HeroStroke = Instance.new("UIStroke", HeroCard)
-	HeroStroke.Color = UI_C.Line
-	HeroStroke.Thickness = 1
+	addStroke(HeroCard, UI_C.Line, 1)
 
 	local HeroPad = Instance.new("UIPadding", HeroCard)
 	HeroPad.PaddingLeft = UDim.new(0, 12)
@@ -2088,6 +2097,7 @@ do
 	MinusBtn.Text = "-"
 	MinusBtn.Parent = StepCluster
 	Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
+	addStroke(MinusBtn, UI_C.Line, 1)
 	attachPress(MinusBtn)
 
 	PctLbl = Instance.new("TextLabel")
@@ -2111,6 +2121,7 @@ do
 	PlusBtn.Text = "+"
 	PlusBtn.Parent = StepCluster
 	Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
+	addStroke(PlusBtn, UI_C.Line, 1)
 	attachPress(PlusBtn)
 
 	local MeterTrack = Instance.new("Frame")
@@ -2165,11 +2176,7 @@ TabRail.BorderSizePixel = 0
 TabRail.LayoutOrder = 2
 TabRail.Parent = Content
 Instance.new("UICorner", TabRail).CornerRadius = UDim.new(0, 8)
-do
-	local RailStroke = Instance.new("UIStroke", TabRail)
-	RailStroke.Color = UI_C.Line
-	RailStroke.Thickness = 1
-end
+addStroke(TabRail, UI_C.Line, 1)
 
 local TabPill = Instance.new("Frame")
 TabPill.Size = UDim2.new(1 / #TAB_ORDER, -6, 1, -6)
@@ -2179,11 +2186,7 @@ TabPill.BorderSizePixel = 0
 TabPill.ZIndex = 1
 TabPill.Parent = TabRail
 Instance.new("UICorner", TabPill).CornerRadius = UDim.new(0, 5)
-do
-	local PillStroke = Instance.new("UIStroke", TabPill)
-	PillStroke.Color = UI_C.BorderHi
-	PillStroke.Thickness = 1
-end
+addStroke(TabPill, UI_C.BorderHi, 1)
 
 local PagesContainer = Instance.new("Frame")
 PagesContainer.Size = UDim2.new(1, 0, 0, 0)
@@ -2371,9 +2374,7 @@ local function makeActionBtn(parent, text, fillColor, textColor, strokeColor, or
 	Btn.Parent = Wrap
 	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
 	if strokeColor then
-		local st = Instance.new("UIStroke", Btn)
-		st.Color = strokeColor
-		st.Thickness = 1
+		addStroke(Btn, strokeColor, 1)
 	end
 	attachPress(Btn)
 	Btn.Activated:Connect(function() onClick(Btn) end)
@@ -2432,9 +2433,7 @@ do
 	StyleBtn.Text = CFG.BotStyle
 	StyleBtn.Parent = StyleRow
 	Instance.new("UICorner", StyleBtn).CornerRadius = UDim.new(0, 6)
-	local SStroke = Instance.new("UIStroke", StyleBtn)
-	SStroke.Color = UI_C.BorderHi
-	SStroke.Thickness = 1
+	addStroke(StyleBtn, UI_C.BorderHi, 1)
 	attachPress(StyleBtn)
 
 	local StyleRule = Instance.new("Frame")
