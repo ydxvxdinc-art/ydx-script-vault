@@ -566,17 +566,61 @@ end
 
 local function findMyPlayer(s)
 	if LiveOwn and (os.clock() - LiveOwnAt) < 0.15 then
+		if type(s) == "table" and type(s.players) == "table" and LiveOwn.idx and s.players[LiveOwn.idx] then
+			return s.players[LiveOwn.idx]
+		end
 		return LiveOwn
 	end
 	if type(s) ~= "table" or type(s.players) ~= "table" then return nil end
+	if MyIdx then
+		for _, p in ipairs(s.players) do
+			if p.idx == MyIdx then return p end
+		end
+	end
 	return s.players[MyIdx] or s.players[MyTeam] or s.players[1]
 end
 
-local function nearestOpponent(s, me)
-	if not (s and s.players and me) then return nil, 999 end
-	local best, bestD = nil, 999
+local function getTeamRosters(s, me)
+	local mates, opps = {}, {}
+	if not (s and s.players and me) then return mates, opps end
 	for _, p in ipairs(s.players) do
-		if p ~= me and p.team ~= me.team then
+		if p and not p.out and p ~= me then
+			if p.team == me.team then
+				table.insert(mates, p)
+			else
+				table.insert(opps, p)
+			end
+		end
+	end
+	return mates, opps
+end
+
+local function pointToSegDist(px, py, ax, ay, bx, by)
+	local abx, aby = bx - ax, by - ay
+	local ab2 = abx * abx + aby * aby
+	if ab2 < 1e-6 then
+		return len2(px - ax, py - ay), 0
+	end
+	local t = math.clamp(((px - ax) * abx + (py - ay) * aby) / ab2, 0, 1)
+	local cx, cy = ax + abx * t, ay + aby * t
+	return len2(px - cx, py - cy), t
+end
+
+local function nearestOpponent(s, me, opps)
+	if not (s and me) then return nil, 999 end
+	local list = opps
+	if not list then
+		if not s.players then return nil, 999 end
+		list = {}
+		for _, p in ipairs(s.players) do
+			if p ~= me and not p.out and p.team ~= me.team then
+				table.insert(list, p)
+			end
+		end
+	end
+	local best, bestD = nil, 999
+	for _, p in ipairs(list) do
+		if p ~= me and not p.out and p.team ~= me.team then
 			local d = len2((p.x or 0) - (me.x or 0), (p.y or 0) - (me.y or 0))
 			if d < bestD then
 				best = p
@@ -597,24 +641,197 @@ local function isOppBetweenHoop(me, opp)
 	return dot > 0.5 and dot < len2(hx, hy) + 1.5 and perp < 3.6
 end
 
-local function pickOpenTeammate(s, me)
-	if not (s and s.players and me) then return nil end
-	local _, myDefD = nearestOpponent(s, me)
-	local best, bestScore = nil, -999
-	for _, p in ipairs(s.players) do
-		if p ~= me and p.team == me.team then
-			local _, defD = nearestOpponent(s, p)
+-- Evaluates shot contest from ALL active opponents using Sim.greenWindow cone math
+local function evalShotContest(s, shooter, opps)
+	local HOOP = Config.HOOP
+	local contestFt = (Config.play and Config.play.contestFt) or 8
+	local uxH, uyH = Court.unit(HOOP.x - shooter.x, HOOP.y - shooter.y)
+	local maxContest = 0
+	local minDist = 999
+	local frontOpp, frontDist = nil, 999
+	local nearCount = 0
+	local totalThreat = 0
+
+	for _, opp in ipairs(opps) do
+		if opp and not opp.out then
+			local dx, dy = (opp.x or 0) - shooter.x, (opp.y or 0) - shooter.y
+			local d = len2(dx, dy)
+			if d < minDist then minDist = d end
+			if d < 6.8 and not opp.fall then nearCount = nearCount + 1 end
+
+			local raw = math.clamp((contestFt - d) / 5, 0, 1)
+			local uxO, uyO = Court.unit(dx, dy)
+			local dot = uxH * uxO + uyH * uyO
+			local align = math.clamp(0.35 + 0.65 * dot, 0, 1)
+			local c = raw * align
+			if (opp.z or 0) > 0.45 then
+				c = c + 0.25
+			end
+			if opp.fall or (opp.stumble or 0) > 0.12 then
+				c = c * 0.25
+			end
+			if c > maxContest then maxContest = c end
+			totalThreat = totalThreat + c * 0.35
+			if dot > 0.05 and d < frontDist and not opp.fall then
+				frontDist = d
+				frontOpp = opp
+			end
+		end
+	end
+	return maxContest, nearCount, minDist, frontOpp, frontDist, totalThreat
+end
+
+-- Checks driving lane obstruction and rim-protecting help defenders across ALL enemies
+local function checkDriveLane(me, opps)
+	local HOOP = Config.HOOP
+	local dHoop = Court.distHoop(me.x, me.y)
+	local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+	local laneMinDist = 999
+	local rimCampers = 0
+	local blocker = nil
+
+	for _, opp in ipairs(opps) do
+		if opp and not opp.out and not opp.fall and (opp.stumble or 0) <= 0.12 then
+			local dSeg, t = pointToSegDist(opp.x, opp.y, me.x, me.y, HOOP.x, HOOP.y)
+			if t > 0.05 and t < 0.98 and dSeg < laneMinDist then
+				laneMinDist = dSeg
+				if dSeg < 3.6 then blocker = opp end
+			end
+			local dOppHoop = Court.distHoop(opp.x, opp.y)
+			if dOppHoop < 8.5 and dOppHoop <= dHoop + 1.0 then
+				rimCampers = rimCampers + 1
+			end
+		end
+	end
+	return laneMinDist, rimCampers, blocker
+end
+
+-- Checks pass-lane interception risk from ALL active opponents between passer and receiver
+local function getPassLaneSafety(passer, receiver, opps)
+	local minLaneDist = 999
+	for _, opp in ipairs(opps) do
+		if opp and not opp.out and not opp.fall then
+			local dSeg, t = pointToSegDist(opp.x, opp.y, passer.x, passer.y, receiver.x, receiver.y)
+			if t > 0.08 and t < 0.95 and dSeg < minLaneDist then
+				minLaneDist = dSeg
+			end
+		end
+	end
+	return minLaneDist
+end
+
+local function pickOpenTeammate(s, me, mates, opps)
+	if not (s and s.players and me) then return nil, -999, false end
+	if not mates then
+		mates, opps = getTeamRosters(s, me)
+	end
+	if #mates == 0 then return nil, -999, false end
+
+	local myContest, myNear, myDefD = evalShotContest(s, me, opps)
+	local _, rimCampers = checkDriveLane(me, opps)
+	local maxRange = ((Config.play and Config.play.range) or 30) - 1.8
+	local oopCfg = (Config.play and Config.play.oop) or Config.oop
+	local oopMinDist = (type(oopCfg) == "table" and oopCfg.minDist) or 8
+	local best, bestScore, bestIsOop = nil, -999, false
+
+	for _, p in ipairs(mates) do
+		if not p.fall and (p.stumble or 0) <= 0.15 then
+			local mContest, _, mDefD = evalShotContest(s, p, opps)
+			local laneDist = getPassLaneSafety(me, p, opps)
 			local dHoop = Court.distHoop(p.x or 25, p.y or 25)
-			if defD > myDefD + 2.8 and defD > 5.8 and dHoop < 27.5 then
-				local score = defD - dHoop * 0.15
-				if score > bestScore then
-					bestScore = score
+			local dPass = len2((p.x or 0) - me.x, (p.y or 0) - me.y)
+			local mIs3 = Court.isThree(p.x, p.y)
+
+			local canOop = (oopCfg ~= nil)
+				and (not s.needClear)
+				and (p.y or 0) >= Config.HOOP.y - 1.25
+				and dHoop <= 7.0
+				and math.abs((p.x or 25) - Config.HOOP.x) <= 8.0
+				and dPass >= oopMinDist
+				and mContest < 0.45
+
+			-- Reject passes directly through a standing defender unless high-arc alley-oop
+			if laneDist >= 2.6 or canOop then
+				local sc = mDefD * 1.15 - mContest * 14.0 + math.min(laneDist, 8) * 0.45
+				if mIs3 and dHoop <= maxRange and mContest < 0.25 then
+					sc = sc + 5.5
+				elseif dHoop <= 8.5 and mContest < 0.35 then
+					sc = sc + 4.5
+				elseif dHoop > maxRange then
+					sc = sc - 6.0
+				end
+				if s.needClear and (not mIs3 or dHoop < 24.5) then
+					sc = sc - 8.0
+				end
+				if canOop then
+					sc = sc + 8.5
+				end
+
+				local shouldPass = canOop
+					or (myNear >= 2 and mContest < myContest - 0.10 and laneDist >= 2.6)
+					or (myContest >= 0.42 and mContest < 0.28 and laneDist >= 2.7)
+					or (rimCampers > 0 and mIs3 and mContest < 0.22 and laneDist >= 2.8)
+					or (mContest < 0.22 and mDefD > 6.2 and mDefD > myDefD + 2.6 and dHoop <= maxRange)
+
+				if shouldPass and sc > bestScore then
+					bestScore = sc
 					best = p
+					bestIsOop = canOop
 				end
 			end
 		end
 	end
-	return best
+	return best, bestScore, bestIsOop
+end
+
+-- Evaluates 8 court escape directions against ALL opponents, teammates & bounds
+local function bestIsoDir(me, opps, mates, wantToHoopWeight)
+	local HOOP = Config.HOOP
+	local hx, hy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
+	local rx, ry = -hy, hx
+	local dirs = {
+		{ hx, hy },
+		{ -hx, -hy },
+		{ rx, ry },
+		{ -rx, -ry },
+		{ Court.unit(hx * 0.78 + rx * 0.62, hy * 0.78 + ry * 0.62) },
+		{ Court.unit(hx * 0.78 - rx * 0.62, hy * 0.78 - ry * 0.62) },
+		{ Court.unit(-hx * 0.70 + rx * 0.70, -hy * 0.70 + ry * 0.70) },
+		{ Court.unit(-hx * 0.70 - rx * 0.70, -hy * 0.70 - ry * 0.70) },
+	}
+	local bestUx, bestUy = rx, ry
+	local bestScore = -999
+	for _, d in ipairs(dirs) do
+		local ux, uy = d[1], d[2]
+		local nx, ny = me.x + ux * 3.8, me.y + uy * 3.8
+		local sc = (ux * hx + uy * hy) * (wantToHoopWeight or 1.0)
+		-- Keep cleanly inside court boundaries
+		if nx < 4.5 or nx > 45.5 or ny < 3.5 or ny > 46.0 then
+			sc = sc - 18
+		end
+		-- Maximize distance from nearest standing enemy after step
+		local minOppD = 999
+		for _, opp in ipairs(opps) do
+			if opp and not opp.out and not opp.fall then
+				local od = len2(opp.x - nx, opp.y - ny)
+				if od < minOppD then minOppD = od end
+				if od < 4.5 then sc = sc - (4.5 - od) * 2.2 end
+			end
+		end
+		sc = sc + math.min(minOppD, 11) * 1.4
+		-- Avoid running into teammate spacing
+		for _, mate in ipairs(mates or {}) do
+			if len2(mate.x - nx, mate.y - ny) < 5.5 then
+				sc = sc - 4.0
+			end
+		end
+		if sc > bestScore then
+			bestScore = sc
+			bestUx, bestUy = ux, uy
+		end
+	end
+	local sideDot = bestUx * rx + bestUy * ry
+	return bestUx, bestUy, (sideDot >= 0 and 1 or -1)
 end
 
 local function triggerBotAbility(me, opp, role, actions)
@@ -751,26 +968,39 @@ local function computeBotFrame(s)
 			return out
 		end
 
-		-- Need to clear past 3-point arc cleanly (with margin past R3)
+		local mates, opps = getTeamRosters(s, me)
+
+		-- Need to clear past 3-point arc cleanly (with margin past R3, dodging ALL nearby enemies)
 		if s.needClear and (not Court.isThree(me.x, me.y) or Court.distHoop(me.x, me.y) < 24.8) then
-			local ux, uy = Court.unit(me.x - HOOP.x, me.y - HOOP.y)
-			local def, dDef = nearestOpponent(s, me)
-			if def and dDef < 6 then
-				local side = ((def.x - me.x) * (-uy) + (def.y - me.y) * ux) > 0 and -1 or 1
-				ux, uy = Court.unit(ux + (-uy) * 0.45 * side, uy + ux * 0.45 * side)
+			-- Kick out immediately to a teammate who is already cleared outside the 3PT arc
+			if CFG.BotSmartPass and #mates > 0 and now - BotMem.lastPassAt > 1.0 then
+				local clearMate = pickOpenTeammate(s, me, mates, opps)
+				if clearMate and Court.isThree(clearMate.x, clearMate.y) and Court.distHoop(clearMate.x, clearMate.y) >= 24.8 then
+					local ux, uy = Court.unit(clearMate.x - me.x, clearMate.y - me.y)
+					out.mx, out.my = ux, uy
+					table.insert(out.actions, { t = "pass", to = clearMate.idx })
+					BotMem.lastPassAt = now
+					STATE.BotAction = "OFF: Clear Pass"
+					return out
+				end
 			end
+			local ux, uy = bestIsoDir(me, opps, mates, -1.6)
 			out.mx, out.my = ux, uy
 			STATE.BotAction = "OFF: Clearing Arc"
 			return out
 		end
 
-		local def, dDef = nearestOpponent(s, me)
+		local def, dDef = nearestOpponent(s, me, opps)
+		local myContest, nearOpps, _, frontDef = evalShotContest(s, me, opps)
+		local laneMinDist, rimCampers, laneBlocker = checkDriveLane(me, opps)
 		local dHoop = Court.distHoop(me.x, me.y)
 		local is3 = Court.isThree(me.x, me.y)
 		local maxRange = ((Config.play and Config.play.range) or 30) - 2.2
 		local inRange = dHoop <= maxRange
-		local defBetween = def and isOppBetweenHoop(me, def) or false
-		local defBeat = (not def) or def.fall or (def.stumble or 0) > 0.12 or (def.z or 0) > 0.35
+		local defBetween = (frontDef ~= nil and isOppBetweenHoop(me, frontDef)) or (def ~= nil and isOppBetweenHoop(me, def))
+		local defBeat = (#opps == 0)
+			or (myContest < 0.14)
+			or (def and (def.fall or (def.stumble or 0) > 0.12 or (def.z or 0) > 0.35) and myContest < 0.25)
 
 		-- Wait until dribble/move animation completes so client & server gather start in exact lockstep
 		local moveBusy = me.move ~= nil or me.pend ~= nil or me.air ~= nil or (me.z or 0) > 0.3
@@ -792,13 +1022,17 @@ local function computeBotFrame(s)
 			return false
 		end
 
-		-- Smart Pass check in team modes
-		if CFG.BotSmartPass and s.players and #s.players > 2 and now - BotMem.lastPassAt > 1.2 then
-			local openMate = pickOpenTeammate(s, me)
-			if openMate and not (defBeat and inRange) and dHoop > 7.5 then
-				table.insert(out.actions, { t = "pass" })
+		-- Smart Team Pass check (evaluates ALL teammates, ALL pass-lane blockers & alley-oops)
+		if CFG.BotSmartPass and #mates > 0 and now - BotMem.lastPassAt > 1.05 then
+			local openMate, _, isOop = pickOpenTeammate(s, me, mates, opps)
+			local iHaveOpenShot = (dHoop <= 7.2 and laneMinDist > 2.4)
+				or (is3 and inRange and myContest < 0.18 and nearOpps == 0)
+			if openMate and (isOop or not iHaveOpenShot) then
+				local ux, uy = Court.unit(openMate.x - me.x, openMate.y - me.y)
+				out.mx, out.my = ux * 0.2, uy * 0.2
+				table.insert(out.actions, { t = "pass", to = openMate.idx })
 				BotMem.lastPassAt = now
-				STATE.BotAction = "OFF: Open Pass"
+				STATE.BotAction = isOop and "OFF: Alley-Oop Pass!" or "OFF: Smart Pass"
 				return out
 			end
 		end
@@ -815,8 +1049,8 @@ local function computeBotFrame(s)
 			end
 		end
 
-		-- Solo practice / no defender
-		if not def then
+		-- Solo practice / no active defender
+		if #opps == 0 then
 			if CFG.BotStyle == "SLASHER" then
 				if dHoop < 8.5 then
 					if startShot("OFF: Solo Dunk") then return out end
@@ -838,41 +1072,37 @@ local function computeBotFrame(s)
 			end
 		end
 
-		-- Evaluate Open Shots
-		if dHoop < 7.2 and (not defBetween or dDef > 3.9 or defBeat) then
+		-- Multi-Enemy Contest-Gated Shot Selection (uses exact Sim.greenWindow cone across ALL enemies)
+		if dHoop < 7.2 and (laneMinDist > 2.4 or myContest < 0.34 or defBeat) then
 			if startShot("OFF: Rim Finish") then return out end
 		end
-		if is3 and inRange and (dDef >= 5.1 or defBeat or (me.buff and (me.buff.dead or me.buff.hot or me.buff.steady))) then
+		local hasShotBuff = me.buff and (me.buff.dead or me.buff.hot or me.buff.steady)
+		if is3 and inRange and ((myContest < 0.28 and nearOpps <= 1) or (hasShotBuff and myContest < 0.45) or defBeat) then
 			if startShot("OFF: Open Green 3") then return out end
 		end
-		if CFG.BotStyle == "SMART PRO" and inRange and dHoop < 18 and (dDef >= 5.6 or defBeat) then
+		if CFG.BotStyle == "SMART PRO" and inRange and dHoop < 18 and myContest < 0.24 then
 			if startShot("OFF: Open Midrange") then return out end
 		end
 
-		-- Playstyle Creation Logic (vs active defender)
+		-- Multi-Enemy Creation Logic (considers ALL opponents, help defense & double teams)
 		local hx, hy = Court.unit(HOOP.x - me.x, HOOP.y - me.y)
-		local openSide = 1
-		if def then
-			local crossDet = (def.x - me.x) * (-hy) + (def.y - me.y) * hx
-			openSide = crossDet > 0 and -1 or 1
-		end
+		local spaceWeight = (CFG.BotStyle == "3PT HUNTER") and -0.9 or (CFG.BotStyle == "SLASHER" and (rimCampers > 0 and 0.1 or 1.4) or 0.6)
+		local isoX, isoY, openSide = bestIsoDir(me, opps, mates, spaceWeight)
 
 		if CFG.BotStyle == "3PT HUNTER" then
 			if not is3 or dHoop < 24.0 then
-				-- Step back or sprint out behind 3PT arc
-				if now - BotMem.lastStepAt > 1.3 and dDef < 6.5 then
+				if now - BotMem.lastStepAt > 1.3 and (myContest > 0.28 or dDef < 6.5) then
 					table.insert(out.actions, { t = "step" })
 					BotMem.lastStepAt = now
 					STATE.BotAction = "OFF: Stepback 3PT"
 					return out
 				end
-				local ux, uy = Court.unit(-hx + (-hy) * openSide * 0.65, -hy + hx * openSide * 0.65)
-				out.mx, out.my = ux, uy
+				out.mx, out.my = isoX, isoY
 				STATE.BotAction = "OFF: Hunting 3PT"
 				return out
-			elseif dDef < 5.1 then
+			elseif myContest >= 0.28 or dDef < 5.4 then
 				if now - BotMem.lastCrossAt > 0.75 then
-					triggerBotAbility(me, def, "offense", out.actions)
+					triggerBotAbility(me, frontDef or def, "offense", out.actions)
 					BotMem.crossSide = openSide
 					table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
 					BotMem.lastCrossAt = now
@@ -884,69 +1114,76 @@ local function computeBotFrame(s)
 					STATE.BotAction = "OFF: Stepback Space"
 					return out
 				end
-				out.mx = (-hy) * openSide
-				out.my = hx * openSide
+				out.mx, out.my = isoX, isoY
 				STATE.BotAction = "OFF: Perimeter Iso"
 				return out
 			end
 		elseif CFG.BotStyle == "SLASHER" then
-			triggerBotAbility(me, def, "offense", out.actions)
-			if defBetween and dDef < 5.2 and now - BotMem.lastCrossAt > 0.95 then
+			triggerBotAbility(me, frontDef or def, "offense", out.actions)
+			if (laneBlocker or (defBetween and dDef < 5.2)) and now - BotMem.lastCrossAt > 0.95 then
 				table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
 				BotMem.lastCrossAt = now
 				STATE.BotAction = "OFF: Ankle Cross"
-			elseif now - BotMem.lastDriveAt > 1.4 and dHoop > 7 then
+			elseif laneMinDist > 2.6 and rimCampers == 0 and now - BotMem.lastDriveAt > 1.4 and dHoop > 7 then
 				table.insert(out.actions, { t = "drive" })
 				BotMem.lastDriveAt = now
 				STATE.BotAction = "OFF: Rim Drive"
 			else
-				STATE.BotAction = "OFF: Attacking Lane"
+				STATE.BotAction = rimCampers > 0 and "OFF: Angle Drive" or "OFF: Attacking Lane"
 			end
-			local ux, uy = Court.unit(hx * 0.88 + (-hy) * openSide * 0.52, hy * 0.88 + hx * openSide * 0.52)
-			out.mx, out.my = ux, uy
+			out.mx, out.my = isoX, isoY
 			return out
 		else
-			-- SMART PRO: Mixes ankles, drives, and pullup 3s dynamically
-			triggerBotAbility(me, def, "offense", out.actions)
-			if defBetween and dDef < 4.7 and now - BotMem.lastCrossAt > 0.85 then
+			-- SMART PRO: Mixes ankles, open-lane drives, stepbacks, and escapes around help defenders
+			triggerBotAbility(me, frontDef or def, "offense", out.actions)
+			if (laneBlocker or (defBetween and dDef < 4.9)) and now - BotMem.lastCrossAt > 0.85 then
 				table.insert(out.actions, { t = "cross", b = 1, dx = (-hy) * openSide, dy = hx * openSide })
 				BotMem.lastCrossAt = now
-				out.mx = (-hy) * openSide * 0.8 + hx * 0.3
-				out.my = hx * openSide * 0.8 + hy * 0.3
-				STATE.BotAction = "OFF: Iso Cross"
+				out.mx, out.my = isoX, isoY
+				STATE.BotAction = nearOpps >= 2 and "OFF: Split Double" or "OFF: Iso Cross"
 				return out
-			elseif dDef < 5.5 and is3 and inRange and now - BotMem.lastStepAt > 1.7 then
+			elseif (myContest >= 0.30 or nearOpps >= 2) and is3 and inRange and now - BotMem.lastStepAt > 1.6 then
 				table.insert(out.actions, { t = "step" })
 				BotMem.lastStepAt = now
 				STATE.BotAction = "OFF: Stepback Create"
 				return out
-			elseif (not defBetween or dDef > 5.0) and dHoop > 7.5 then
-				if now - BotMem.lastDriveAt > 1.6 then
+			elseif laneMinDist > 2.8 and rimCampers == 0 and dHoop > 7.5 then
+				if now - BotMem.lastDriveAt > 1.55 then
 					table.insert(out.actions, { t = "drive" })
 					BotMem.lastDriveAt = now
 				end
-				local ux, uy = Court.unit(hx * 0.86 + (-hy) * openSide * 0.45, hy * 0.86 + hx * openSide * 0.45)
+				local ux, uy = Court.unit(hx * 0.84 + (-hy) * openSide * 0.48, hy * 0.84 + hx * openSide * 0.48)
 				out.mx, out.my = ux, uy
 				STATE.BotAction = "OFF: Blow-By Drive"
 				return out
 			else
-				local ux, uy = Court.unit(hx * 0.45 + (-hy) * openSide * 0.85, hy * 0.45 + hx * openSide * 0.85)
-				out.mx, out.my = ux, uy
-				STATE.BotAction = "OFF: Pro Spacing"
+				out.mx, out.my = isoX, isoY
+				STATE.BotAction = nearOpps >= 2 and "OFF: Escape Double" or "OFF: Pro Spacing"
 				return out
 			end
 		end
 	end
 
-	-- 3. OFF-BALL OFFENSE (Teammate holds the ball)
+	-- 3. OFF-BALL OFFENSE (Teammate holds the ball - checks ALL mates & enemies)
 	if holder and holder.team == me.team then
-		local def, dDef = nearestOpponent(s, me)
+		local mates, opps = getTeamRosters(s, me)
+		local def, dDef = nearestOpponent(s, me, opps)
 		local dHoop = Court.distHoop(me.x, me.y)
-		if def and dDef > 6.5 and dHoop > 12 then
-			-- Backdoor cut!
+		local laneMin, rimCampers = checkDriveLane(me, opps)
+		local passLane = getPassLaneSafety(holder, me, opps)
+		local mateInPaint = false
+		for _, m in ipairs(mates) do
+			if Court.distHoop(m.x, m.y) < 9.5 then
+				mateInPaint = true
+				break
+			end
+		end
+
+		if dDef > 6.5 and dHoop > 12 and not mateInPaint and rimCampers == 0 and laneMin > 2.6 then
+			-- Backdoor cut into open paint! Only call for pass when pass lane is safe
 			local ux, uy = Court.unit(HOOP.x - me.x, HOOP.y + 3.5 - me.y)
 			out.mx, out.my = ux, uy
-			if now - BotMem.lastPassAt > 0.9 then
+			if passLane >= 2.7 and now - BotMem.lastPassAt > 0.9 then
 				table.insert(out.actions, { t = "pass" })
 				BotMem.lastPassAt = now
 			end
@@ -955,18 +1192,28 @@ local function computeBotFrame(s)
 		end
 
 		if now >= BotMem.spotAt or not BotMem.spot then
-			BotMem.spotAt = now + 1.5
+			BotMem.spotAt = now + 1.2
 			local bestSpot, bestScore = OFFBALL_SPOTS[1], -999
 			for _, sp in ipairs(OFFBALL_SPOTS) do
 				local sc = 0
-				if def then
-					sc = sc + math.min(20, len2(sp[1] - def.x, sp[2] - def.y))
+				-- Maximize nearest enemy distance across ALL opponents
+				local minOppD = 999
+				for _, op in ipairs(opps) do
+					local od = len2(sp[1] - op.x, sp[2] - op.y)
+					if od < minOppD then minOppD = od end
 				end
-				for _, pl in ipairs(s.players or {}) do
-					if pl ~= me and pl.team == me.team then
-						if len2(sp[1] - pl.x, sp[2] - pl.y) < 10 then
-							sc = sc - 10
-						end
+				if minOppD < 999 then
+					sc = sc + math.min(20, minOppD) * 1.3
+				end
+				-- Maintain clear passing lane from ball holder to this spot
+				local spLane = getPassLaneSafety(holder, { x = sp[1], y = sp[2] }, opps)
+				sc = sc + math.min(spLane, 7) * 0.7
+				if spLane < 2.4 then sc = sc - 8 end
+				-- Avoid crowding ANY active teammate (including holder)
+				for _, pl in ipairs(mates) do
+					local md = len2(sp[1] - pl.x, sp[2] - pl.y)
+					if md < 10.5 then
+						sc = sc - (10.5 - md) * 1.4
 					end
 				end
 				if sc > bestScore then
@@ -990,22 +1237,33 @@ local function computeBotFrame(s)
 		return out
 	end
 
-	-- 4. DEFENSE (Opponent holds the ball)
+	-- 4. DEFENSE (Opponent holds the ball - checks ALL teammates & enemy positions)
+	local mates, opps = getTeamRosters(s, me)
 	local targetOpp = nil
 	if holder and holder.team ~= me.team then
-		if s.players and #s.players <= 2 then
+		if #mates == 0 or #opps <= 1 then
 			targetOpp = holder
 		else
 			local man = Sim.manOf and Sim.manOf(s, me) or nil
+			if man and (man.out or man.team == me.team) then man = nil end
 			local dCarrier = len2(holder.x - me.x, holder.y - me.y)
-			if dCarrier < 10 then
+			local mateGuardingCarrier = false
+			for _, m in ipairs(mates) do
+				local md = len2(holder.x - m.x, holder.y - m.y)
+				if md < 5.5 and md < dCarrier - 1.5 then
+					mateGuardingCarrier = true
+					break
+				end
+			end
+			-- Pick up ball carrier if unguarded nearby or immediate rim threat; otherwise lock assigned man
+			if (not mateGuardingCarrier and dCarrier < 11.5) or Court.distHoop(holder.x, holder.y) < 7.5 and not mateGuardingCarrier then
 				targetOpp = holder
 			else
 				targetOpp = man or holder
 			end
 		end
 	else
-		targetOpp = (nearestOpponent(s, me))
+		targetOpp = (nearestOpponent(s, me, opps))
 	end
 
 	if targetOpp then
@@ -1055,8 +1313,8 @@ local function computeBotFrame(s)
 		-- Fast Anti-Fake Closeout & Block Jump on ANY nearby opponent shooting
 		local shooter = targetOpp
 		if not (shooter.gather and not (shooter.fake and shooter.fake > 0)) then
-			for _, op in ipairs(s.players or {}) do
-				if op.team ~= me.team and op.gather and not (op.fake and op.fake > 0) then
+			for _, op in ipairs(opps) do
+				if op.gather and not (op.fake and op.fake > 0) then
 					if len2(op.x - me.x, op.y - me.y) < 10.5 then
 						shooter = op
 						break
@@ -1161,7 +1419,7 @@ local function getTrueGather(pState)
 end
 
 FX.meter = function(pState, simState, isLocal)
-	ORIG.FXMeter(pState, simState, isLocal)
+	pcall(ORIG.FXMeter, pState, simState, isLocal)
 
 	if type(simState) == "table" then
 		LiveSim = simState
@@ -1997,4 +2255,4 @@ task.spawn(function()
 		end
 	end
 end)
-print("[BasketballDuels] v3 Loaded! Auto-Save Preset + Match Skins + Lockdown Bot + Auto Green.")
+print("[BasketballDuels] v4 Loaded! Smart Pass, Team & Enemy Vision + Auto-Save Preset + Auto Green.")
