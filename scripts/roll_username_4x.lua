@@ -206,7 +206,7 @@ local function tryAutoListMarket()
         for _, item in ipairs(inv.items) do
             if type(item) == "table" and item.id ~= nil then
                 local val = tonumber(item.value) or 0
-                local isBlocked = item.locked == true or item.equipped == true or equippedSet[item.id] == true
+                local isBlocked = item.locked == true or item.equipped == true or item.listed ~= nil or equippedSet[item.id] == true
                 if val > threshold and not isBlocked then
                     table.insert(eligible, item)
                 end
@@ -272,6 +272,7 @@ local function freeWorstSlots(countNeeded)
             local val = tonumber(item.value) or 0
             local isProtected = item.locked == true
                 or item.equipped == true
+                or item.listed ~= nil
                 or equippedSet[item.id] == true
                 or item.tier == "Secret"
                 or item.tier == "Celestial"
@@ -1008,7 +1009,7 @@ local function startAutoMarketLoop()
     state.marketThread = task.spawn(function()
         tryAutoListMarket()
         while state.autoMarket do
-            task.wait(3.5)
+            task.wait(1.2)
             if state.autoMarket then
                 tryAutoListMarket()
             end
