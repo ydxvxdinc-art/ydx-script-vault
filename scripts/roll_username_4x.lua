@@ -21,10 +21,11 @@ local GenScript = PlayerScripts and PlayerScripts:WaitForChild("GeneratorPad", 1
 local InvScript = PlayerScripts and PlayerScripts:FindFirstChild("InventoryController")
 local InvCacheMod = Nameroll:FindFirstChild("InventoryCache")
 
-local AutoSell, Config, Events = nil, nil, nil
+local AutoSell, Config, Events, Trading = nil, nil, nil, nil
 pcall(function() AutoSell = require(Nameroll:FindFirstChild("AutoSell")) end)
 pcall(function() Config = require(Nameroll:FindFirstChild("Config")) end)
 pcall(function() Events = require(Nameroll:FindFirstChild("Events")) end)
+pcall(function() Trading = require(Nameroll:FindFirstChild("Trading")) end)
 
 local env = (type(getgenv) == "function" and getgenv()) or _G
 if not env.__YDX_ROLL4X_STATE then
@@ -33,6 +34,9 @@ if not env.__YDX_ROLL4X_STATE then
         instantRoll = true,
         autoArcadeLuck = true,
         infiniteStorage = true,
+        autoMarket = true,
+        marketThreshold = 20000,
+        marketPriceMult = 2,
         turboFarm = false,
         realInvMax = tonumber(LocalPlayer:GetAttribute("InventoryMax")) or 65,
         visualLuckMult = 0, -- 0 = OFF (usa Luck real), >0 = mostra Luck * N ou valor fixo
@@ -43,11 +47,16 @@ if not env.__YDX_ROLL4X_STATE then
         gui = nil,
         arcadeThread = nil,
         turboThread = nil,
+        marketThread = nil,
+        marketBusy = false,
+        marketStatusText = "Market (>20k): --",
+        onMarketUpdate = nil,
         realRoll = nil,
         realSell = nil,
         realStorePending = nil,
         realInventoryAction = nil,
         realGetInventory = nil,
+        realTrade = nil,
         realArcade = nil,
         fakeRoll = nil,
         fakeSell = nil,
@@ -74,6 +83,10 @@ state.handler = nil
 state.enabled = true
 state.instantRoll = true
 state.infiniteStorage = true
+state.autoMarket = true
+state.marketThreshold = state.marketThreshold or 20000
+state.marketPriceMult = state.marketPriceMult or 2
+state.marketBusy = false
 state.turboFarm = state.turboFarm == true
 do
     local curMax = tonumber(LocalPlayer:GetAttribute("InventoryMax"))
@@ -93,6 +106,10 @@ end
 if state.turboThread then
     pcall(task.cancel, state.turboThread)
     state.turboThread = nil
+end
+if state.marketThread then
+    pcall(task.cancel, state.marketThread)
+    state.marketThread = nil
 end
 if state.gui then
     pcall(function() state.gui:Destroy() end)
@@ -117,6 +134,9 @@ end
 if not state.realGetInventory or typeof(state.realGetInventory) ~= "Instance" then
     state.realGetInventory = Remotes:WaitForChild("GetInventory", 15)
 end
+if not state.realTrade or typeof(state.realTrade) ~= "Instance" then
+    state.realTrade = Remotes:FindFirstChild("Trade")
+end
 if not state.realArcade or typeof(state.realArcade) ~= "Instance" then
     state.realArcade = Remotes:FindFirstChild("Arcade")
 end
@@ -126,17 +146,10 @@ local SellReal = state.realSell
 local StorePendingReal = state.realStorePending
 local InventoryActionReal = state.realInventoryAction
 local GetInventoryReal = state.realGetInventory
+local TradeReal = state.realTrade
 local ArcadeReal = state.realArcade
 
-local function freeWorstSlots(countNeeded)
-    if not state.infiniteStorage then return false end
-    local okInv, inv = pcall(function()
-        return GetInventoryReal:InvokeServer()
-    end)
-    if not (okInv and type(inv) == "table" and type(inv.items) == "table") then
-        return false
-    end
-
+local function getEquippedIdSet()
     local equippedSet = {}
     pcall(function()
         local raw = LocalPlayer:GetAttribute("EquippedJSON")
@@ -153,10 +166,107 @@ local function freeWorstSlots(countNeeded)
             end
         end
     end)
+    return equippedSet
+end
+
+local function tryAutoListMarket()
+    if not state.autoMarket or not TradeReal or state.marketBusy then
+        return
+    end
+    state.marketBusy = true
+    pcall(function()
+        local maxListings = (Trading and tonumber(Trading.MAX_LISTINGS)) or 5
+        local okM, mine = pcall(function()
+            return TradeReal:InvokeServer("mine")
+        end)
+        if not (okM and type(mine) == "table" and mine.ok ~= false) then
+            return
+        end
+
+        local listedCount = type(mine.listed) == "table" and #mine.listed or 0
+        state.marketStatusText = string.format("Market (>20k): %d/%d slots", listedCount, maxListings)
+        if state.onMarketUpdate then pcall(state.onMarketUpdate) end
+        if listedCount >= maxListings then
+            return
+        end
+
+        local okI, inv = pcall(function()
+            return GetInventoryReal:InvokeServer()
+        end)
+        if not (okI and type(inv) == "table" and type(inv.items) == "table") then
+            return
+        end
+
+        local equippedSet = getEquippedIdSet()
+        local threshold = tonumber(state.marketThreshold) or 20000
+        local eligible = {}
+        for _, item in ipairs(inv.items) do
+            if type(item) == "table" and item.id ~= nil then
+                local val = tonumber(item.value) or 0
+                local isBlocked = item.locked == true or item.equipped == true or equippedSet[item.id] == true
+                if val > threshold and not isBlocked then
+                    table.insert(eligible, item)
+                end
+            end
+        end
+
+        if #eligible == 0 then
+            return
+        end
+
+        table.sort(eligible, function(a, b)
+            return (tonumber(a.value) or 0) > (tonumber(b.value) or 0)
+        end)
+
+        local mult = tonumber(state.marketPriceMult) or 2
+        local maxPrice = (Trading and tonumber(Trading.MAX_PRICE)) or 1000000000000
+        for _, item in ipairs(eligible) do
+            if listedCount >= maxListings or not state.autoMarket then
+                break
+            end
+            local val = tonumber(item.value) or 0
+            local minP = math.max(1, math.ceil(val))
+            local listPrice = math.clamp(math.floor(val * mult + 0.5), minP, maxPrice)
+            local okL, resL = pcall(function()
+                return TradeReal:InvokeServer("list", item.id, "m", listPrice)
+            end)
+            if okL and type(resL) == "table" and not resL.ok and tostring(resL.reason):lower():find("auction") then
+                okL, resL = pcall(function()
+                    return TradeReal:InvokeServer("list", item.id, "a", listPrice)
+                end)
+            end
+            if okL and type(resL) == "table" and resL.ok then
+                listedCount = listedCount + 1
+                state.marketStatusText = string.format("Market (>20k): %d/%d (+@%s)", listedCount, maxListings, tostring(item.name))
+                if state.onMarketUpdate then pcall(state.onMarketUpdate) end
+                task.wait(0.15)
+            else
+                local rsn = type(resL) == "table" and tostring(resL.reason) or ""
+                if rsn:lower():find("max") or rsn:lower():find("limit") or rsn:lower():find("full") then
+                    break
+                end
+            end
+        end
+    end)
+    state.marketBusy = false
+end
+
+local function freeWorstSlots(countNeeded)
+    if not state.infiniteStorage then return false end
+    local okInv, inv = pcall(function()
+        return GetInventoryReal:InvokeServer()
+    end)
+    if not (okInv and type(inv) == "table" and type(inv.items) == "table") then
+        return false
+    end
+
+    local equippedSet = getEquippedIdSet()
+    local marketThresh = tonumber(state.marketThreshold) or 20000
 
     local candidates = {}
     for _, item in ipairs(inv.items) do
         if type(item) == "table" and item.id ~= nil then
+            local val = tonumber(item.value) or 0
             local isProtected = item.locked == true
                 or item.equipped == true
                 or equippedSet[item.id] == true
@@ -164,6 +274,7 @@ local function freeWorstSlots(countNeeded)
                 or item.tier == "Celestial"
                 or item.original == true
                 or item.m ~= nil
+                or (state.autoMarket and val > marketThresh)
             if not isProtected then
                 table.insert(candidates, item)
             end
@@ -232,6 +343,9 @@ local function isNewBestResult(r)
 end
 
 local function decideAutoSell(r)
+    if state.autoMarket and type(r) == "table" and (tonumber(r.value) or 0) > (tonumber(state.marketThreshold) or 20000) then
+        return "keep", "Market >20k"
+    end
     if not AutoSell or type(AutoSell.decide) ~= "function" then
         return nil
     end
@@ -874,6 +988,33 @@ end
 
 startTurboFarmLoop()
 
+local function startAutoMarketLoop()
+    if state.marketThread then
+        pcall(task.cancel, state.marketThread)
+        state.marketThread = nil
+    end
+    if not state.autoMarket then return end
+    local invChanged = Remotes:FindFirstChild("InventoryChanged")
+    if invChanged and invChanged:IsA("RemoteEvent") then
+        table.insert(state.conns, invChanged.OnClientEvent:Connect(function()
+            if state.autoMarket then
+                task.delay(0.15, tryAutoListMarket)
+            end
+        end))
+    end
+    state.marketThread = task.spawn(function()
+        tryAutoListMarket()
+        while state.autoMarket do
+            task.wait(3.5)
+            if state.autoMarket then
+                tryAutoListMarket()
+            end
+        end
+    end)
+end
+
+startAutoMarketLoop()
+
 task.spawn(function()
     task.wait(0.15)
     enforceMultiRoll()
@@ -905,8 +1046,8 @@ local function buildHud()
     pillStroke.Thickness = 1.3
 
     local panel = Instance.new("Frame")
-    panel.Size = UDim2.fromOffset(274, 324)
-    panel.Position = UDim2.new(0, 18, 0.5, -162)
+    panel.Size = UDim2.fromOffset(274, 412)
+    panel.Position = UDim2.new(0, 18, 0.5, -206)
     panel.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
     panel.BorderSizePixel = 0
     panel.Visible = false
@@ -977,9 +1118,74 @@ local function buildHud()
         startTurboFarmLoop()
     end)
 
+    makeToggle(194, "Auto Market (>20k)", function() return state.autoMarket end, function()
+        state.autoMarket = not state.autoMarket
+        if state.autoMarket then
+            startAutoMarketLoop()
+        elseif state.marketThread then
+            pcall(task.cancel, state.marketThread)
+            state.marketThread = nil
+        end
+    end)
+
+    local marketLabel = Instance.new("TextLabel")
+    marketLabel.Size = UDim2.new(1, -24, 0, 16)
+    marketLabel.Position = UDim2.fromOffset(12, 228)
+    marketLabel.BackgroundTransparency = 1
+    marketLabel.Font = Enum.Font.Gotham
+    marketLabel.TextSize = 10
+    marketLabel.TextXAlignment = Enum.TextXAlignment.Left
+    marketLabel.TextColor3 = Color3.fromRGB(148, 163, 184)
+    marketLabel.Text = state.marketStatusText or "Market (>20k): --"
+    marketLabel.Parent = panel
+    state.onMarketUpdate = function()
+        marketLabel.Text = state.marketStatusText or "Market (>20k): --"
+    end
+
+    local mRow = Instance.new("Frame")
+    mRow.Size = UDim2.new(1, -24, 0, 26)
+    mRow.Position = UDim2.fromOffset(12, 246)
+    mRow.BackgroundTransparency = 1
+    mRow.Parent = panel
+    local mLayout = Instance.new("UIListLayout", mRow)
+    mLayout.FillDirection = Enum.FillDirection.Horizontal
+    mLayout.Padding = UDim.new(0, 6)
+
+    local mMults = {
+        { label = "1.5x", val = 1.5 },
+        { label = "2x",   val = 2 },
+        { label = "3x",   val = 3 },
+        { label = "5x",   val = 5 },
+    }
+    local mBtns = {}
+    local function paintMMults()
+        for _, info in ipairs(mBtns) do
+            local active = (state.marketPriceMult == info.val)
+            info.btn.BackgroundColor3 = active and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(30, 41, 59)
+            info.btn.TextColor3 = active and Color3.fromRGB(15, 23, 42) or Color3.fromRGB(226, 232, 240)
+        end
+    end
+    for _, mp in ipairs(mMults) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(0.25, -4.5, 1, 0)
+        b.BorderSizePixel = 0
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 11
+        b.Text = "MKT " .. mp.label
+        b.AutoButtonColor = false
+        b.Parent = mRow
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        b.Activated:Connect(function()
+            state.marketPriceMult = mp.val
+            paintMMults()
+        end)
+        table.insert(mBtns, { btn = b, val = mp.val })
+    end
+    paintMMults()
+
     local arcadeLabel = Instance.new("TextLabel")
     arcadeLabel.Size = UDim2.new(1, -24, 0, 16)
-    arcadeLabel.Position = UDim2.fromOffset(12, 228)
+    arcadeLabel.Position = UDim2.fromOffset(12, 314)
     arcadeLabel.BackgroundTransparency = 1
     arcadeLabel.Font = Enum.Font.Gotham
     arcadeLabel.TextSize = 10
@@ -988,7 +1194,7 @@ local function buildHud()
     arcadeLabel.Text = "ArcadeLuck Server (Real, max 5x): --"
     arcadeLabel.Parent = panel
 
-    makeToggle(194, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
+    makeToggle(278, "Auto Arcade Luck (Real)", function() return state.autoArcadeLuck end, function()
         state.autoArcadeLuck = not state.autoArcadeLuck
         startArcadeLuckLoop()
     end)
@@ -1000,7 +1206,7 @@ local function buildHud()
 
     local visTitle = Instance.new("TextLabel")
     visTitle.Size = UDim2.new(1, -24, 0, 16)
-    visTitle.Position = UDim2.fromOffset(12, 250)
+    visTitle.Position = UDim2.fromOffset(12, 336)
     visTitle.BackgroundTransparency = 1
     visTitle.Font = Enum.Font.GothamBold
     visTitle.TextSize = 10
@@ -1011,7 +1217,7 @@ local function buildHud()
 
     local row = Instance.new("Frame")
     row.Size = UDim2.new(1, -24, 0, 28)
-    row.Position = UDim2.fromOffset(12, 270)
+    row.Position = UDim2.fromOffset(12, 356)
     row.BackgroundTransparency = 1
     row.Parent = panel
     local layout = Instance.new("UIListLayout", row)
@@ -1053,7 +1259,7 @@ local function buildHud()
 
     local note = Instance.new("TextLabel")
     note.Size = UDim2.new(1, -24, 0, 18)
-    note.Position = UDim2.fromOffset(12, 302)
+    note.Position = UDim2.fromOffset(12, 390)
     note.BackgroundTransparency = 1
     note.Font = Enum.Font.Gotham
     note.TextSize = 10
