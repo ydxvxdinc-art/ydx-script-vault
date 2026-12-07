@@ -609,22 +609,34 @@ local function computeBotFrame(s)
 			out.mx, out.my = ux, uy
 		end
 		STATE.BotAction = "Chasing Rebound"
-		BotMem.botHolding = false
+		if (now - BotMem.holdStartAt) > 1.35 then
+			BotMem.botHolding = false
+		end
 		return out
 	end
 
 	-- 2. OFFENSE: We have the ball
 	if holder == me or (ball and ball.state == "held" and (ball.owner == MyIdx or ball.owner == me.idx)) then
-		-- If already gathering shot, stand still and let Auto Green hit!
-		if me.gather then
+		-- Hold completely still while gathering or waiting for shot release/flight
+		if me.gather or BotMem.botHolding or (now - LastAutoReleaseAt) < 0.75 then
 			out.mx, out.my = 0, 0
-			STATE.BotAction = "OFF: Shooting (Auto Green)"
+			if BotMem.botHolding and not me.gather and (now - BotMem.holdStartAt) > 1.35 then
+				BotMem.botHolding = false
+			elseif BotMem.botHolding and not CFG.AutoGreen and me.gather then
+				local g = me.gather
+				if tonumber(g.fill) and tonumber(g.t) and g.t >= g.fill * 0.80 then
+					BotMem.botHolding = false
+					BotQueuedHoldEnd = true
+					PendingExactHeld = g.t
+					PendingExactAt = now
+				end
+			end
+			STATE.BotAction = me.gather and "OFF: Shooting (Auto Green)" or "OFF: Releasing Shot"
 			return out
 		end
-		BotMem.botHolding = false
 
-		-- Need to clear past 3-point arc
-		if s.needClear and not Court.isThree(me.x, me.y) then
+		-- Need to clear past 3-point arc cleanly (with margin past R3)
+		if s.needClear and (not Court.isThree(me.x, me.y) or Court.distHoop(me.x, me.y) < 24.8) then
 			local ux, uy = Court.unit(me.x - HOOP.x, me.y - HOOP.y)
 			local def, dDef = nearestOpponent(s, me)
 			if def and dDef < 6 then
@@ -639,20 +651,25 @@ local function computeBotFrame(s)
 		local def, dDef = nearestOpponent(s, me)
 		local dHoop = Court.distHoop(me.x, me.y)
 		local is3 = Court.isThree(me.x, me.y)
-		local maxRange = ((Config.play and Config.play.range) or 30) - 1.5
+		local maxRange = ((Config.play and Config.play.range) or 30) - 2.2
 		local inRange = dHoop <= maxRange
 		local defBetween = def and isOppBetweenHoop(me, def) or false
 		local defBeat = (not def) or def.fall or (def.stumble or 0) > 0.12 or (def.z or 0) > 0.35
 
-		-- Helper to start shot cleanly
+		-- Wait until dribble/move animation completes so client & server gather start in exact lockstep
+		local moveBusy = me.move ~= nil or me.pend ~= nil or me.air ~= nil or (me.z or 0) > 0.3
+
+		-- Helper to start shot cleanly without move/pend desync or double holdStart
 		local function startShot(reason)
-			if now - BotMem.lastShootAt > 0.45 then
-				triggerBotAbility(me, def, "offense", out.actions)
+			if moveBusy or BotMem.botHolding then return false end
+			if (now - BotMem.lastShootAt) > 1.15 and (now - LastAutoReleaseAt) > 0.85 then
+				out.mx, out.my = 0, 0
 				table.insert(out.actions, { t = "holdStart", pre = 0, at = now })
 				BotMem.botHolding = true
 				BotMem.holdStartAt = now
 				BotMem.lastShootAt = now
 				ShotAutoReleased = false
+				LastM = 0
 				STATE.BotAction = reason
 				return true
 			end
@@ -1052,14 +1069,17 @@ FX.meter = function(pState, simState, isLocal)
 		PendingExactHeld = exactHeld
 		PendingExactAt = os.clock()
 
-		if type(FX.shown) == "table" and FX.shown.team == pState.team then
+		if type(FX.shown) ~= "table" then
+			FX.shown = { team = pState.team, t = exactHeld, at = os.clock() }
+		elseif FX.shown.team == pState.team then
 			FX.shown.t = exactHeld
 			FX.shown.at = os.clock()
 		end
 
-		if BotMem.botHolding then
+		if BotMem.botHolding or (os.clock() - BotMem.holdStartAt) < 1.35 then
 			BotMem.botHolding = false
 			BotQueuedHoldEnd = true
+			pcall(Input.touchUp, "Shoot")
 		else
 			pcall(Input.touchUp, "Shoot")
 		end
@@ -1093,6 +1113,12 @@ Input.poll = function(...)
 
 	-- Inject Auto-Play Bot actions & movement when active and live
 	if STATE.Running and CFG.AutoPlay and LiveSim and (now - LiveSimAt) < 0.30 then
+		-- Prevent stray manual holdStart while Bot is actively managing a shot
+		for i = #res.actions, 1, -1 do
+			if res.actions[i].t == "holdStart" and (BotMem.botHolding or (now - BotMem.lastShootAt) < 1.0 or (now - LastAutoReleaseAt) < 0.8) then
+				table.remove(res.actions, i)
+			end
+		end
 		local okB, botOut = pcall(computeBotFrame, LiveSim)
 		if okB and type(botOut) == "table" then
 			res.mx = botOut.mx
@@ -1107,10 +1133,16 @@ Input.poll = function(...)
 	-- Inject bot holdEnd if Auto Green triggered during bot hold
 	if BotQueuedHoldEnd then
 		BotQueuedHoldEnd = false
-		table.insert(res.actions, {
-			t = "holdEnd",
-			held = PendingExactHeld or 0.4,
-		})
+		local alreadyEnd = false
+		for _, a in ipairs(res.actions) do
+			if a.t == "holdEnd" then alreadyEnd = true break end
+		end
+		if not alreadyEnd then
+			table.insert(res.actions, {
+				t = "holdEnd",
+				held = PendingExactHeld or 0.4,
+			})
+		end
 	end
 
 	-- Enforce exact TrueGather green duration on ANY holdEnd when Auto Green is ON
@@ -1127,7 +1159,9 @@ Input.poll = function(...)
 				end
 				if exactHeld then
 					act.held = exactHeld
-					if type(FX.shown) == "table" then
+					if type(FX.shown) ~= "table" then
+						FX.shown = { team = MyTeam, t = exactHeld, at = now }
+					else
 						FX.shown.t = exactHeld
 						FX.shown.at = now
 					end
@@ -1456,10 +1490,11 @@ local function makeToggle(parent, key, label, sub, initial, order, onToggle)
 
 	local function setVal(newV)
 		val = newV
-		paint()
 		onToggle(val)
+		pcall(paint)
 	end
 	if key then ToggleSetters[key] = setVal end
+	GENV.__YDX_BBALL_SET = ToggleSetters
 
 	Row.Activated:Connect(function()
 		setVal(not val)
