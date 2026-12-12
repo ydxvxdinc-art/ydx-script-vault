@@ -2063,6 +2063,12 @@ local BotController = {
     lastGoalLogAt = 0,
     lastScoringTeam = -1,
     goalFreezeUntil = 0,
+    repeatCat = "",
+    repeatCount = 0,
+    loopBreakUntil = 0,
+    lastLoopBreakAt = 0,
+    resetAt = 0,
+    resetTargetX = 0,
     holdJumpTicks = 0,
     doubleJumpStage = 0,     -- 0 = none, 1 = release jump 1 tick, 2 = fire second jump upward!
     groundFlipStage = 0,     -- 0 = none, 1..4 = hop -> pure horizontal forward dodge
@@ -2190,6 +2196,7 @@ function BotController.decide(world, myIndex)
     local bCfg = ctx.Ball
     local ballRadius = bCfg.Radius or 150
     local goalInfo = getGoalsForTeam(world, ctx, car.Team)
+    BotController.lastAttackDir = goalInfo.attackDir
     local attackDir = goalInfo.attackDir
     local targetGoal = goalInfo.targetPos
 
@@ -2361,6 +2368,46 @@ function BotController.decide(world, myIndex)
         local isWheelieTilted = (not onWall) and (math.abs(car.Angle) > 0.12)
         local allowBoost = wantBoostFlag and (not isWheelieTilted)
         return makeInput(sx, 0, false, allowBoost, false, false)
+    end
+
+    -- LOOP BREAK: drop everything and reposition behind the ball on the floor.
+    -- This runs only after the anti-loop detector saw the same behaviour repeat
+    -- while the ball was not advancing toward the enemy goal.
+    if os.clock() < BotController.loopBreakUntil and os.clock() - BotController.resetAt < 1.1 then
+        local behindX = BotController.resetTargetX ~= 0 and BotController.resetTargetX
+            or math.clamp(ball.Pos.X - attackDir * (ballRadius + 210), -goalInfo.wallX + 120, goalInfo.wallX - 120)
+        local dx = behindX - car.Pos.X
+        BotController.lastStatus = "RESET | Repositioning Behind Ball"
+        if not car.Grounded then
+            return makeInput(math.clamp(dx / 600, -1, 1), -1, false, false, false, false)
+        end
+        if math.abs(dx) < 130 then
+            BotController.loopBreakUntil = 0
+            BotController.lastStatus = "RESET | Ready"
+            return makeFlatGroundInput(0, false)
+        end
+        return makeFlatGroundInput(math.clamp(dx / 240, -1, 1), false)
+    end
+
+    -- GOAL-BOX FINISHER (runs BEFORE the dribble/aerial branches, otherwise they
+    -- return early and we never get to shoot). One clean strike at the goal
+    -- centre instead of repeatedly carrying the ball into the post.
+    local ballToEnemyLine = (ball.Pos.X - goalInfo.goalLineX) * attackDir
+    local inGoalBox = ballToEnemyLine > -1050 and ballToEnemyLine < 130
+        and ball.Pos.Y > goalInfo.goalMinY - 260 and ball.Pos.Y < goalInfo.goalMaxY + 220
+    if inGoalBox and relativeBallX >= -30 and not onWall then
+        local aimY = math.clamp(ball.Pos.Y, goalInfo.goalMinY + 110, goalInfo.goalMaxY - 110)
+        local toGoalFinish = Vector2.new(goalInfo.goalLineX + attackDir * 60, aimY) - ball.Pos
+        local finishDir = toGoalFinish.Magnitude > 1 and toGoalFinish.Unit or Vector2.new(attackDir, 0)
+        if car.Pos.Y < ball.Pos.Y - 220 and car.Grounded and not car.PrevJump then
+            BotController.lastStatus = "FINISH | Jumping Level With Ball!"
+            return makeInput(attackDir * 0.85, 0.65, true, car.Boost > 20, false, false)
+        end
+        if car.Pos.Y >= ball.Pos.Y - 420 and canFlipOrJumpNow and not car.PrevJump
+            and distToBall < 440 and isAnalyticalTouchSafe(finishDir, true) then
+            BotController.lastStatus = "FINISH | Goal-Box Flip Shot!"
+            return makeInput(finishDir.X, finishDir.Y, true, car.Boost > 8, false, false)
+        end
     end
 
     local ballToGoal = targetGoal - ball.Pos
@@ -2691,6 +2738,9 @@ function BotController.decide(world, myIndex)
     end
 
     ------------------------------------------------------------------
+    -- 2B. GOAL-BOX FINISHER: one clean shot instead of dribbling into the post.
+    ------------------------------------------------------------------
+    ------------------------------------------------------------------
     -- 3. STRICT ANTI-OWN-GOAL RECOVERY (Never push ball toward our own goal!)
     ------------------------------------------------------------------
     local wrongSideThreshold = (ball.Pos.Y > car.Pos.Y + 240) and -35 or -10
@@ -2734,9 +2784,12 @@ function BotController.decide(world, myIndex)
                 BotController.lastStatus = "RECOVERY | Forward Flip Rotation!"
                 return flipTravelInp
             end
-            -- Do NOT spam boost during ground recovery unless we already have `> 85%` boost and are far (`|dx| > 750`)!
-            -- Driving on 4 wheels with `Boost = false` regenerates +45% boost/sec!
-            local wantBoost = (car.Boost > 85) and (math.abs(dx) > 750) and (math.abs(car.Vel.X) < 1200)
+            -- EMERGENCY: if the ball is rolling toward our own goal we MUST win
+            -- the race, so boost is allowed here. Otherwise regen on all fours.
+            local ballTowardOwn = ball.Vel.X * attackDir < -320
+            local wantBoost = (car.Boost > 22)
+                and ((ballTowardOwn and math.abs(dx) > 180) or (car.Boost > 85 and math.abs(dx) > 750))
+                and (math.abs(car.Vel.X) < 1700)
             BotController.lastStatus = car.Boost < 90 and string.format("REGEN | Recharging Boost on Floor (%.0f%%)", car.Boost) or "RECOVERY | Rotating Behind Ball"
             return makeFlatGroundInput(stickX, wantBoost)
         end
@@ -2827,7 +2880,12 @@ function BotController.decide(world, myIndex)
                 -- We are on the ENEMY offensive wall (`onEnemyWall`)!
                 -- If we are BELOW the enemy goal (`car.Pos.Y < goalInfo.goalMinY - 40`) and the ball is above us, push it up toward the enemy goal opening!
                 -- Once the ball is near goal height (`ball.Pos.Y >= goalInfo.goalMinY - 120`) or we are close (`distToBall < 440`), jump off the wall into an Air Drag / Shot!
-                if distToBall < 460 and (ball.Pos.Y >= goalInfo.goalMinY - 140 or car.Boost >= 35) then
+                -- Only leave the wall when the ball is actually at goal height
+                -- and close to the goal line. Launching early (just because we
+                -- had boost) kept popping the ball up and away from the net.
+                local ballAtGoalHeight = ball.Pos.Y >= goalInfo.goalMinY - 180
+                local ballNearGoalLine = (ball.Pos.X - goalInfo.goalLineX) * attackDir > -900
+                if distToBall < 460 and ballAtGoalHeight and ballNearGoalLine then
                     BotController.airDragActive = true
                     local jmp = startSingleJump(5)
                     BotController.lastStatus = "WALL DRAG | Launching Into Enemy Goal!"
@@ -3317,7 +3375,7 @@ local function computeBotInput(world, localIndex)
         local lst = mt.LastScoringTeam
         if type(lst) == "number" and lst >= 0 and lst ~= BotController.lastScoringTeam then
             BotController.lastScoringTeam = lst
-            BotController.goalFreezeUntil = now + 3
+            BotController.goalFreezeUntil = now + 1.4
             BotController.holdJumpTicks = 0
             BotController.doubleJumpStage = 0
             BotController.groundFlipStage = 0
@@ -3331,10 +3389,6 @@ local function computeBotInput(world, localIndex)
             end
         elseif lst == -1 then
             BotController.lastScoringTeam = -1
-        end
-        local phase = mt.Phase
-        if type(phase) == "string" and (string.find(phase, "Goal") or string.find(phase, "Replay")) then
-            BotController.goalFreezeUntil = math.max(BotController.goalFreezeUntil, now + 2)
         end
     end
     if now < BotController.goalFreezeUntil then
@@ -3374,9 +3428,38 @@ local function computeBotInput(world, localIndex)
                 inp.Boost = false
             elseif speed > 1750 and math.abs(sx) < 0.35 then
                 inp.Boost = false
+            elseif not car.Grounded and world.Ball and (car.Pos.Y > world.Ball.Pos.Y + 300) and (inp.StickY or 0) > 0.3 then
+                -- Already above the ball and still climbing: burning fuel here
+                -- is what made the bot hover and miss easy aerials.
+                inp.Boost = false
             end
         end
         inp.JumpBoost = (inp.Jump == true and inp.Boost == true)
+
+        -- ANTI-LOOP: if the same behaviour repeats while the ball is not moving
+        -- toward the enemy goal, force a short reset so the bot never gets
+        -- stuck ramming the post / wall forever.
+        local cat = tostring(BotController.lastStatus):match("^%s*([^|]+)") or ""
+        cat = cat:gsub("%s+$", ""):gsub("%s+", " ")
+        if cat == BotController.repeatCat then
+            BotController.repeatCount += 1
+        else
+            BotController.repeatCat = cat
+            BotController.repeatCount = 1
+        end
+        local ballNow = world.Ball
+        local progressing = ballNow and ballNow.Vel and (ballNow.Vel.X * (BotController.lastAttackDir or 1)) > 260
+        local limit = (cat == "RECOVERY" or cat == "SETUP") and 18 or 50
+        if cat ~= "RESET" and BotController.repeatCount >= limit and not progressing
+            and (now - BotController.lastLoopBreakAt) > 2.5 then
+            BotController.loopBreakUntil = now + 0.9
+            BotController.lastLoopBreakAt = now
+            BotController.resetAt = now
+            BotController.resetTargetX = ballNow.Pos.X - (BotController.lastAttackDir or 1) * 360
+            BotController.repeatCount = 0
+            BotController.lastStickX = 0
+        end
+
         logLearnerFrame(world, localIndex, inp, now)
 
         botCache.input = inp
