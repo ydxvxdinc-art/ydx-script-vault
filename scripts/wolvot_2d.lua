@@ -1010,6 +1010,7 @@ end
 
 local SkinPresets = {
     { name = "OFF (DEFAULT SKIN)", enabled = false },
+    { name = "OWN CUSTOM CAR (SAVED)", enabled = true, own = true },
     { name = "VIP GOLD FENNEC", enabled = true, Body = "Fennec", Accent = 1, Wrap = "VipGold", Wheels = "Gold", Boost = "SolarCore", Trail = "RainbowRoad", Topper = "HolidayCrown", Antenna = "Crown", Goal = "Supernova" },
     { name = "CHROMA WAVE OCTANE", enabled = true, Body = "Octane", Accent = 6, Wrap = "ChromaWave", Wheels = "NeonPink", Boost = "Plasma", Trail = "RainbowRoad", Topper = "KittyEars", Antenna = nil, Goal = "PartyTime" },
     { name = "HYPERDRIVE DOMINUS", enabled = true, Body = "Dominus", Accent = 7, Wrap = "Hyperdrive", Wheels = "Chrome", Boost = "Hyper", Trail = "Lightning", Topper = "ShutterShades", Antenna = nil, Goal = "Singularity" },
@@ -1021,6 +1022,7 @@ local SkinPresets = {
 local SkinState = {
     enabled = false,
     presetIdx = 1,
+    useOwnCar = false, -- true = replay the player's real saved car (no preset applied)
     bodyIdx = 3,    -- Fennec
     paintIdx = 1,   -- Gold
     wrapIdx = 1,
@@ -1039,7 +1041,111 @@ for i, v in ipairs(boostChoices) do if v.id == "SolarCore" then SkinState.boostI
 for i, v in ipairs(trailChoices) do if v.id == "RainbowRoad" then SkinState.trailIdx = i break end end
 for i, v in ipairs(topperChoices) do if v.id == "HolidayCrown" then SkinState.topperIdx = i break end end
 
+----------------------------------------------------------------------
+-- OWN CUSTOM CAR: capture the real car the player built in the game and
+-- replay it exactly whenever the "OWN CUSTOM CAR" preset is active.
+-- Stored on disk so re-executing the script never loses it.
+----------------------------------------------------------------------
+local OWN_CAR_FILE = "wolvot_own_car.json"
+local savedOwnCar = nil
+
+local function ownCarHttp()
+    return game:GetService("HttpService")
+end
+
+local function persistOwnCarState()
+    if type(writefile) ~= "function" then return end
+    pcall(function()
+        local ok, json = pcall(function()
+            return ownCarHttp():JSONEncode({
+                loadout = savedOwnCar,
+                skinState = table.clone(SkinState),
+                presetIdx = SkinState.presetIdx,
+                savedAt = os.time(),
+            })
+        end)
+        if ok and type(json) == "string" then writefile(OWN_CAR_FILE, json) end
+    end)
+end
+
+local function syncSkinIndicesFromLoadout(l)
+    if type(l) ~= "table" then return end
+    for i, v in ipairs(bodyChoices) do if v.id == l.Body then SkinState.bodyIdx = i break end end
+    for i, v in ipairs(paintChoices) do if v.id == l.Accent then SkinState.paintIdx = i break end end
+    local function pick(list, key, field)
+        for i, v in ipairs(list) do if v.id == l[key] then SkinState[field] = i return end end
+    end
+    pick(wrapChoices, "Wrap", "wrapIdx")
+    pick(wheelChoices, "Wheels", "wheelIdx")
+    pick(boostChoices, "Boost", "boostIdx")
+    pick(trailChoices, "Trail", "trailIdx")
+    pick(topperChoices, "Topper", "topperIdx")
+    pick(antennaChoices, "Antenna", "antennaIdx")
+    pick(goalChoices, "Goal", "goalIdx")
+end
+
+local function saveOwnCar(loadout)
+    if type(loadout) ~= "table" or type(loadout.Body) ~= "string" then return false end
+    local copy = table.clone(loadout)
+    copy.UserId = LP.UserId
+    savedOwnCar = copy
+    env._WolvotOwnCar = copy
+    env._WolvotOrigMatchLoadout = env._WolvotOrigMatchLoadout or table.clone(copy)
+    syncSkinIndicesFromLoadout(copy)
+    persistOwnCarState()
+    return true
+end
+
+-- Capture only once: the first genuine loadout we see is the car the player
+-- actually built. Once saved we never overwrite it with an applied preset.
+local function maybeCaptureOwnCar(loadout)
+    if savedOwnCar or type(loadout) ~= "table" or type(loadout.Body) ~= "string" then return false end
+    return saveOwnCar(loadout)
+end
+
+local function loadOwnCarState()
+    if type(readfile) ~= "function" then return end
+    local ok, data = pcall(function() return readfile(OWN_CAR_FILE) end)
+    if not ok or type(data) ~= "string" or data == "" then return end
+    local okJ, obj = pcall(function() return ownCarHttp():JSONDecode(data) end)
+    if not okJ or type(obj) ~= "table" then return end
+    if type(obj.loadout) == "table" and type(obj.loadout.Body) == "string" then
+        savedOwnCar = obj.loadout
+        env._WolvotOwnCar = savedOwnCar
+    end
+    if type(obj.skinState) == "table" then
+        for k, val in pairs(obj.skinState) do
+            if type(SkinState[k]) == "boolean" and type(val) == "boolean" then SkinState[k] = val end
+            if type(SkinState[k]) == "number" and type(val) == "number" then SkinState[k] = val end
+        end
+    elseif type(obj.presetIdx) == "number" and obj.presetIdx >= 1 and obj.presetIdx <= #SkinPresets then
+        SkinState.presetIdx = obj.presetIdx
+        local p = SkinPresets[obj.presetIdx]
+        SkinState.enabled = p.enabled == true
+        SkinState.useOwnCar = p.own == true
+        if SkinState.useOwnCar and type(savedOwnCar) == "table" then
+            syncSkinIndicesFromLoadout(savedOwnCar)
+        elseif p.enabled then
+            syncSkinIndicesFromLoadout(p)
+        end
+    end
+end
+
+loadOwnCarState()
+
+env.Wolvot2DSaveMyCar = function()
+    local src = env._WolvotOrigMatchLoadout or savedOwnCar
+    return saveOwnCar(src)
+end
+env.Wolvot2DOwnCar = function() return savedOwnCar end
+
 local function getCustomSkinTable(baseLoadout)
+    -- Replay the player's real car untouched when the own-car preset is active.
+    if SkinState.useOwnCar and type(savedOwnCar) == "table" then
+        local own = table.clone(savedOwnCar)
+        own.UserId = LP.UserId
+        return own
+    end
     local out = type(baseLoadout) == "table" and table.clone(baseLoadout) or {}
     out.Body = (bodyChoices[SkinState.bodyIdx] and bodyChoices[SkinState.bodyIdx].id) or "Fennec"
     out.Accent = (paintChoices[SkinState.paintIdx] and paintChoices[SkinState.paintIdx].id) or 1
@@ -1057,7 +1163,7 @@ end
 -- Build Skin Changer Drawer Panel (Next to Main Panel)
 local skinPanel = Instance.new("Frame")
 skinPanel.Name = "SkinChangerPanel"
-skinPanel.Size = UDim2.fromOffset(296, 368)
+skinPanel.Size = UDim2.fromOffset(296, 405)
 skinPanel.Position = UDim2.new(1, 10, 0, 0)
 skinPanel.BackgroundColor3 = Color3.fromRGB(18, 20, 30)
 skinPanel.BorderSizePixel = 0
@@ -1134,7 +1240,10 @@ local ensureSkinRenderHook -- forward declaration; assigned after install() is d
 
 local function refreshAllSkinUI()
     for _, fn in ipairs(skinRows) do fn() end
-    if SkinState.enabled then
+    if SkinState.useOwnCar then
+        skinOpenBtn.Text = "SKIN: MY OWN CAR (SAVED)"
+        skinOpenBtn.BackgroundColor3 = Color3.fromRGB(68, 52, 22)
+    elseif SkinState.enabled then
         local bName = (bodyChoices[SkinState.bodyIdx] and bodyChoices[SkinState.bodyIdx].label) or "CUSTOM"
         local wName = (wrapChoices[SkinState.wrapIdx] and wrapChoices[SkinState.wrapIdx].id) or "CLEAN"
         skinOpenBtn.Text = string.format("SKIN: %s (%s)", bName, string.upper(wName))
@@ -1150,7 +1259,13 @@ local function loadPresetIndex(idx)
     local p = SkinPresets[idx]
     if not p then return end
     SkinState.enabled = p.enabled == true
-    if p.enabled then
+    SkinState.useOwnCar = p.own == true
+    if p.own then
+        -- If no car has been saved yet, save the genuine one currently equipped.
+        if type(savedOwnCar) ~= "table" then
+            maybeCaptureOwnCar(env._WolvotOrigMatchLoadout)
+        end
+    elseif p.enabled then
         for i, v in ipairs(bodyChoices) do if v.id == p.Body then SkinState.bodyIdx = i break end end
         for i, v in ipairs(paintChoices) do if v.id == p.Accent then SkinState.paintIdx = i break end end
         SkinState.wrapIdx = 1
@@ -1167,18 +1282,24 @@ local function loadPresetIndex(idx)
         for i, v in ipairs(antennaChoices) do if v.id == p.Antenna then SkinState.antennaIdx = i break end end
         for i, v in ipairs(goalChoices) do if v.id == p.Goal then SkinState.goalIdx = i break end end
     end
+    persistOwnCarState()
     refreshAllSkinUI()
     if applyLiveSkinNow then applyLiveSkinNow() end
 end
 
 local function cycleChoice(key, list, step)
     SkinState.enabled = true
+    -- Tweaking a single item makes a fresh custom look, not the saved own car.
+    SkinState.useOwnCar = false
+    SkinState.presetIdx = 0
     SkinState[key] = ((SkinState[key] - 1 + step) % #list) + 1
+    persistOwnCarState()
     refreshAllSkinUI()
     if applyLiveSkinNow then applyLiveSkinNow() end
 end
 
 makeSkinRow(1, "PRESET", function()
+    if SkinState.useOwnCar then return "OWN CUSTOM CAR (SAVED)" end
     return SkinPresets[SkinState.presetIdx] and SkinPresets[SkinState.presetIdx].name or "CUSTOM"
 end, function(step)
     local nextIdx = ((SkinState.presetIdx - 1 + step) % #SkinPresets) + 1
@@ -1200,11 +1321,19 @@ makeSkinRow(7, "TRAIL FX", function() return trailChoices[SkinState.trailIdx].la
 makeSkinRow(8, "TOPPER HAT", function() return topperChoices[SkinState.topperIdx].label end, function(s) cycleChoice("topperIdx", topperChoices, s) end)
 makeSkinRow(9, "ANTENNA", function() return antennaChoices[SkinState.antennaIdx].label end, function(s) cycleChoice("antennaIdx", antennaChoices, s) end)
 makeSkinRow(10, "GOAL EXPLOSION", function() return goalChoices[SkinState.goalIdx].label end, function(s) cycleChoice("goalIdx", goalChoices, s) end)
+makeSkinRow(11, "MY CAR", function()
+    return type(savedOwnCar) == "table" and "SAVED - CLICK TO RECAPTURE" or "NONE - CLICK TO SAVE"
+end, function()
+    -- Save the genuine car the player built, then switch to the own-car preset.
+    if saveOwnCar(env._WolvotOrigMatchLoadout or savedOwnCar) then
+        loadPresetIndex(2)
+    end
+end)
 
 connect(skinOpenBtn.Activated, function()
     skinPanel.Visible = not skinPanel.Visible
     if skinPanel.Visible and not SkinState.enabled then
-        -- Automatically turn on VIP Gold Fennec preset when opening for the first time!
+        -- First open turns on the player's own saved car (no preset made).
         loadPresetIndex(2)
     end
 end)
@@ -1351,8 +1480,13 @@ applyLiveSkinNow = function()
             if not env._WolvotOrigMatchLoadout and type(origLoadout) == "table" then
                 env._WolvotOrigMatchLoadout = table.clone(origLoadout)
             end
+            -- The first genuine loadout we see is the car the player built.
+            maybeCaptureOwnCar(origLoadout)
 
             local targetLoadout
+            if SkinState.useOwnCar and type(savedOwnCar) ~= "table" then
+                saveOwnCar(env._WolvotOrigMatchLoadout or origLoadout)
+            end
             if SkinState.enabled then
                 targetLoadout = getCustomSkinTable(env._WolvotOrigMatchLoadout or origLoadout)
             else
@@ -3144,6 +3278,8 @@ install(CarVisualMod, "new", function(original)
             or (type(loadout) == "table" and loadout.UserId == LP.UserId)
 
         if alive and isLocalCar then
+            -- Capture the genuine car before any of our skins are applied.
+            maybeCaptureOwnCar(loadout)
             if SkinState.enabled then
                 loadout = getCustomSkinTable(loadout)
             end
@@ -3373,6 +3509,9 @@ task.spawn(function()
     if not v or type(rawget(v, "render")) ~= "function" then return end
     local ok, ups = pcall(debug.getupvalues, rawget(v, "setSeat"))
     if not ok or type(ups) ~= "table" then return end
+    -- The renderer's loadout for our seat is the car the player built in-game.
+    local idxNow = type(ups[15]) == "number" and ups[15] or 1
+    maybeCaptureOwnCar(type(ups[7]) == "table" and ups[7][idxNow] or nil)
     local look = type(ups[1]) == "table" and ups[1][1] or nil
     if type(look) ~= "table" or type(look.root) ~= "function" then return end
     local okRoot, root = pcall(function() return look.root() end)
