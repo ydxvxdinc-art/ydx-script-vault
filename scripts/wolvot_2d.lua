@@ -3313,6 +3313,32 @@ ensureSkinRenderHook = function()
     if ok then skinRenderHookInstalled = true end
 end
 
+-- GOAL EXPLOSION CHANGER: the game plays the effect from the server's loadout
+-- (the original item), ignoring the local loadout we patch. Intercept every
+-- GoalExplosions.play call and swap any goal-effect id argument for the one
+-- selected in the skin changer / own car.
+install(GoalExplosionsMod, "play", function(original)
+    return function(...)
+        if alive and SkinState.enabled then
+            local wanted = (type(goalChoices[SkinState.goalIdx]) == "table" and goalChoices[SkinState.goalIdx].id)
+                or (type(savedOwnCar) == "table" and savedOwnCar.Goal)
+                or nil
+            if type(wanted) == "string" and wanted ~= "" and type(GoalExplosionsMod.Info) == "table" then
+                local args = { ... }
+                local n = select("#", ...)
+                for i = 1, n do
+                    local a = args[i]
+                    if type(a) == "string" and GoalExplosionsMod.Info[a] and a ~= wanted then
+                        args[i] = wanted
+                    end
+                end
+                return original(unpack(args, 1, n))
+            end
+        end
+        return original(...)
+    end
+end)
+
 install(Runner, "step", function(original)
     return function(runnerState, inputTbl, ...)
         activeTrialSession = runnerState
