@@ -2605,6 +2605,28 @@ function BotController.decide(world, myIndex)
             math.max(55, dangerPos.Y + blockOffset.Y)
         )
 
+        -- ANTI AIR-DRAG: the opponent is carrying the ball toward our goal in
+        -- the air. Get goal-side of the ball at its height and block it, rather
+        -- than driving past it to the goal line while burning all our boost.
+        if oppAirDragging and dangerVel.X * attackDir < -120 then
+            local guardX = ball.Pos.X - attackDir * (ballRadius + 80)
+            local guardY = math.clamp(ball.Pos.Y - 70, 120, goalInfo.ownGoalMaxY + 120)
+            local guard = Vector2.new(guardX, guardY)
+            local toGuard = guard - car.Pos
+            local guardDist = toGuard.Magnitude
+            if car.Grounded and not car.PrevJump and guardY > car.Pos.Y + 130 and math.abs(toGuard.X) < 650 then
+                local jmp = startSingleJump(6)
+                BotController.lastStatus = "DEFENSE | Air-Drag Block Jump!"
+                return makeInput(math.clamp(toGuard.X / 260, -1, 1), 0.72, jmp, car.Boost > 8, false, false)
+            end
+            if guardDist > 1 then
+                local guardDir = toGuard.Unit
+                local wantBoost = car.Boost > 18 and guardDist > 260 and (car.Vel:Dot(guardDir) < 1250)
+                BotController.lastStatus = string.format("DEFENSE | Air-Drag Intercept (%.0f%%)", car.Boost)
+                return makeInput(guardDir.X, guardDir.Y, false, wantBoost, false, false)
+            end
+        end
+
         -- Check if we are on the WRONG side of the ball near our own goal (`relativeBallX < 5`)
         if relativeBallX < 5 then
             local bypassY = (ball.Pos.Y > 440)
@@ -2626,7 +2648,8 @@ function BotController.decide(world, myIndex)
                 return diveInp
             end
             BotController.lastStatus = "DEFENSE | Bypassing Ball to Goal Line!"
-            return makeInput(bDir.X, bDir.Y, false, car.Boost > 5, false, false)
+            local bypassBoost = car.Boost > 25 and math.abs(toPost.X) > 350
+            return makeInput(bDir.X, bDir.Y, false, bypassBoost, false, false)
         end
 
         -- We are strictly on the goal-side of the ball (`relativeBallX >= 5`, between our goal and the ball)!
