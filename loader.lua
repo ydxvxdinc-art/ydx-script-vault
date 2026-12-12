@@ -28,6 +28,7 @@ local SCRIPTS_BY_ID = {
     ["bladeball-unlock"]         = "scripts/bladeball_unlock_all.lua",
     ["flick-shot"]               = "scripts/flick_shot.lua",
     ["volleyball-hitbox"]        = "scripts/volleyball_hitbox.lua",
+    ["volleyball-skip-spin"]     = "scripts/volleyball_skip_spin.lua",
     ["fearless-contract-unlock"] = "scripts/fearless_contract_unlock_all.lua",
     ["luta-asas-unlock"]         = "scripts/luta_asas_unlock_all.lua",
     ["keis-monkey-stamina"]      = "scripts/keis_monkey_infinite_stamina.lua",
