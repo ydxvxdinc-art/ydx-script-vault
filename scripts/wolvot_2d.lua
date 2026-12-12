@@ -2054,6 +2054,15 @@ end
 local BotController = {
     state = "IDLE",
     simulating = false,
+    lastStickX = 0,
+    lastStickY = 0,
+    logAt = 0,
+    lastTouchCount = -1,
+    lastDodgeAge = 0,
+    lastOppAirDragAt = 0,
+    lastGoalLogAt = 0,
+    lastScoringTeam = -1,
+    goalFreezeUntil = 0,
     holdJumpTicks = 0,
     doubleJumpStage = 0,     -- 0 = none, 1 = release jump 1 tick, 2 = fire second jump upward!
     groundFlipStage = 0,     -- 0 = none, 1..4 = hop -> pure horizontal forward dodge
@@ -2063,6 +2072,101 @@ local BotController = {
     lastInfiniteSent = 0,
     lastStatus = "Ready",
 }
+
+----------------------------------------------------------------------
+-- LEARNER LOG: records everything the enemy and our bot do so the data can
+-- be sent back for tuning. Stored in the executor workspace under wolvot2d/.
+----------------------------------------------------------------------
+local LEARN_FOLDER = "wolvot2d"
+local LEARN_FILE = LEARN_FOLDER .. "/learner_log.txt"
+local learnerFolderReady = false
+local learnerHeaderWritten = false
+
+local function appendLearner(line)
+    if not learnerFolderReady then
+        pcall(function() if type(makefolder) == "function" then makefolder(LEARN_FOLDER) end end)
+        learnerFolderReady = true
+    end
+    local appended = false
+    if type(appendfile) == "function" then
+        appended = pcall(appendfile, LEARN_FILE, line .. "\n")
+    end
+    if not appended and type(writefile) == "function" then
+        local old = ""
+        pcall(function() if type(readfile) == "function" then old = readfile(LEARN_FILE) or "" end end)
+        pcall(writefile, LEARN_FILE, old .. line .. "\n")
+    end
+end
+
+local function learnerHeader()
+    if learnerHeaderWritten then return end
+    appendLearner("t,event,phase,ballX,ballY,ballVX,ballVY,myX,myY,myVX,myVY,myBoost,myAngle,myGround,oppX,oppY,oppVX,oppVY,oppBoost,oppAngle,oppAirDrag,stickX,stickY,boost,status")
+    learnerHeaderWritten = true
+end
+
+local function findOpponentSimple(world, myIndex)
+    local me = world.Cars[myIndex]
+    if not me then return nil end
+    for i, c in ipairs(world.Cars) do
+        if i ~= myIndex and c and not c.Parked and c.Team ~= me.Team then
+            return c, i
+        end
+    end
+    return nil, nil
+end
+
+local function num(v)
+    if type(v) ~= "number" then return 0 end
+    if v ~= v or v == math.huge or v == -math.huge then return 0 end
+    return math.floor(v * 10) / 10
+end
+
+local function logLearnerFrame(world, localIndex, inp, now)
+    if now - BotController.logAt < 0.25 then return end
+    BotController.logAt = now
+    learnerHeader()
+    local car = world.Cars[localIndex]
+    local ball = world.Ball
+    local opp = findOpponentSimple(world, localIndex)
+    if not car or not ball then return end
+
+    local event = ""
+    if ball.TouchCount ~= BotController.lastTouchCount then
+        event = "BALL_TOUCH"
+        BotController.lastTouchCount = ball.TouchCount
+    end
+    if car.DodgeAge and car.DodgeAge < BotController.lastDodgeAge then event = event ~= "" and event .. "+FLIP" or "FLIP" end
+    if car.DodgeAge then BotController.lastDodgeAge = car.DodgeAge end
+
+    local oppAir = 0
+    if opp then
+        local oppDist = (ball.Pos - opp.Pos).Magnitude
+        local oppAirborne = (not opp.Grounded) and opp.Pos.Y > 210 and oppDist < 620
+        local oppSpinning = math.abs(num(opp.AngVel or 0)) > 1.0
+        if oppAirborne and (oppSpinning or (opp.Boost or 0) < 70) then
+            oppAir = 1
+            if now - BotController.lastOppAirDragAt > 1.2 then
+                BotController.lastOppAirDragAt = now
+                event = event ~= "" and event .. "+OPP_AIRDRAG" or "OPP_AIRDRAG"
+            end
+        end
+    end
+
+    local row = {
+        tostring(math.floor(now * 100) / 100),
+        event,
+        tostring(world.Match and world.Match.Phase or (world.ModeId or "?")),
+        num(ball.Pos.X), num(ball.Pos.Y), num(ball.Vel.X), num(ball.Vel.Y),
+        num(car.Pos.X), num(car.Pos.Y), num(car.Vel.X), num(car.Vel.Y),
+        num(car.Boost), num(car.Angle), car.Grounded and 1 or 0,
+        opp and num(opp.Pos.X) or 0, opp and num(opp.Pos.Y) or 0,
+        opp and num(opp.Vel.X) or 0, opp and num(opp.Vel.Y) or 0,
+        opp and num(opp.Boost) or 0, opp and num(opp.Angle) or 0, oppAir,
+        num(inp.StickX), num(inp.StickY), inp.Boost and 1 or 0,
+        tostring(BotController.lastStatus):gsub(",", "/"),
+    }
+    appendLearner(table.concat(row, ","))
+end
 
 function BotController.decide(world, myIndex)
     local car = world.Cars[myIndex]
@@ -2285,6 +2389,7 @@ function BotController.decide(world, myIndex)
     local oppHasPossession = false
     local oppAboutToShoot = false
     local oppBeatsUsToBall = false
+    local oppAirDragging = false
     local oppThreatLevel = 0
     local oppPredictedShotY = (goalInfo.ownGoalMinY + goalInfo.ownGoalMaxY) * 0.5
 
@@ -2311,8 +2416,18 @@ function BotController.decide(world, myIndex)
             end
         end
 
-        if oppHasPossession or oppAboutToShoot then
-            oppThreatLevel = 2
+        -- Enemy air-drag: airborne, spinning/boosting while close to the ball.
+        -- Treat it as an immediate shot threat and defend a larger area.
+        if (not oppCar.Grounded) and oppCar.Pos.Y > 200 and oppDistToBall < 560
+            and (math.abs(oppCar.AngVel or 0) > 0.9 or (oppCar.Boost or 0) < 75) then
+            oppAirDragging = true
+            if oppOnAttackSide then
+                oppAboutToShoot = true
+            end
+        end
+
+        if oppAirDragging or oppHasPossession or oppAboutToShoot then
+            oppThreatLevel = oppAirDragging and 3 or 2
         elseif oppBeatsUsToBall then
             oppThreatLevel = 1
         end
@@ -2388,7 +2503,8 @@ function BotController.decide(world, myIndex)
         end
 
         -- Any ball heading toward our half inside `distFromOwnGoalX < 1850` (including low, mid, and high balls!)
-        if not dangerStep and distFromOwnGoalX < 1850 and (p.Vel.X * attackDir < -110) then
+        local dangerRange = oppAirDragging and 2600 or 1850
+        if not dangerStep and distFromOwnGoalX < dangerRange and (p.Vel.X * attackDir < -110) then
             dangerStep = i
             dangerPos = p.Pos
             dangerVel = p.Vel
@@ -3192,6 +3308,41 @@ local STATUS_INTERVAL = 0.25
 
 local function computeBotInput(world, localIndex)
     local now = os.clock()
+
+    -- GOAL FREEZE: right after a goal the game plays a slow replay using a
+    -- different world. Feeding bot input into that replay made the car and the
+    -- ball teleport, so we go neutral and clear all staged jump/flip states.
+    local mt = world.Match
+    if type(mt) == "table" then
+        local lst = mt.LastScoringTeam
+        if type(lst) == "number" and lst >= 0 and lst ~= BotController.lastScoringTeam then
+            BotController.lastScoringTeam = lst
+            BotController.goalFreezeUntil = now + 3
+            BotController.holdJumpTicks = 0
+            BotController.doubleJumpStage = 0
+            BotController.groundFlipStage = 0
+            BotController.lastStickX = 0
+            BotController.lastStickY = 0
+            BotController.airDragActive = false
+            botCache.input = nil
+            if now - botCache.statusAt >= STATUS_INTERVAL then
+                botCache.statusAt = now
+                status("ON | Goal replay - bot paused")
+            end
+        elseif lst == -1 then
+            BotController.lastScoringTeam = -1
+        end
+        local phase = mt.Phase
+        if type(phase) == "string" and (string.find(phase, "Goal") or string.find(phase, "Replay")) then
+            BotController.goalFreezeUntil = math.max(BotController.goalFreezeUntil, now + 2)
+        end
+    end
+    if now < BotController.goalFreezeUntil then
+        botCache.world, botCache.at = world, now
+        botCache.input = World.NeutralInput
+        return World.NeutralInput
+    end
+
     if botCache.world == world and botCache.input and (now - botCache.at) < BOT_INTERVAL then
         return botCache.input
     end
@@ -3202,6 +3353,32 @@ local function computeBotInput(world, localIndex)
     botCache.world, botCache.at = world, now
     if ok and type(inp) == "table" then
         decisions += 1
+
+        -- STABILITY: deadzone + low-pass on horizontal stick. Without this the
+        -- bot flips A/D every tick when the target sits near the car, which is
+        -- what made it twitch and look like a beginner.
+        local rawX = inp.StickX or 0
+        if math.abs(rawX) < 0.16 then rawX = 0 end
+        local sx = BotController.lastStickX + (rawX - BotController.lastStickX) * 0.45
+        if math.abs(sx) < 0.1 then sx = 0 end
+        BotController.lastStickX = sx
+        inp.StickX = quantize(sx)
+
+        -- BOOST DISCIPLINE: no boost while grounded with no direction, when
+        -- nearly empty (regen is faster on all four wheels), or already fast.
+        local car = world.Cars[localIndex]
+        if car and inp.Boost then
+            local speed = car.Vel and car.Vel.Magnitude or 0
+            local wantsDirection = math.abs(sx) > 0.12 or math.abs(inp.StickY or 0) > 0.12
+            if car.Grounded and (not wantsDirection or (car.Boost or 0) < 18) then
+                inp.Boost = false
+            elseif speed > 1750 and math.abs(sx) < 0.35 then
+                inp.Boost = false
+            end
+        end
+        inp.JumpBoost = (inp.Jump == true and inp.Boost == true)
+        logLearnerFrame(world, localIndex, inp, now)
+
         botCache.input = inp
         if now - botCache.statusAt >= STATUS_INTERVAL then
             botCache.statusAt = now
@@ -3225,6 +3402,9 @@ end
 install(Prediction, "step", function(original)
     return function(predictor, inputTbl, ...)
         activePredictor = predictor
+        if os.clock() < BotController.goalFreezeUntil then
+            return original(predictor, inputTbl, ...)
+        end
         if alive and enabled and predictor and predictor.LocalIndex and predictor.Predicted then
             local world = predictor.Predicted
             if not World.over(predictor.Confirmed) then
@@ -3242,6 +3422,9 @@ end)
 
 install(World, "step", function(original)
     return function(world, inputs, dt, ...)
+        if os.clock() < BotController.goalFreezeUntil then
+            return original(world, inputs, dt, ...)
+        end
         -- Note: `BotController.simulating` is true inside `evaluateSequence` so we never recursively call `computeBotInput`!
         if not BotController.simulating and alive and enabled and world and world.Bots and type(inputs) == "table" and (not activePredictor or activePredictor.Predicted ~= world) then
             -- Find the local player's car index (the car where `world.Bots[i]` is false/nil!)
@@ -3342,6 +3525,9 @@ end)
 install(Runner, "step", function(original)
     return function(runnerState, inputTbl, ...)
         activeTrialSession = runnerState
+        if os.clock() < BotController.goalFreezeUntil then
+            return original(runnerState, inputTbl, ...)
+        end
         if alive and enabled and runnerState and runnerState.World and runnerState.Phase ~= "Demo" then
             local botInp = computeBotInput(runnerState.World, 1)
             if botInp then
