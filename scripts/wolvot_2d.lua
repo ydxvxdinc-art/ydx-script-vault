@@ -2069,6 +2069,7 @@ local BotController = {
     lastLoopBreakAt = 0,
     resetAt = 0,
     resetTargetX = 0,
+    lastSnapAt = 0,
     holdJumpTicks = 0,
     doubleJumpStage = 0,     -- 0 = none, 1 = release jump 1 tick, 2 = fire second jump upward!
     groundFlipStage = 0,     -- 0 = none, 1..4 = hop -> pure horizontal forward dodge
@@ -2189,7 +2190,10 @@ function BotController.decide(world, myIndex)
         BotController.groundFlipStage = 0
         BotController.airDragActive = false
         BotController.lastStatus = "Phase: " .. tostring(phase)
-        return World.NeutralInput
+        -- Return nil, NOT NeutralInput: during the goal replay the game feeds
+        -- its own recorded inputs. Overriding them with neutral made the car
+        -- and ball teleport. Returning nil leaves the game's input untouched.
+        return nil
     end
 
     local ctx = World.context(world.ModeId, world.Layout)
@@ -2347,9 +2351,16 @@ function BotController.decide(world, myIndex)
         if car.Grounded or car.PrevSnapRoll then
             return false
         end
-        -- If our car's roof (`currentUp`) is pointing opposite to `desiredUpVec` (`Dot < -0.22`), pressing E (`SnapRoll`)
-        -- instantly flips the car 180 degrees so the roof/wheels invert to the exact side we need!
-        return currentUp:Dot(desiredUpVec) < -0.22
+        -- E flips the car 180 degrees instantly. Firing it again a few ticks
+        -- later flipped it straight back, which looked like the car was
+        -- teleporting/lagging. Allow at most one snap per 1.5 seconds.
+        local now = os.clock()
+        if now - BotController.lastSnapAt < 1.5 then return false end
+        if currentUp:Dot(desiredUpVec) < -0.22 then
+            BotController.lastSnapAt = now
+            return true
+        end
+        return false
     end
 
     local function shouldUseAirDribbleQ(isNearFloorOrReset)
@@ -3412,8 +3423,8 @@ local function computeBotInput(world, localIndex)
     end
     if now < BotController.goalFreezeUntil then
         botCache.world, botCache.at = world, now
-        botCache.input = World.NeutralInput
-        return World.NeutralInput
+        botCache.input = nil
+        return nil
     end
 
     if botCache.world == world and botCache.input and (now - botCache.at) < BOT_INTERVAL then
@@ -3505,7 +3516,12 @@ local function computeBotInput(world, localIndex)
         botCache.input = nil
         if now - botCache.statusAt >= STATUS_INTERVAL then
             botCache.statusAt = now
-            status("ON | Calc error: " .. tostring(inp):sub(1, 45))
+            local mt = world.Match
+            if now < BotController.goalFreezeUntil or (type(mt) == "table" and mt.Phase ~= "Active") then
+                status("ON | Goal replay - bot paused")
+            else
+                status("ON | Calc error: " .. tostring(inp):sub(1, 45))
+            end
         end
         return nil
     end
@@ -3571,7 +3587,10 @@ end)
 -- the chosen body/wrap/etc. is re-applied automatically, no lobby round-trip.
 install(World, "setBodies", function(original)
     return function(world, loadouts)
-        if alive and SkinState.enabled and localSkinLoadout and localSkinIdx then
+        local mtNow = world and world.Match
+        local inGoalReplay = os.clock() < BotController.goalFreezeUntil
+            or (type(mtNow) == "table" and mtNow.Phase ~= "Active")
+        if alive and SkinState.enabled and localSkinLoadout and localSkinIdx and not inGoalReplay then
             if type(loadouts) == "table" then
                 loadouts[localSkinIdx] = localSkinLoadout
             end
