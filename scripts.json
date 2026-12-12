@@ -447,7 +447,7 @@
   },
   {
     "id": "fearless-contract-unlock",
-    "title": "Fearless Contract - Complete Unlock All, Silent Aim, Rage & ESP",
+    "title": "Fearless Contract - Complete Unlock All, Aim Suite & ESP",
     "game": "Fearless Contract",
     "gameUrl": "https://www.roblox.com/games/126053292546368/Fearless-Contract",
     "placeIds": [
@@ -462,17 +462,17 @@
       131088854031226
     ],
     "universeId": 10768266283,
-    "category": "UNLOCK ALL + SILENT AIM + ESP",
+    "category": "UNLOCK ALL + AIM SUITE + ESP",
     "file": "scripts/fearless_contract_unlock_all.lua",
-    "badge": "ALL SKINS + SILENT AIM + LVL 500",
+    "badge": "ALL SKINS + AIM SUITE + LVL 500",
     "accent": "#f43f5e",
-    "updated": "2026-12-04",
-    "description": "Suite completa para [AGENTS!] Fearless Contract: Unlock All de todas as 21 armas e bundles (viewmodels, animacoes, sons, Kill Banners & Finishers em primeira pessoa), 14 Gun Buddies (Radiant/Riot), todos os 10 Agentes + Mastery Lv30, 46+ Cards, 38 Sprays, 42+ Titulos & Spoof Level 500, alem de Silent Aim, Rage Mode [P], No-Recoil/No-Spread, ESP Chams/Boxes, Bhop e Third Person [V].",
+    "updated": "2026-12-11",
+    "description": "Suite completa para [AGENTS!] Fearless Contract: Unlock All de todas as 21 armas e bundles (viewmodels, animacoes, sons, Kill Banners & Finishers em primeira pessoa), 14 Gun Buddies (Radiant/Riot), todos os 10 Agentes + Mastery Lv30, 46+ Cards, 38 Sprays, 42+ Titulos & Spoof Level 500, mais suite de mira: Silent Aim reforcado (lead por ping + torso em multi-pellet), Aimbot com suavidade ajustavel, Triggerbot, Rapid Fire, Rage Mode [P], No-Recoil/No-Spread, ESP Chams/Boxes, Bhop e Third Person [V].",
     "features": [
       "Unlock All (21 Armas, Bundles & 10 Agentes)",
       "Mastery Lv30 + Buddies, Cards, Sprays & Lv500",
-      "Silent Aim + Rage Mode [P] + No-Recoil/Spread",
-      "ESP Boxes/Chams/Health + Camera Bhop & [V]"
+      "Aimbot + Triggerbot + Rapid Fire + Silent Aim",
+      "Skin Kill Banner/Finisher + ESP + Bhop & [V]"
     ]
   },
   {
