@@ -48,8 +48,8 @@ local PLACE_TO_SCRIPT = {
     [122784052290072] = "wolvot-3d",         -- LAB SERVER
     [134237737907091] = "wolvot-3d",         -- TEST SERVER
 
-    -- Car Soccer / Sideswipe
-    [135911523189225] = "wolvot-2d",         -- Car Soccer
+    -- Car Soccer / Sideswipe (subplaces verificados via subplaces_dumper.lua)
+    [135911523189225] = "wolvot-2d",         -- [❄️] Car Soccer Duels
     [98614543820076]  = "wolvot-2d",         -- SOCCAR DUEL
 
     -- Prime Dash
