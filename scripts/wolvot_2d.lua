@@ -952,20 +952,36 @@ local function buildIdList(defaultLabel, listTbl)
     return out
 end
 
+-- SKINS: read the live catalogs so newly-added items appear automatically.
 local bodyChoices = {}
-for _, bName in ipairs(ThemeMod.Bodies or { "Octane", "Razor", "Fennec", "Dominus", "Breakout" }) do
+local seenBody = {}
+local function addBody(bName)
+    if type(bName) ~= "string" or bName == "" or seenBody[bName] then return end
+    seenBody[bName] = true
     table.insert(bodyChoices, { id = bName, label = string.upper(bName) })
 end
+for _, bName in ipairs(ThemeMod.Bodies or {}) do addBody(bName) end
+for _, bName in ipairs({ "Octane", "Razor", "Fennec", "Dominus", "Breakout" }) do addBody(bName) end
+if ThemeMod.BodyOrder then for _, bName in ipairs(ThemeMod.BodyOrder) do addBody(bName) end end
 
 local paintChoices = {}
-for i = 1, #(ThemeMod.Accents or {}) do
-    local sInfo = ShopData.get and ShopData.get(ShopData.idFor("Paint", i))
-    local pName = (sInfo and sInfo.Name) or ("COLOR #" .. tostring(i))
-    table.insert(paintChoices, { id = i, label = string.format("#%d %s", i, pName) })
+local seenPaint = {}
+local function addPaint(idx, name)
+    if type(idx) ~= "number" or seenPaint[idx] then return end
+    seenPaint[idx] = true
+    table.insert(paintChoices, { id = idx, label = string.format("#%d %s", idx, name or ("COLOR #" .. tostring(idx))) })
 end
-if #paintChoices == 0 then
-    table.insert(paintChoices, { id = 1, label = "#1 GOLD" })
+if type(ThemeMod.Accents) == "table" then
+    for idx, entry in pairs(ThemeMod.Accents) do
+        local name = type(entry) == "table" and (entry.Name or entry.name) or (type(entry) == "string" and entry or nil)
+        addPaint(type(idx) == "number" and idx or (type(entry) == "table" and tonumber(entry.Id or entry.id) or nil), name)
+    end
 end
+for i = 1, (#(ThemeMod.Accents or {}) > 0 and #ThemeMod.Accents or 32) do
+    local sInfo = ShopData.get and ShopData.idFor and ShopData.get(ShopData.idFor("Paint", i))
+    addPaint(i, (sInfo and (sInfo.Name or sInfo.name)) or ("COLOR #" .. tostring(i)))
+end
+if #paintChoices == 0 then addPaint(1, "GOLD") end
 
 local wrapChoices = buildIdList("NONE", WrapsData.List)
 local wheelChoices = buildIdList("STOCK RIMS", WheelsData.List)
@@ -2922,17 +2938,41 @@ local activeTrialSession = nil
 local decisions = 0
 local avgComputeMs = 0
 
+-- PERF: BotController.decide is a large planner. Running it on every 60/120Hz
+-- physics tick was the main FPS killer. Cache the input per world for a short
+-- window and reuse it on intermediate ticks (40Hz is plenty for this 2D car).
+local botCache = { world = nil, input = nil, at = 0, statusAt = 0, statusTxt = nil }
+local BOT_INTERVAL = 1 / 40
+local STATUS_INTERVAL = 0.25
+
 local function computeBotInput(world, localIndex)
-    local t0 = os.clock()
+    local now = os.clock()
+    if botCache.world == world and botCache.input and (now - botCache.at) < BOT_INTERVAL then
+        return botCache.input
+    end
+    local t0 = now
     local ok, inp = pcall(BotController.decide, world, localIndex)
     local elapsed = (os.clock() - t0) * 1000
     avgComputeMs = avgComputeMs * 0.85 + elapsed * 0.15
+    botCache.world, botCache.at = world, now
     if ok and type(inp) == "table" then
         decisions += 1
-        status(string.format("ON | %s | %.1fms", BotController.lastStatus, avgComputeMs))
+        botCache.input = inp
+        if now - botCache.statusAt >= STATUS_INTERVAL then
+            botCache.statusAt = now
+            local txt = string.format("ON | %s | %.1fms", BotController.lastStatus, avgComputeMs)
+            if txt ~= botCache.statusTxt then
+                botCache.statusTxt = txt
+                status(txt)
+            end
+        end
         return inp
     else
-        status("ON | Calc error: " .. tostring(inp):sub(1, 45))
+        botCache.input = nil
+        if now - botCache.statusAt >= STATUS_INTERVAL then
+            botCache.statusAt = now
+            status("ON | Calc error: " .. tostring(inp):sub(1, 45))
+        end
         return nil
     end
 end
@@ -2960,15 +3000,22 @@ install(World, "step", function(original)
         -- Note: `BotController.simulating` is true inside `evaluateSequence` so we never recursively call `computeBotInput`!
         if not BotController.simulating and alive and enabled and world and world.Bots and type(inputs) == "table" and (not activePredictor or activePredictor.Predicted ~= world) then
             -- Find the local player's car index (the car where `world.Bots[i]` is false/nil!)
-            local humanIdx = nil
-            local humanCount = 0
-            for i = 1, #world.Cars do
-                if not world.Bots[i] then
-                    humanIdx = i
-                    humanCount += 1
+            -- PERF: cache per world table; the human slot does not change each tick.
+            local humanIdx = botCache.humanWorld == world and botCache.humanIdx or nil
+            if not humanIdx then
+                local found, humanCount = nil, 0
+                for i = 1, #world.Cars do
+                    if not world.Bots[i] then
+                        found = i
+                        humanCount += 1
+                    end
+                end
+                if humanCount == 1 then
+                    humanIdx = found
+                    botCache.humanWorld, botCache.humanIdx = world, found
                 end
             end
-            if humanIdx and humanCount == 1 then
+            if humanIdx and humanIdx <= #world.Cars then
                 local botInp = computeBotInput(world, humanIdx)
                 if botInp then
                     inputs[humanIdx] = botInp
