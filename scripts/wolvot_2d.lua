@@ -2353,9 +2353,14 @@ function BotController.decide(world, myIndex)
     end
 
     local function shouldUseAirDribbleQ(isNearFloorOrReset)
-        if car.Grounded or isNearFloorOrReset or car.Pos.Y < 190 then
+        if car.Grounded or isNearFloorOrReset or car.Pos.Y < 240 then
             return false
         end
+        -- Only spin while genuinely cradling the ball on the nose. Spinning
+        -- every airborne tick made the car tumble (angle +/-3.2), flip wrong
+        -- and loft the ball upward instead of shooting it at the goal.
+        if distToBall > 260 or ball.Pos.Y < car.Pos.Y + 20 then return false end
+        if currentUp.Y < 0.3 or car.Vel.Y < -80 then return false end
         return true
     end
 
@@ -3119,10 +3124,19 @@ function BotController.decide(world, myIndex)
             return makeInput(flatDirX, 0, false, false, false, needSnapDown)
         end
 
-        local liftTarget = (ballPath[3] and ballPath[3].Pos or ball.Pos) + underBallOffset
+        -- Approach from BEHIND the ball once we are near its height. Climbing
+        -- straight underneath it only lofts the ball upward and loses it.
+        local behindBall = Vector2.new(ball.Pos.X - attackDir * (ballRadius + 70), ball.Pos.Y - 30)
+        local useBehind = car.Pos.Y > ball.Pos.Y - 240
+            and (ball.Pos.X - car.Pos.X) * attackDir > 40
+            and ball.Pos.Y > 380
+        local liftTarget = useBehind and behindBall
+            or ((ballPath[3] and ballPath[3].Pos or ball.Pos) + underBallOffset)
         local liftVec = liftTarget - car.Pos
         local lx = (liftVec.X * attackDir < 20) and (attackDir * 60) or liftVec.X
-        local liftDir = Vector2.new(lx, math.max(100, liftVec.Y)).Unit
+        local liftDir = useBehind
+            and Vector2.new(lx, math.clamp(liftVec.Y, -220, 220)).Unit
+            or Vector2.new(lx, math.max(100, liftVec.Y)).Unit
 
         if BotController.holdJumpTicks > 0 and car.PrevJump then
             BotController.holdJumpTicks -= 1
@@ -3325,9 +3339,14 @@ function BotController.decide(world, myIndex)
             end
         end
 
+        -- Do not blast boost straight into the underside of the ball: that is
+        -- what lofted it away instead of carrying/shooting it toward the goal.
+        if ball.Pos.Y > car.Pos.Y + 150 and math.abs(ball.Pos.X - car.Pos.X) < 240 then
+            wantBoost = false
+        end
         BotController.lastStatus = isGlueContact
-            and string.format("AIR DRAG | Q-Spin Carrying to Goal (%.0f%%)", car.Boost)
-            or string.format("AIR DRAG | Q-Spin Flying Under Ball (%.0f%%)", car.Boost)
+            and string.format("AIR DRAG | Carrying to Goal (%.0f%%)", car.Boost)
+            or string.format("AIR DRAG | Flying Under Ball (%.0f%%)", car.Boost)
         return makeInput(aimVec.X, aimVec.Y, false, wantBoost, useAirDribbleQ, snapUpright)
     end
 
@@ -3413,7 +3432,17 @@ local function computeBotInput(world, localIndex)
         -- what made it twitch and look like a beginner.
         local rawX = inp.StickX or 0
         if math.abs(rawX) < 0.16 then rawX = 0 end
-        local sx = BotController.lastStickX + (rawX - BotController.lastStickX) * 0.45
+        local myCar = world.Cars[localIndex]
+        local myBall = world.Ball
+        local ballOnMe = myCar and myBall and (myCar.BallContact or myCar.BallCarry
+            or ((myBall.Pos - myCar.Pos).Magnitude < 220))
+        -- When the ball is sitting on the car, do not flip A/D every tick just
+        -- because the computed target crossed zero: keep the previous heading.
+        if ballOnMe and rawX ~= 0 and BotController.lastStickX ~= 0
+            and (rawX > 0) ~= (BotController.lastStickX > 0) then
+            rawX = BotController.lastStickX
+        end
+        local sx = BotController.lastStickX + (rawX - BotController.lastStickX) * 0.65
         if math.abs(sx) < 0.1 then sx = 0 end
         BotController.lastStickX = sx
         inp.StickX = quantize(sx)
