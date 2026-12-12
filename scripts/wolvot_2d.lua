@@ -955,14 +955,23 @@ end
 -- SKINS: read the live catalogs so newly-added items appear automatically.
 local bodyChoices = {}
 local seenBody = {}
+-- Only offer bodies the game's physics renderer can actually draw. Razor and
+-- Breakout used to be hardcoded here but are NOT in Config.Hit.BallOutlines;
+-- World.setBodies then wiped car.Body to nil and the local car went invisible.
+local validBodies = {}
+if type(Config.Hit) == "table" and type(Config.Hit.BallOutlines) == "table" then
+    for bName in pairs(Config.Hit.BallOutlines) do validBodies[bName] = true end
+end
 local function addBody(bName)
     if type(bName) ~= "string" or bName == "" or seenBody[bName] then return end
+    if next(validBodies) ~= nil and not validBodies[bName] then return end
     seenBody[bName] = true
     table.insert(bodyChoices, { id = bName, label = string.upper(bName) })
 end
 for _, bName in ipairs(ThemeMod.Bodies or {}) do addBody(bName) end
-for _, bName in ipairs({ "Octane", "Razor", "Fennec", "Dominus", "Breakout" }) do addBody(bName) end
 if ThemeMod.BodyOrder then for _, bName in ipairs(ThemeMod.BodyOrder) do addBody(bName) end end
+for _, bName in ipairs({ "Octane", "Fennec", "Dominus", "Haymaker", "Skimmer", "Lumen", "Wishbone", "Snarl", "Pounce" }) do addBody(bName) end
+if #bodyChoices == 0 then addBody("Octane") end
 
 local paintChoices = {}
 local seenPaint = {}
@@ -1004,8 +1013,8 @@ local SkinPresets = {
     { name = "VIP GOLD FENNEC", enabled = true, Body = "Fennec", Accent = 1, Wrap = "VipGold", Wheels = "Gold", Boost = "SolarCore", Trail = "RainbowRoad", Topper = "HolidayCrown", Antenna = "Crown", Goal = "Supernova" },
     { name = "CHROMA WAVE OCTANE", enabled = true, Body = "Octane", Accent = 6, Wrap = "ChromaWave", Wheels = "NeonPink", Boost = "Plasma", Trail = "RainbowRoad", Topper = "KittyEars", Antenna = nil, Goal = "PartyTime" },
     { name = "HYPERDRIVE DOMINUS", enabled = true, Body = "Dominus", Accent = 7, Wrap = "Hyperdrive", Wheels = "Chrome", Boost = "Hyper", Trail = "Lightning", Topper = "ShutterShades", Antenna = nil, Goal = "Singularity" },
-    { name = "MAGMA FLOW RAZOR", enabled = true, Body = "Razor", Accent = 11, Wrap = "MagmaFlow", Wheels = "Crimson", Boost = "Flamethrower", Trail = "Blaze", Topper = "FrozenHorns", Antenna = nil, Goal = "Hellfire" },
-    { name = "GLITCH STORM BREAKOUT", enabled = true, Body = "Breakout", Accent = 16, Wrap = "GlitchStorm", Wheels = "NeonLime", Boost = "Matrix", Trail = "Pixel", Topper = "RobloxVisor", Antenna = nil, Goal = "Electroshock" },
+    { name = "MAGMA FLOW HAYMAKER", enabled = true, Body = "Haymaker", Accent = 11, Wrap = "MagmaFlow", Wheels = "Crimson", Boost = "Flamethrower", Trail = "Blaze", Topper = "FrozenHorns", Antenna = nil, Goal = "Hellfire" },
+    { name = "GLITCH STORM SNARL", enabled = true, Body = "Snarl", Accent = 16, Wrap = "GlitchStorm", Wheels = "NeonLime", Boost = "Matrix", Trail = "Pixel", Topper = "RobloxVisor", Antenna = nil, Goal = "Electroshock" },
     { name = "STARFIELD WARP FENNEC", enabled = true, Body = "Fennec", Accent = 9, Wrap = "StarfieldWarp", Wheels = "Arctic", Boost = "Starlight", Trail = "Galaxy", Topper = "ValkyrieHelm", Antenna = nil, Goal = "SubZero" },
 }
 
@@ -1116,6 +1125,12 @@ local function makeSkinRow(order, prefix, getTextFn, onCycleFn)
 end
 
 local applyLiveSkinNow -- forward declaration
+local localSkinLoadout = nil   -- last applied custom loadout for our seat
+local localSkinIdx = nil       -- our seat index in the live match
+local localSkinTickerActive = false
+local pendingSkinReseat = nil  -- one-shot re-seat fired from the game's render tick
+local skinRenderHookInstalled = false
+local ensureSkinRenderHook -- forward declaration; assigned after install() is defined
 
 local function refreshAllSkinUI()
     for _, fn in ipairs(skinRows) do fn() end
@@ -1174,6 +1189,7 @@ cyclePresetByKey2D = function(step)
     local nextIdx = ((SkinState.presetIdx - 1 + (step or 1)) % #SkinPresets) + 1
     loadPresetIndex(nextIdx)
 end
+env.Wolvot2DCycleSkin = cyclePresetByKey2D -- exposed so skins can be cycled from a keybind or external script
 
 makeSkinRow(2, "CAR BODY", function() return bodyChoices[SkinState.bodyIdx].label end, function(s) cycleChoice("bodyIdx", bodyChoices, s) end)
 makeSkinRow(3, "DECALS / WRAP", function() return wrapChoices[SkinState.wrapIdx].label end, function(s) cycleChoice("wrapIdx", wrapChoices, s) end)
@@ -1342,17 +1358,69 @@ applyLiveSkinNow = function()
             else
                 targetLoadout = env._WolvotOrigMatchLoadout or origLoadout or { Body = "Octane", Accent = 1, UserId = LP.UserId }
             end
+            localSkinLoadout = targetLoadout
+            localSkinIdx = localIdx
 
-            if activePredictor then
-                for _, w in pairs({ activePredictor.Predicted, activePredictor.Confirmed, activePredictor.Scratch }) do
-                    if type(w) == "table" and type(w.Cars) == "table" and w.Cars[localIdx] and type(targetLoadout) == "table" and targetLoadout.Body then
-                        w.Cars[localIdx].Body = targetLoadout.Body
+            -- The renderer's own Loadouts table is what World.setBodies re-applies every
+            -- tick. Writing only to Predicted.Cars made the car vanish/snap back, so keep
+            -- the renderer table and every prediction world in sync (same as takeSeat).
+            local namesTbl, loadoutsTbl
+            if type(debug) == "table" and type(debug.getupvalues) == "function" then
+                local ups = debug.getupvalues(v.setSeat)
+                namesTbl, loadoutsTbl = ups[4], ups[7]
+            end
+            if type(namesTbl) == "table" then namesTbl[localIdx] = myName end
+            if type(loadoutsTbl) == "table" then loadoutsTbl[localIdx] = targetLoadout end
+
+            local function pushBodies()
+                local states = {}
+                if activePredictor then
+                    states[1] = activePredictor.Predicted
+                    states[2] = activePredictor.Confirmed
+                    states[3] = activePredictor.Scratch
+                    states[4] = activePredictor.ReplayScratch
+                end
+                for _, w in ipairs(states) do
+                    if type(w) == "table" and type(w.Cars) == "table" then
+                        pcall(World.setBodies, w, loadoutsTbl)
                     end
                 end
             end
+            pushBodies()
 
-            v.setSeat(localIdx, myName, targetLoadout)
-            v.setLocal(localIdx)
+            -- CRITICAL: never call setSeat/setLocal from the executor thread. That
+            -- call destroys the old car visual and then fails on its internal
+            -- require(), leaving an empty Root -> the car disappears. Instead queue
+            -- a one-shot re-seat that runs inside the game's own render tick (where
+            -- the require succeeds) and rebuilds the visual with our loadout.
+            pendingSkinReseat = { idx = localIdx, name = myName, loadout = targetLoadout }
+            if type(ensureSkinRenderHook) == "function" then ensureSkinRenderHook() end
+
+            -- Persistent, cheap state refresh: ranked rounds re-seat players on
+            -- round start / spawn. Keep our loadout in the renderer + predictor
+            -- tables so the skin survives without any lobby round-trip. We do NOT
+            -- call setSeat/setLocal here (that would rebuild the visual and flicker);
+            -- the World.setBodies hook below re-injects the body on every reset.
+            if not localSkinTickerActive then
+                localSkinTickerActive = true
+                task.spawn(function()
+                    while alive do
+                        task.wait(0.5)
+                        if alive and SkinState.enabled and localSkinLoadout and localSkinIdx then
+                            if type(loadoutsTbl) == "table" then loadoutsTbl[localSkinIdx] = localSkinLoadout end
+                            if type(namesTbl) == "table" then namesTbl[localSkinIdx] = myName end
+                            if activePredictor then
+                                for _, w in pairs({ activePredictor.Predicted, activePredictor.Confirmed, activePredictor.Scratch, activePredictor.ReplayScratch }) do
+                                    if type(w) == "table" and type(w.Cars) == "table" and w.Cars[localSkinIdx] and localSkinLoadout.Body then
+                                        w.Cars[localSkinIdx].Body = localSkinLoadout.Body
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    localSkinTickerActive = false
+                end)
+            end
 
             -- Also apply any synced peers' custom skins to their seats in the live 2D match!
             if next(peerStates2D) ~= nil and type(debug) == "table" and type(debug.getupvalues) == "function" then
@@ -1391,29 +1459,12 @@ applyLiveSkinNow = function()
         broadcastMyState2D(false)
     end
 
-    -- 2. Fallback proxy hot-swap (for MenuStage / Tutorial / TrialCarVisual):
-    if SkinState.enabled and lastCreatedLocalCarVisual and lastLocalCarVisualArgs and lastLocalCarVisualArgs.parent and lastLocalCarVisualArgs.parent.Parent then
-        -- Only run fallback if `setSeat` didn't already replace `lastCreatedLocalCarVisual` this call
-        if lastLocalCarVisualArgs.parent.Name ~= "SideswipeRuntime" then
-            pcall(function()
-                local args = lastLocalCarVisualArgs
-                local newLoadout = getCustomSkinTable(args.loadout)
-                local newVis = CarVisualMod.OriginalNew(args.team, args.name, newLoadout, args.parent, args.lowDetail, args.userId, args.scale)
-                newVis.setRideLift((Config.Hit.DrawnCarLift or 0) / Config.UUPerStud)
-                newVis.setTagVisible(false)
-                newVis.liftChat(true)
-                if lastCreatedLocalCarVisual._innerDestroy then
-                    pcall(lastCreatedLocalCarVisual._innerDestroy)
-                end
-                lastCreatedLocalCarVisual._innerDestroy = newVis.destroy
-                for k, fn in pairs(newVis) do
-                    if k ~= "destroy" then
-                        lastCreatedLocalCarVisual[k] = fn
-                    end
-                end
-            end)
-        end
-    end
+    -- 2. Removed the old proxy fallback: it destroyed the live car visual and
+    -- rebuilt it from the executor thread, where CarVisual.new's internal
+    -- require() fails. That left an empty Root and made the car invisible.
+    -- Visual rebuilding is now done in the game's render tick (see
+    -- ensureSkinRenderHook), and the CarVisual.new hook applies the skin when
+    -- the game itself creates a car in match / freeplay / lobby / tutorial.
 end
 
 local function quantize(v)
@@ -3026,6 +3077,48 @@ install(World, "step", function(original)
     end
 end)
 
+-- INSTANT LIVE SKIN: the game calls World.setBodies with the server Loadouts
+-- on match start and every respawn/ranked re-seat. Inject our custom loadout so
+-- the chosen body/wrap/etc. is re-applied automatically, no lobby round-trip.
+install(World, "setBodies", function(original)
+    return function(world, loadouts)
+        if alive and SkinState.enabled and localSkinLoadout and localSkinIdx then
+            if type(loadouts) == "table" then
+                loadouts[localSkinIdx] = localSkinLoadout
+            end
+            if type(world) == "table" and type(world.Cars) == "table" and world.Cars[localSkinIdx] and localSkinLoadout.Body then
+                world.Cars[localSkinIdx].Body = localSkinLoadout.Body
+            end
+        end
+        return original(world, loadouts)
+    end
+end)
+
+-- Rebuild the local car visual from the GAME's render tick, never from the
+-- executor thread: setSeat destroys the old look then requires a module, which
+-- fails from an executor thread and leaves an empty Root (invisible car).
+ensureSkinRenderHook = function()
+    if skinRenderHookInstalled then return end
+    local v = cachedRendererObj2D
+    if not v or type(rawget(v, "render")) ~= "function" then return end
+    local ok = pcall(function()
+        install(v, "render", function(original)
+            return function(...)
+                local r = pendingSkinReseat
+                if r and alive then
+                    pendingSkinReseat = nil
+                    pcall(function()
+                        v.setSeat(r.idx, r.name, r.loadout)
+                        v.setLocal(r.idx)
+                    end)
+                end
+                return original(...)
+            end
+        end)
+    end)
+    if ok then skinRenderHookInstalled = true end
+end
+
 install(Runner, "step", function(original)
     return function(runnerState, inputTbl, ...)
         activeTrialSession = runnerState
@@ -3268,6 +3361,31 @@ if type(getgc) == "function" then
 end
 
 status(enabled and "ON | Ready | Sideswipe 2D v9.0 + Skin Changer" or "OFF | Ready")
+
+-- Startup repair: a previous run may have left the local car's Root empty and
+-- unparented (invisible). Rebuild it from the game's own render tick so simply
+-- re-executing the script fixes the car, even without changing the skin.
+task.spawn(function()
+    task.wait(2)
+    if not alive then return end
+    discover2DRenderers(true)
+    local v = cachedRendererObj2D
+    if not v or type(rawget(v, "render")) ~= "function" then return end
+    local ok, ups = pcall(debug.getupvalues, rawget(v, "setSeat"))
+    if not ok or type(ups) ~= "table" then return end
+    local look = type(ups[1]) == "table" and ups[1][1] or nil
+    if type(look) ~= "table" or type(look.root) ~= "function" then return end
+    local okRoot, root = pcall(function() return look.root() end)
+    local healthy = okRoot and typeof(root) == "Instance" and root.Parent ~= nil and #root:GetDescendants() > 0
+    if healthy then return end
+    local idx = localSkinIdx or (type(ups[15]) == "number" and ups[15]) or 1
+    local cur = type(ups[7]) == "table" and ups[7][idx] or nil
+    local target = localSkinLoadout or (SkinState.enabled and getCustomSkinTable(cur) or cur)
+    if type(target) ~= "table" then return end
+    local nm = (type(ups[4]) == "table" and ups[4][idx]) or LP.DisplayName or LP.Name
+    pendingSkinReseat = { idx = idx, name = nm, loadout = target }
+    if type(ensureSkinRenderHook) == "function" then ensureSkinRenderHook() end
+end)
 
 ----------------------------------------------------------------------
 -- Unload Handler
