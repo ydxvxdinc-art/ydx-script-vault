@@ -966,7 +966,16 @@ local function addBody(bName)
     if type(bName) ~= "string" or bName == "" or seenBody[bName] then return end
     if next(validBodies) ~= nil and not validBodies[bName] then return end
     seenBody[bName] = true
-    table.insert(bodyChoices, { id = bName, label = string.upper(bName) })
+    -- Internal IDs are NOT the names shown in the garage: Fennec=BULLDOG,
+    -- Dominus=LONGSHOT, Lumen=RAZOR. Read the real catalog name.
+    local display = string.upper(bName)
+    pcall(function()
+        local item = ShopData.get and ShopData.get(ShopData.idFor("Body", bName))
+        if type(item) == "table" and type(item.Name) == "string" and item.Name ~= "" then
+            display = string.upper(item.Name)
+        end
+    end)
+    table.insert(bodyChoices, { id = bName, label = display })
 end
 for _, bName in ipairs(ThemeMod.Bodies or {}) do addBody(bName) end
 if ThemeMod.BodyOrder then for _, bName in ipairs(ThemeMod.BodyOrder) do addBody(bName) end end
@@ -1011,12 +1020,12 @@ end
 local SkinPresets = {
     { name = "OFF (DEFAULT SKIN)", enabled = false },
     { name = "OWN CUSTOM CAR (SAVED)", enabled = true, own = true },
-    { name = "VIP GOLD FENNEC", enabled = true, Body = "Fennec", Accent = 1, Wrap = "VipGold", Wheels = "Gold", Boost = "SolarCore", Trail = "RainbowRoad", Topper = "HolidayCrown", Antenna = "Crown", Goal = "Supernova" },
+    { name = "VIP GOLD BULLDOG", enabled = true, Body = "Fennec", Accent = 1, Wrap = "VipGold", Wheels = "Gold", Boost = "SolarCore", Trail = "RainbowRoad", Topper = "HolidayCrown", Antenna = "Crown", Goal = "Supernova" },
     { name = "CHROMA WAVE OCTANE", enabled = true, Body = "Octane", Accent = 6, Wrap = "ChromaWave", Wheels = "NeonPink", Boost = "Plasma", Trail = "RainbowRoad", Topper = "KittyEars", Antenna = nil, Goal = "PartyTime" },
-    { name = "HYPERDRIVE DOMINUS", enabled = true, Body = "Dominus", Accent = 7, Wrap = "Hyperdrive", Wheels = "Chrome", Boost = "Hyper", Trail = "Lightning", Topper = "ShutterShades", Antenna = nil, Goal = "Singularity" },
+    { name = "HYPERDRIVE LONGSHOT", enabled = true, Body = "Dominus", Accent = 7, Wrap = "Hyperdrive", Wheels = "Chrome", Boost = "Hyper", Trail = "Lightning", Topper = "ShutterShades", Antenna = nil, Goal = "Singularity" },
     { name = "MAGMA FLOW HAYMAKER", enabled = true, Body = "Haymaker", Accent = 11, Wrap = "MagmaFlow", Wheels = "Crimson", Boost = "Flamethrower", Trail = "Blaze", Topper = "FrozenHorns", Antenna = nil, Goal = "Hellfire" },
     { name = "GLITCH STORM SNARL", enabled = true, Body = "Snarl", Accent = 16, Wrap = "GlitchStorm", Wheels = "NeonLime", Boost = "Matrix", Trail = "Pixel", Topper = "RobloxVisor", Antenna = nil, Goal = "Electroshock" },
-    { name = "STARFIELD WARP FENNEC", enabled = true, Body = "Fennec", Accent = 9, Wrap = "StarfieldWarp", Wheels = "Arctic", Boost = "Starlight", Trail = "Galaxy", Topper = "ValkyrieHelm", Antenna = nil, Goal = "SubZero" },
+    { name = "STARFIELD WARP BULLDOG", enabled = true, Body = "Fennec", Accent = 9, Wrap = "StarfieldWarp", Wheels = "Arctic", Boost = "Starlight", Trail = "Galaxy", Topper = "ValkyrieHelm", Antenna = nil, Goal = "SubZero" },
 }
 
 local SkinState = {
@@ -1048,6 +1057,37 @@ for i, v in ipairs(topperChoices) do if v.id == "HolidayCrown" then SkinState.to
 ----------------------------------------------------------------------
 local OWN_CAR_FILE = "wolvot_own_car.json"
 local savedOwnCar = nil
+
+-- The game keeps the player's REAL equipped car in a profile table that also
+-- holds Presets/Looks. The renderer/replica loadouts get overwritten by any
+-- skin we apply, so never use them as the source of the saved car.
+local function realProfileLoadout2D()
+    if type(getgc) ~= "function" then return nil end
+    local profile
+    for _, v in ipairs(getgc(true)) do
+        if type(v) == "table" and type(v.Body) == "string"
+            and type(v.Presets) == "table" and type(v.Wrap) == "string" then
+            profile = v
+            break
+        end
+    end
+    if not profile then return nil end
+    return {
+        Body = profile.Body,
+        Accent = profile.Accent,
+        Wrap = profile.Wrap,
+        Wheels = profile.Wheels,
+        Boost = profile.Boost,
+        Trail = profile.Trail,
+        Topper = profile.Topper,
+        Antenna = profile.Antenna,
+        Goal = profile.Goal,
+        Avatar = profile.Avatar,
+        Banner = profile.Banner,
+        Level = profile.Level,
+        UserId = LP.UserId,
+    }
+end
 
 local function ownCarHttp()
     return game:GetService("HttpService")
@@ -1134,10 +1174,27 @@ end
 loadOwnCarState()
 
 env.Wolvot2DSaveMyCar = function()
-    local src = env._WolvotOrigMatchLoadout or savedOwnCar
+    local src = realProfileLoadout2D() or env._WolvotOrigMatchLoadout or savedOwnCar
     return saveOwnCar(src)
 end
 env.Wolvot2DOwnCar = function() return savedOwnCar end
+
+-- Always refresh the saved car from the game's real profile on startup. This
+-- also repairs saves made by older builds that grabbed an overwritten loadout.
+task.spawn(function()
+    task.wait(1.5)
+    if not alive then return end
+    local genuine = realProfileLoadout2D()
+    if type(genuine) == "table" and type(genuine.Body) == "string" and genuine.Body ~= "" then
+        -- The player's own car is the default: always load it on startup.
+        SkinState.enabled = true
+        SkinState.useOwnCar = true
+        SkinState.presetIdx = 2
+        saveOwnCar(genuine)
+        if type(env.Wolvot2DRefreshSkinUI) == "function" then pcall(env.Wolvot2DRefreshSkinUI) end
+        if type(applyLiveSkinNow) == "function" then applyLiveSkinNow() end
+    end
+end)
 
 local function getCustomSkinTable(baseLoadout)
     -- Replay the player's real car untouched when the own-car preset is active.
@@ -1253,6 +1310,7 @@ local function refreshAllSkinUI()
         skinOpenBtn.BackgroundColor3 = Color3.fromRGB(38, 34, 28)
     end
 end
+env.Wolvot2DRefreshSkinUI = refreshAllSkinUI
 
 local function loadPresetIndex(idx)
     SkinState.presetIdx = idx
@@ -1265,6 +1323,8 @@ local function loadPresetIndex(idx)
         if type(savedOwnCar) ~= "table" then
             maybeCaptureOwnCar(env._WolvotOrigMatchLoadout)
         end
+        -- Always show the saved car's items, not the previous preset's leftovers.
+        if type(savedOwnCar) == "table" then syncSkinIndicesFromLoadout(savedOwnCar) end
     elseif p.enabled then
         for i, v in ipairs(bodyChoices) do if v.id == p.Body then SkinState.bodyIdx = i break end end
         for i, v in ipairs(paintChoices) do if v.id == p.Accent then SkinState.paintIdx = i break end end
@@ -1324,8 +1384,8 @@ makeSkinRow(10, "GOAL EXPLOSION", function() return goalChoices[SkinState.goalId
 makeSkinRow(11, "MY CAR", function()
     return type(savedOwnCar) == "table" and "SAVED - CLICK TO RECAPTURE" or "NONE - CLICK TO SAVE"
 end, function()
-    -- Save the genuine car the player built, then switch to the own-car preset.
-    if saveOwnCar(env._WolvotOrigMatchLoadout or savedOwnCar) then
+    -- Save the genuine car from the game's profile, then switch to own-car preset.
+    if saveOwnCar(realProfileLoadout2D() or env._WolvotOrigMatchLoadout or savedOwnCar) then
         loadPresetIndex(2)
     end
 end)
