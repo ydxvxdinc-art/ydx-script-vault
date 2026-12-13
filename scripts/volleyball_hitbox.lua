@@ -1195,15 +1195,15 @@ if SpecialControllerMod and type(OrigHooks.SpecialDebounceSprings) == "function"
     end
 end
 
-table.insert(Connections, RunService.RenderStepped:Connect(function()
-    if Config.InfTSHBarEnabled then
-        forceMaxTSHChargeState()
-    end
-    if Config.InfRoninKatanaEnabled then
-        forceMaxRoninKatanaState()
-    end
-end))
+-- PERF: These force functions do 3 pcalls + 2 thread-identity swaps each.
+-- Running them on BOTH RenderStepped and Heartbeat (2x per frame) destroyed
+-- the real FPS. A single throttled loop at ~12Hz is plenty to keep the bar
+-- full; the hooks above already cover the exact-moment cases.
+local lastChargeForceAt = 0
 table.insert(Connections, RunService.Heartbeat:Connect(function()
+    local now = os.clock()
+    if now - lastChargeForceAt < 0.08 then return end
+    lastChargeForceAt = now
     if Config.InfTSHBarEnabled then
         forceMaxTSHChargeState()
     end
@@ -4758,23 +4758,29 @@ end))
 isInitializingUI = false
 flushCachedHitbox()
 
--- Keep the expander sphere, ball trajectory prediction, player head aim lines, and visual profile spoofs updated every frame
+-- PERF: the expander sphere must follow the ball every frame, but the 32-step
+-- trajectory solve + head-aim line rebuild are expensive. Throttle those to
+-- ~30Hz so the real FPS stays high while the visuals still look smooth.
 local lastVisualSpoofTick = 0
+local lastPredTick = 0
+local lastAimTick = 0
 table.insert(Connections, RunService.RenderStepped:Connect(function()
     for ball, part in pairs(BallExpanderParts) do
         if ball and ball.Parent and part and part.Parent then
             updateBallExpanderPart(ball, part)
         end
     end
-    if Config.BallPredictionEnabled then
+    local now = os.clock()
+    if Config.BallPredictionEnabled and (now - lastPredTick) > 0.033 then
+        lastPredTick = now
         updateBallPredictionVisual()
     end
-    if Config.HeadLookDirectionEnabled then
+    if Config.HeadLookDirectionEnabled and (now - lastAimTick) > 0.05 then
+        lastAimTick = now
         updatePlayerHeadAimLines()
     end
 
     if hasActiveVisualPeers or Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
-        local now = os.clock()
         if (now - lastVisualSpoofTick) > 0.25 then
             lastVisualSpoofTick = now
             applyVisualProfileSpoof(false)
