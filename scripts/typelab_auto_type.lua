@@ -55,6 +55,54 @@ end
 
 -- Returns the next character to type for the current word.
 local lastWord = nil
+-- TypeLab has an in-game "focus" setting. When it is off, keystrokes go to
+-- chat instead of the test, so the Input TextBox silently ignores them.
+local function ensureGameFocus()
+    local g = getGui()
+    if not g then return false end
+    local focusOff = false
+    for _, o in ipairs(g:GetDescendants()) do
+        if o:IsA("TextLabel") or o:IsA("TextButton") then
+            local t = tostring(o.Text or "")
+            if string.find(t:lower(), "focus: off") then focusOff = true end
+        end
+    end
+    if not focusOff then return true end
+    for _, o in ipairs(g:GetDescendants()) do
+        if o:IsA("TextButton") then
+            local t = tostring(o.Text or ""):lower()
+            if string.find(t, "click here") or string.find(t, "press any key") or string.find(t, "focus") then
+                pcall(function() o.MouseButton1Click:Fire() end)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- When the test is idle ("ready"/"ended"), press the UI button that starts a
+-- new test so the auto type can keep running continuously.
+local lastStartAt = 0
+local function ensureTestRunning()
+    local st = getRunState()
+    if not st then return end
+    if st.state == "running" then return end
+    local now = os.clock()
+    if now - lastStartAt < 1.5 then return end
+    lastStartAt = now
+    local g = getGui()
+    if not g then return end
+    for _, o in ipairs(g:GetDescendants()) do
+        if o:IsA("TextButton") and o.Visible then
+            local t = tostring(o.Text or ""):lower()
+            if string.find(t, "next test") or string.find(t, "repeat test") or t == "test" then
+                pcall(function() o.MouseButton1Click:Fire() end)
+                return
+            end
+        end
+    end
+end
+
 local function nextChar()
     local st = getRunState()
     if not st or st.state ~= "running" then return nil end
@@ -173,15 +221,17 @@ end))
 ----------------------------------------------------------------------
 -- Main loop
 ----------------------------------------------------------------------
-local running = false
 local token = os.clock()
 _G.YDX_TYP_TOKEN = token
+local activation = 0
 
 local function autoLoop()
-    if running then return end
-    running = true
+    -- Each activation gets its own token; older loops stop automatically.
+    activation += 1
+    local myActivation = activation
     task.spawn(function()
-        while Settings.Enabled and _G.YDX_TYP_TOKEN == token do
+        while Settings.Enabled and _G.YDX_TYP_TOKEN == token and activation == myActivation do
+            ensureGameFocus()
             local input = getInput()
             if input then
                 if not input:IsFocused() then
@@ -215,7 +265,6 @@ local function autoLoop()
                 task.wait(0.1)
             end
         end
-        running = false
     end)
 end
 
