@@ -183,14 +183,33 @@ local function autoLoop()
     task.spawn(function()
         while Settings.Enabled and _G.YDX_TYP_TOKEN == token do
             local input = getInput()
-            if input and input:IsFocused() then
-                local ch = nextChar()
-                if ch then
-                    pcall(function() input.Text = ch end)
-                    statusLbl.Text = string.format("typing '%s' | %d-%d WPM", ch == " " and "SPACE" or ch, Settings.MinWPM, Settings.MaxWPM)
-                    task.wait(keyDelay(ch))
+            if input then
+                if not input:IsFocused() then
+                    -- The game ignores typed characters while focus is off.
+                    pcall(function() input:CaptureFocus() end)
+                    task.wait(0.05)
+                end
+                if input:IsFocused() then
+                    local ch = nextChar()
+                    if ch then
+                        pcall(function() input.Text = ch end)
+                        statusLbl.Text = string.format("typing '%s' | %d-%d WPM", ch == " " and "SPACE" or ch, Settings.MinWPM, Settings.MaxWPM)
+                        task.wait(keyDelay(ch))
+                    else
+                        task.wait(0.15)
+                    end
                 else
-                    task.wait(0.15)
+                    -- Some modes need the "click here to focus" button fired.
+                    local g = getGui()
+                    if g then
+                        for _, o in ipairs(g:GetDescendants()) do
+                            if o:IsA("TextButton") and string.find(tostring(o.Text or ""), "focus") then
+                                pcall(function() o.MouseButton1Click:Fire() end)
+                                break
+                            end
+                        end
+                    end
+                    task.wait(0.1)
                 end
             else
                 task.wait(0.1)
