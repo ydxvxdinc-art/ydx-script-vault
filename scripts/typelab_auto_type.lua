@@ -1,10 +1,9 @@
 -- ============================================================================
 -- TypeLab / typeflo - Auto Type with adjustable WPM + natural human rhythm
 -- ============================================================================
--- Types the exact `target` word from the game's live state, one character at
--- a time, into the focused Input TextBox. Uses the real word (including any
--- punctuation) and sends a space to commit each word. WPM range is editable
--- and every keystroke gets jitter + occasional natural pauses.
+-- Types each word from the game's live state into the focused Input TextBox,
+-- character by character, then sends a space to commit it. WPM is adjustable
+-- and every key has jitter/pauses so it reads like a fast human typist.
 -- ============================================================================
 
 local Players = game:GetService("Players")
@@ -27,7 +26,7 @@ local function getInput()
     return root and root:FindFirstChild("Input")
 end
 
--- Locate the live state table: function with constants savedWords/cur/typed.
+-- Live state: function with constants savedWords/cur/typed, first upvalue = state.
 local function getRunState()
     if type(getgc) ~= "function" then return nil end
     for _, f in ipairs(getgc(true)) do
@@ -53,40 +52,28 @@ local function getRunState()
     return nil
 end
 
--- Returns the next character to type for the current word.
-local lastWord = nil
--- TypeLab has an in-game "focus" setting. When it is off, keystrokes go to
--- chat instead of the test, so the Input TextBox silently ignores them.
+-- Focus handling: if the game's focus setting is off, keystrokes go to chat.
 local function ensureGameFocus()
     local g = getGui()
-    if not g then return false end
-    local focusOff = false
+    if not g then return end
     for _, o in ipairs(g:GetDescendants()) do
-        if o:IsA("TextLabel") or o:IsA("TextButton") then
-            local t = tostring(o.Text or "")
-            if string.find(t:lower(), "focus: off") then focusOff = true end
-        end
-    end
-    if not focusOff then return true end
-    for _, o in ipairs(g:GetDescendants()) do
-        if o:IsA("TextButton") then
-            local t = tostring(o.Text or ""):lower()
-            if string.find(t, "click here") or string.find(t, "press any key") or string.find(t, "focus") then
-                pcall(function() o.MouseButton1Click:Fire() end)
-                return true
+        if o:IsA("TextLabel") and string.find(tostring(o.Text or ""):lower(), "focus: off") then
+            for _, b in ipairs(g:GetDescendants()) do
+                if b:IsA("TextButton") and string.find(tostring(b.Text or ""):lower(), "focus") then
+                    pcall(function() b.MouseButton1Click:Fire() end)
+                    break
+                end
             end
+            break
         end
     end
-    return false
 end
 
--- When the test is idle ("ready"/"ended"), press the UI button that starts a
--- new test so the auto type can keep running continuously.
+-- Start a test if the game is idle.
 local lastStartAt = 0
 local function ensureTestRunning()
     local st = getRunState()
-    if not st then return end
-    if st.state == "running" then return end
+    if not st or st.state == "running" then return end
     local now = os.clock()
     if now - lastStartAt < 1.5 then return end
     lastStartAt = now
@@ -103,40 +90,15 @@ local function ensureTestRunning()
     end
 end
 
-local function nextChar()
-    local st = getRunState()
-    if not st or st.state ~= "running" then return nil end
-    local w = st.words[st.cur]
-    if type(w) ~= "table" then return nil end
-    local target = tostring(w.target or "")
-    if target == "" then return nil end
-
-    -- New word: reset the retry counter.
-    if lastWord ~= st.cur then
-        lastWord = st.cur
-    end
-
-    -- Comparison must be exact: if typed has drifted (e.g. "considercccc"),
-    -- typing more letters never fixes it. Send space to move on instead.
-    local typed = tostring(w.typed or "")
-    if typed == target then return " " end
-    if (#typed > #target) or (typed:sub(1, #target) ~= target) then
-        return " " -- drifted: skip this word, space advances to the next
-    end
-    return target:sub(#typed + 1, #typed + 1)
-end
-
 ----------------------------------------------------------------------
--- Human-like timing
+-- Timing
 ----------------------------------------------------------------------
-local function wpmDelay()
-    local wpm = Settings.MinWPM + math.random() * math.max(0, Settings.MaxWPM - Settings.MinWPM)
-    return 60 / (math.max(20, wpm) * 5)
-end
 local function keyDelay(ch)
-    local d = wpmDelay() * (0.62 + math.random() * 0.76)
-    if ch == " " then d = d * 1.35 end
-    if math.random() < 0.02 then d = d * (2.2 + math.random() * 2) end
+    local wpm = Settings.MinWPM + math.random() * math.max(0, Settings.MaxWPM - Settings.MinWPM)
+    local d = 60 / (math.max(20, wpm) * 5)
+    d = d * (0.65 + math.random() * 0.7)
+    if ch == " " then d = d * 1.3 end
+    if math.random() < 0.02 then d = d * (2 + math.random() * 2) end
     return math.max(0.02, d)
 end
 
@@ -152,15 +114,10 @@ sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 sg.Parent = LocalPlayer.PlayerGui
 
 local panel = Instance.new("Frame")
-panel.Name = "Panel"
-panel.Size = UDim2.new(0, 250, 0, 132)
+panel.Name = "Panel"; panel.Size = UDim2.new(0, 250, 0, 132)
 panel.Position = UDim2.new(0, 18, 1, -160)
-panel.BackgroundColor3 = Color3.fromRGB(16, 17, 23)
-panel.BackgroundTransparency = 0.04
-panel.BorderSizePixel = 0
-panel.Active = true
-panel.ZIndex = 10
-panel.Parent = sg
+panel.BackgroundColor3 = Color3.fromRGB(16, 17, 23); panel.BackgroundTransparency = 0.04
+panel.BorderSizePixel = 0; panel.Active = true; panel.ZIndex = 10; panel.Parent = sg
 local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 12); corner.Parent = panel
 local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(80, 255, 150); stroke.Thickness = 1.5; stroke.Parent = panel
 
@@ -226,40 +183,35 @@ _G.YDX_TYP_TOKEN = token
 local activation = 0
 
 local function autoLoop()
-    -- Each activation gets its own token; older loops stop automatically.
     activation += 1
     local myActivation = activation
     task.spawn(function()
         while Settings.Enabled and _G.YDX_TYP_TOKEN == token and activation == myActivation do
+            ensureTestRunning()
             ensureGameFocus()
             local input = getInput()
             if input then
-                if not input:IsFocused() then
-                    -- The game ignores typed characters while focus is off.
-                    pcall(function() input:CaptureFocus() end)
-                    task.wait(0.05)
-                end
-                if input:IsFocused() then
-                    local ch = nextChar()
-                    if ch then
-                        pcall(function() input.Text = ch end)
-                        statusLbl.Text = string.format("typing '%s' | %d-%d WPM", ch == " " and "SPACE" or ch, Settings.MinWPM, Settings.MaxWPM)
-                        task.wait(keyDelay(ch))
+                if not input:IsFocused() then pcall(function() input:CaptureFocus() end) end
+                local st = getRunState()
+                if st and st.state == "running" and input:IsFocused() then
+                    local w = st.words[st.cur]
+                    local target = type(w) == "table" and tostring(w.target or "") or ""
+                    if target ~= "" then
+                        -- Type the whole word, one character per tick.
+                        for i = 1, #target do
+                            if not Settings.Enabled or activation ~= myActivation then break end
+                            pcall(function() input.Text = target:sub(i, i) end)
+                            statusLbl.Text = string.format("typing %d/%d | %d-%d WPM", i, #target, Settings.MinWPM, Settings.MaxWPM)
+                            task.wait(keyDelay(target:sub(i, i)))
+                        end
+                        -- Commit the word with a space.
+                        pcall(function() input.Text = " " end)
+                        task.wait(keyDelay(" "))
                     else
                         task.wait(0.15)
                     end
                 else
-                    -- Some modes need the "click here to focus" button fired.
-                    local g = getGui()
-                    if g then
-                        for _, o in ipairs(g:GetDescendants()) do
-                            if o:IsA("TextButton") and string.find(tostring(o.Text or ""), "focus") then
-                                pcall(function() o.MouseButton1Click:Fire() end)
-                                break
-                            end
-                        end
-                    end
-                    task.wait(0.1)
+                    task.wait(0.15)
                 end
             else
                 task.wait(0.1)
@@ -270,13 +222,14 @@ end
 
 track(toggle.MouseButton1Click:Connect(function()
     Settings.Enabled = not Settings.Enabled
-    lastWord = nil
+    activation += 1
     refreshUI()
     if Settings.Enabled then autoLoop() end
 end))
 
 _G.YDX_TYP_AUTOTYPE_CLEANUP = function()
     Settings.Enabled = false
+    activation += 1
     _G.YDX_TYP_TOKEN = nil
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     table.clear(Connections)
