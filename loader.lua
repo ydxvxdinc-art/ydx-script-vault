@@ -32,6 +32,8 @@ local SCRIPTS_BY_ID = {
     ["fearless-contract-unlock"] = "scripts/fearless_contract_unlock_all.lua",
     ["luta-asas-unlock"]         = "scripts/luta_asas_unlock_all.lua",
     ["keis-monkey-stamina"]      = "scripts/keis_monkey_infinite_stamina.lua",
+    ["ragdoll-infinite-stamina"] = "scripts/ragdoll_infinite_stamina.lua",
+    ["typelab-auto-type"]        = "scripts/typelab_auto_type.lua",
     ["bmx-life-unlock"]          = "scripts/bmx_life_unlock_all.lua",
     ["roll-username-4x"]         = "scripts/roll_username_4x.lua",
     ["basketball-duels-unlock"]  = "scripts/basketball_duels_unlock_auto_green.lua",
@@ -173,6 +175,9 @@ local PLACE_TO_SCRIPT = {
 
     -- Basketball Duels
     [134954408729617] = "basketball-duels-unlock",  -- Basketball Duels
+
+    -- Ragdoll Fight (PredictedRagdollStorage)
+    [84192882401159] = "ragdoll-infinite-stamina",  -- Ragdoll Fight
 }
 
 -- Universe GameId fallback (detects any future sub-place created inside the same game universe!)
@@ -183,6 +188,8 @@ local GAME_TO_SCRIPT = {
     [10770924827] = "wolvot-2d",                -- Car Soccer / Sideswipe Universe
     [10773109486] = "primedash-unlock",         -- Prime Dash Universe
     [10770779724] = "boxing-unlock",            -- Ragdoll Boxing 3D Universe
+    [10770911355] = "ragdoll-infinite-stamina", -- Ragdoll Fight Universe
+    [10768827180] = "typelab-auto-type",        -- TypeLab Universe
     [10764627709] = "hussvalley-unlock",        -- Huss Valley Universe
     [6931042565]  = "volleyball-unlock",        -- Volleyball Legends Universe
     [10771094670] = "sidespin-unlock",          -- Sidespin 8 Ball Pool & Sinuca Universe

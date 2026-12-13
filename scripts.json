@@ -446,6 +446,46 @@
     ]
   },
   {
+    "id": "ragdoll-infinite-stamina",
+    "title": "Ragdoll Fight - Infinite Stamina + No Cooldown + Rapid Punch",
+    "game": "Ragdoll Fight",
+    "gameUrl": "https://www.roblox.com/games/84192882401159/Ragdoll-Fight",
+    "placeIds": [84192882401159],
+    "universeId": 10770911355,
+    "category": "INFINITE STAMINA + NO COOLDOWN",
+    "file": "scripts/ragdoll_infinite_stamina.lua",
+    "badge": "INF STAMINA",
+    "accent": "#22c55e",
+    "updated": "2026-12-13",
+    "description": "Stamina infinita (travada em 100/100 com dreno desativado e perks x2Stamina/FasterSkills liberadas), cooldowns zerados de Slam, Shove e Takedown/Heavy, e AttackSpeed acelerado para rapid punch/slugada rpida.",
+    "features": [
+      "Infinite Stamina (100/100, sem dreno)",
+      "No Cooldown: Slam / Shove / Takedown",
+      "Rapid Punch (AttackSpeed 40)",
+      "x2Stamina + FasterSkills liberados"
+    ]
+  },
+  {
+    "id": "typelab-auto-type",
+    "title": "TypeLab (typeflo) - Auto Type com WPM Ajustvel",
+    "game": "TypeLab",
+    "gameUrl": "https://www.roblox.com/games/89186179636859/TypeLab",
+    "placeIds": [89186179636859],
+    "universeId": 10768827180,
+    "category": "AUTO TYPE + WPM",
+    "file": "scripts/typelab_auto_type.lua",
+    "badge": "AUTO TYPE",
+    "accent": "#22c55e",
+    "updated": "2026-12-13",
+    "description": "Auto type humano para TypeLab: escolha a faixa de WPM (ex.: 100-150), ritmo nunca fixo com jitter por tecla, pausa natural em espaços e vrgulas, e digita a palavra correta do estado real do jogo incluindo pontuao e espao de confirmao.",
+    "features": [
+      "WPM ajustvel (faixa ex.: 100-150)",
+      "Ritmo humano com jitter e pausas",
+      "Digita palavra real do estado (com pontuao)",
+      "Espao automtico ao completar palavra"
+    ]
+  },
+  {
     "id": "volleyball-skip-spin",
     "title": "Volleyball Legends - Free Skip Spin + Auto Spin TSH",
     "game": "Volleyball Legends",
