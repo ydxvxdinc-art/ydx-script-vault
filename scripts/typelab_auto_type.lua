@@ -105,52 +105,104 @@ end
 ----------------------------------------------------------------------
 -- GUI
 ----------------------------------------------------------------------
+-- Remove the old/orphaned panel if a previous run left one behind.
+pcall(function()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if pg then
+        for _, old in ipairs(pg:GetChildren()) do
+            if old:IsA("ScreenGui") and old.Name == "YDX_TypeLab_AutoType" then old:Destroy() end
+        end
+    end
+end)
+
 local sg = Instance.new("ScreenGui")
 sg.Name = "YDX_TypeLab_AutoType"
 sg.ResetOnSpawn = false
 sg.IgnoreGuiInset = true
-sg.DisplayOrder = 999999
+sg.DisplayOrder = 2147483647
 sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 sg.Parent = LocalPlayer.PlayerGui
 
 local panel = Instance.new("Frame")
-panel.Name = "Panel"; panel.Size = UDim2.new(0, 250, 0, 132)
-panel.Position = UDim2.new(0, 18, 1, -160)
-panel.BackgroundColor3 = Color3.fromRGB(16, 17, 23); panel.BackgroundTransparency = 0.04
+panel.Name = "Panel"; panel.Size = UDim2.new(0, 268, 0, 158)
+panel.Position = UDim2.new(0, 18, 0.18, 0)
+panel.BackgroundColor3 = Color3.fromRGB(14, 15, 22); panel.BackgroundTransparency = 0.03
 panel.BorderSizePixel = 0; panel.Active = true; panel.ZIndex = 10; panel.Parent = sg
 local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 12); corner.Parent = panel
 local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(80, 255, 150); stroke.Thickness = 1.5; stroke.Parent = panel
 
+-- Draggable header (use this to move the whole panel).
+local header = Instance.new("TextButton")
+header.Name = "DragHandle"; header.Size = UDim2.new(1, 0, 0, 32)
+header.Position = UDim2.new(0, 0, 0, 0)
+header.BackgroundColor3 = Color3.fromRGB(24, 28, 40); header.BackgroundTransparency = 0.1
+header.BorderSizePixel = 0; header.Text = ""; header.ZIndex = 12; header.Parent = panel
+local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(0, 12); hc.Parent = header
+
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -24, 0, 24); title.Position = UDim2.new(0, 12, 0, 8)
-title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold; title.TextSize = 14
-title.TextXAlignment = Enum.TextXAlignment.Left; title.ZIndex = 11; title.Parent = panel
+title.Size = UDim2.new(1, -44, 0, 32); title.Position = UDim2.new(0, 12, 0, 0)
+title.BackgroundTransparency = 1; title.Font = Enum.Font.GothamBold; title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left; title.ZIndex = 13; title.Parent = header
+
+local dragHint = Instance.new("TextLabel")
+dragHint.Size = UDim2.new(0, 30, 0, 32); dragHint.Position = UDim2.new(1, -34, 0, 0)
+dragHint.BackgroundTransparency = 1; dragHint.Font = Enum.Font.GothamBold; dragHint.TextSize = 13
+dragHint.Text = "::: "; dragHint.TextColor3 = Color3.fromRGB(150, 156, 170)
+dragHint.ZIndex = 13; dragHint.Parent = header
+
+local minLabel = Instance.new("TextLabel")
+minLabel.Size = UDim2.new(0, 92, 0, 16); minLabel.Position = UDim2.new(0, 12, 0, 38)
+minLabel.BackgroundTransparency = 1; minLabel.Font = Enum.Font.GothamMedium; minLabel.TextSize = 10
+minLabel.Text = "MIN WPM"; minLabel.TextColor3 = Color3.fromRGB(160, 166, 180)
+minLabel.ZIndex = 12; minLabel.Parent = panel
+
+local maxLabel = Instance.new("TextLabel")
+maxLabel.Size = UDim2.new(0, 92, 0, 16); maxLabel.Position = UDim2.new(0, 150, 0, 38)
+maxLabel.BackgroundTransparency = 1; maxLabel.Font = Enum.Font.GothamMedium; maxLabel.TextSize = 10
+maxLabel.Text = "MAX WPM"; maxLabel.TextColor3 = Color3.fromRGB(160, 166, 180)
+maxLabel.ZIndex = 12; maxLabel.Parent = panel
 
 local minBox = Instance.new("TextBox")
-minBox.Size = UDim2.new(0, 92, 0, 30); minBox.Position = UDim2.new(0, 12, 0, 40)
-minBox.BackgroundColor3 = Color3.fromRGB(28, 30, 40); minBox.BorderSizePixel = 0
-minBox.Font = Enum.Font.GothamMedium; minBox.TextSize = 14; minBox.Text = "100"
-minBox.TextColor3 = Color3.fromRGB(245, 247, 252); minBox.ZIndex = 11; minBox.Parent = panel
+minBox.Size = UDim2.new(0, 110, 0, 30); minBox.Position = UDim2.new(0, 12, 0, 56)
+minBox.BackgroundColor3 = Color3.fromRGB(30, 34, 46); minBox.BorderSizePixel = 0
+minBox.Font = Enum.Font.GothamBold; minBox.TextSize = 16; minBox.Text = "100"
+minBox.TextColor3 = Color3.fromRGB(245, 247, 252); minBox.ZIndex = 12; minBox.Parent = panel
+minBox.ClearTextOnFocus = false
 local c1 = Instance.new("UICorner"); c1.CornerRadius = UDim.new(0, 8); c1.Parent = minBox
 
 local maxBox = Instance.new("TextBox")
-maxBox.Size = UDim2.new(0, 92, 0, 30); maxBox.Position = UDim2.new(0, 116, 0, 40)
-maxBox.BackgroundColor3 = Color3.fromRGB(28, 30, 40); maxBox.BorderSizePixel = 0
-maxBox.Font = Enum.Font.GothamMedium; maxBox.TextSize = 14; maxBox.Text = "150"
-maxBox.TextColor3 = Color3.fromRGB(245, 247, 252); maxBox.ZIndex = 11; maxBox.Parent = panel
+maxBox.Size = UDim2.new(0, 110, 0, 30); maxBox.Position = UDim2.new(0, 146, 0, 56)
+maxBox.BackgroundColor3 = Color3.fromRGB(30, 34, 46); maxBox.BorderSizePixel = 0
+maxBox.Font = Enum.Font.GothamBold; maxBox.TextSize = 16; maxBox.Text = "150"
+maxBox.TextColor3 = Color3.fromRGB(245, 247, 252); maxBox.ZIndex = 12; maxBox.Parent = panel
+maxBox.ClearTextOnFocus = false
 local c2 = Instance.new("UICorner"); c2.CornerRadius = UDim.new(0, 8); c2.Parent = maxBox
 
+local applyBtn = Instance.new("TextButton")
+applyBtn.Name = "ApplyBtn"; applyBtn.Size = UDim2.new(1, -24, 0, 26)
+applyBtn.Position = UDim2.new(0, 12, 0, 92)
+applyBtn.BackgroundColor3 = Color3.fromRGB(70, 52, 22); applyBtn.BorderSizePixel = 0
+applyBtn.Font = Enum.Font.GothamBold; applyBtn.TextSize = 12; applyBtn.Text = "APPLY WPM"
+applyBtn.TextColor3 = Color3.fromRGB(255, 225, 130); applyBtn.ZIndex = 12; applyBtn.Parent = panel
+local cA = Instance.new("UICorner"); cA.CornerRadius = UDim.new(0, 7); cA.Parent = applyBtn
+
 local statusLbl = Instance.new("TextLabel")
-statusLbl.Size = UDim2.new(1, -24, 0, 20); statusLbl.Position = UDim2.new(0, 12, 0, 76)
-statusLbl.BackgroundTransparency = 1; statusLbl.Font = Enum.Font.GothamMedium; statusLbl.TextSize = 11
-statusLbl.TextColor3 = Color3.fromRGB(160, 166, 180); statusLbl.ZIndex = 11; statusLbl.Parent = panel
+statusLbl.Size = UDim2.new(1, -24, 0, 16); statusLbl.Position = UDim2.new(0, 12, 0, 120)
+statusLbl.BackgroundTransparency = 1; statusLbl.Font = Enum.Font.GothamMedium; statusLbl.TextSize = 10
+statusLbl.TextColor3 = Color3.fromRGB(160, 166, 180); statusLbl.ZIndex = 12; statusLbl.Parent = panel
 
 local toggle = Instance.new("TextButton")
-toggle.Size = UDim2.new(1, -24, 0, 28); toggle.Position = UDim2.new(0, 12, 0, 98)
+toggle.Name = "ToggleBtn"; toggle.Size = UDim2.new(1, -24, 0, 30)
+toggle.Position = UDim2.new(0, 12, 0, 138)
 toggle.BackgroundColor3 = Color3.fromRGB(40, 44, 58); toggle.BorderSizePixel = 0
 toggle.Font = Enum.Font.GothamBold; toggle.TextSize = 13; toggle.Text = "AUTO TYPE: OFF"
-toggle.TextColor3 = Color3.fromRGB(245, 247, 252); toggle.ZIndex = 11; toggle.Parent = panel
+toggle.TextColor3 = Color3.fromRGB(245, 247, 252); toggle.ZIndex = 12; toggle.Parent = panel
 local c3 = Instance.new("UICorner"); c3.CornerRadius = UDim.new(0, 8); c3.Parent = toggle
+
+-- Make sure every control can receive clicks.
+for _, el in ipairs({ panel, header, minBox, maxBox, applyBtn, toggle }) do
+    pcall(function() el.Active = true; el.Selectable = true; el.Interactable = true end)
+end
 
 local function refreshUI()
     title.Text = string.format("AUTO TYPE | %d-%d WPM", Settings.MinWPM, Settings.MaxWPM)
@@ -160,19 +212,46 @@ local function refreshUI()
 end
 refreshUI()
 
-local function parseWPM(box, fallback)
-    local n = tonumber((box.Text or ""):match("%d+"))
-    return n and math.clamp(math.floor(n), 20, 300) or fallback
+local function applyWPM()
+    local lo = tonumber((minBox.Text or ""):match("%d+"))
+    local hi = tonumber((maxBox.Text or ""):match("%d+"))
+    lo = lo and math.clamp(math.floor(lo), 20, 300) or Settings.MinWPM
+    hi = hi and math.clamp(math.floor(hi), 20, 300) or Settings.MaxWPM
+    if lo > hi then lo, hi = hi, lo end
+    Settings.MinWPM, Settings.MaxWPM = lo, hi
+    minBox.Text = tostring(lo); maxBox.Text = tostring(hi)
+    refreshUI()
 end
-track(minBox.FocusLost:Connect(function()
-    Settings.MinWPM = parseWPM(minBox, Settings.MinWPM)
-    if Settings.MinWPM > Settings.MaxWPM then Settings.MaxWPM = Settings.MinWPM end
-    minBox.Text = tostring(Settings.MinWPM); maxBox.Text = tostring(Settings.MaxWPM); refreshUI()
+track(applyBtn.MouseButton1Click:Connect(applyWPM))
+track(minBox.FocusLost:Connect(applyWPM))
+track(maxBox.FocusLost:Connect(applyWPM))
+
+-- Drag by the header using UserInputService (reliable, works on touch/mouse).
+local UIS = game:GetService("UserInputService")
+local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+track(header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = panel.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
 end))
-track(maxBox.FocusLost:Connect(function()
-    Settings.MaxWPM = parseWPM(maxBox, Settings.MaxWPM)
-    if Settings.MaxWPM < Settings.MinWPM then Settings.MinWPM = Settings.MaxWPM end
-    minBox.Text = tostring(Settings.MinWPM); maxBox.Text = tostring(Settings.MaxWPM); refreshUI()
+track(header.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end))
+track(UIS.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+            startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
 end))
 
 ----------------------------------------------------------------------
