@@ -1,24 +1,19 @@
 -- ============================================================================
--- TypeLab / typeflo - Auto Type with adjustable WPM + human-like rhythm
+-- TypeLab / typeflo - Auto Type with adjustable WPM + natural human rhythm
 -- ============================================================================
--- Writes one character at a time into the focused TextBox.Input so the game's
--- own input handler processes it (real keystrokes, real WPM/accuracy on server).
--- Timing is never constant: every key gets a natural jitter, spaces get a
--- slightly longer pause, and occasional "thinking" pauses are inserted.
+-- Types the exact `target` word from the game's live state, one character at
+-- a time, into the focused Input TextBox. Uses the real word (including any
+-- punctuation) and sends a space to commit each word. WPM range is editable
+-- and every keystroke gets jitter + occasional natural pauses.
 -- ============================================================================
 
 local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 if type(_G.YDX_TYP_AUTOTYPE_CLEANUP) == "function" then pcall(_G.YDX_TYP_AUTOTYPE_CLEANUP) end
 
-local Settings = {
-    Enabled = false,
-    MinWPM = 100,
-    MaxWPM = 150,
-}
-
+local Settings = { Enabled = false, MinWPM = 100, MaxWPM = 150 }
 local Connections = {}
 local function track(c) if c then table.insert(Connections, c) end return c end
 
@@ -26,15 +21,79 @@ local function getGui()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     return pg and pg:FindFirstChild("TypeLab")
 end
-
 local function getInput()
     local g = getGui()
     local root = g and g:FindFirstChild("Root")
     return root and root:FindFirstChild("Input")
 end
 
+-- Locate the live state table: function with constants savedWords/cur/typed.
+local function getRunState()
+    if type(getgc) ~= "function" then return nil end
+    for _, f in ipairs(getgc(true)) do
+        if type(f) == "function" then
+            local ok, cs = pcall(debug.getconstants, f)
+            if ok and type(cs) == "table" then
+                local sw, cu, ty = false, false, false
+                for _, x in ipairs(cs) do
+                    if x == "savedWords" then sw = true end
+                    if x == "cur" then cu = true end
+                    if x == "typed" then ty = true end
+                end
+                if sw and cu and ty then
+                    local oku, u = pcall(debug.getupvalues, f)
+                    if oku and type(u) == "table" and type(u[1]) == "table"
+                        and type(u[1].cur) == "number" and type(u[1].words) == "table" then
+                        return u[1]
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Returns the next character to type for the current word.
+local lastWord = nil
+local function nextChar()
+    local st = getRunState()
+    if not st or st.state ~= "running" then return nil end
+    local w = st.words[st.cur]
+    if type(w) ~= "table" then return nil end
+    local target = tostring(w.target or "")
+    if target == "" then return nil end
+
+    -- New word: reset the retry counter.
+    if lastWord ~= st.cur then
+        lastWord = st.cur
+    end
+
+    -- Comparison must be exact: if typed has drifted (e.g. "considercccc"),
+    -- typing more letters never fixes it. Send space to move on instead.
+    local typed = tostring(w.typed or "")
+    if typed == target then return " " end
+    if (#typed > #target) or (typed:sub(1, #target) ~= target) then
+        return " " -- drifted: skip this word, space advances to the next
+    end
+    return target:sub(#typed + 1, #typed + 1)
+end
+
 ----------------------------------------------------------------------
--- UI
+-- Human-like timing
+----------------------------------------------------------------------
+local function wpmDelay()
+    local wpm = Settings.MinWPM + math.random() * math.max(0, Settings.MaxWPM - Settings.MinWPM)
+    return 60 / (math.max(20, wpm) * 5)
+end
+local function keyDelay(ch)
+    local d = wpmDelay() * (0.62 + math.random() * 0.76)
+    if ch == " " then d = d * 1.35 end
+    if math.random() < 0.02 then d = d * (2.2 + math.random() * 2) end
+    return math.max(0.02, d)
+end
+
+----------------------------------------------------------------------
+-- GUI
 ----------------------------------------------------------------------
 local sg = Instance.new("ScreenGui")
 sg.Name = "YDX_TypeLab_AutoType"
@@ -89,7 +148,7 @@ toggle.TextColor3 = Color3.fromRGB(245, 247, 252); toggle.ZIndex = 11; toggle.Pa
 local c3 = Instance.new("UICorner"); c3.CornerRadius = UDim.new(0, 8); c3.Parent = toggle
 
 local function refreshUI()
-    title.Text = string.format("AUTO TYPE  |  %d-%d WPM", Settings.MinWPM, Settings.MaxWPM)
+    title.Text = string.format("AUTO TYPE | %d-%d WPM", Settings.MinWPM, Settings.MaxWPM)
     toggle.Text = Settings.Enabled and "AUTO TYPE: ON" or "AUTO TYPE: OFF"
     toggle.BackgroundColor3 = Settings.Enabled and Color3.fromRGB(30, 90, 55) or Color3.fromRGB(40, 44, 58)
     stroke.Color = Settings.Enabled and Color3.fromRGB(80, 255, 150) or Color3.fromRGB(48, 52, 68)
@@ -98,102 +157,26 @@ refreshUI()
 
 local function parseWPM(box, fallback)
     local n = tonumber((box.Text or ""):match("%d+"))
-    if not n then return fallback end
-    return math.clamp(math.floor(n), 20, 300)
+    return n and math.clamp(math.floor(n), 20, 300) or fallback
 end
-
 track(minBox.FocusLost:Connect(function()
     Settings.MinWPM = parseWPM(minBox, Settings.MinWPM)
     if Settings.MinWPM > Settings.MaxWPM then Settings.MaxWPM = Settings.MinWPM end
-    minBox.Text = tostring(Settings.MinWPM)
-    maxBox.Text = tostring(Settings.MaxWPM)
-    refreshUI()
+    minBox.Text = tostring(Settings.MinWPM); maxBox.Text = tostring(Settings.MaxWPM); refreshUI()
 end))
 track(maxBox.FocusLost:Connect(function()
     Settings.MaxWPM = parseWPM(maxBox, Settings.MaxWPM)
     if Settings.MaxWPM < Settings.MinWPM then Settings.MinWPM = Settings.MaxWPM end
-    minBox.Text = tostring(Settings.MinWPM)
-    maxBox.Text = tostring(Settings.MaxWPM)
-    refreshUI()
+    minBox.Text = tostring(Settings.MinWPM); maxBox.Text = tostring(Settings.MaxWPM); refreshUI()
 end))
-
-----------------------------------------------------------------------
--- Human-like timing
-----------------------------------------------------------------------
-local function wpmDelay()
-    local wpm = Settings.MinWPM + math.random() * (Settings.MaxWPM - Settings.MinWPM)
-    local base = 60 / (wpm * 5) -- seconds per character
-    return base
-end
-
-local function keyDelay(ch)
-    local d = wpmDelay()
-    d = d * (0.62 + math.random() * 0.76) -- jitter 62%-138%
-    if ch == " " then d = d * (1.25 + math.random() * 0.5) end
-    if math.random() < 0.02 then d = d * (2.2 + math.random() * 2.0) end -- thinking pause
-    return math.max(0.02, d)
-end
-
-local function stripTags(s)
-    s = tostring(s or "")
-    s = s:gsub("<[^>]->", "")
-    s = s:gsub("&nbsp;", " ")
-    return s
-end
-
--- Find the real run state: the function whose constants contain savedWords,
--- cur and typed, and whose first upvalue is the live state table.
-local function getRunState()
-    if type(getgc) ~= "function" then return nil end
-    for _, f in ipairs(getgc(true)) do
-        if type(f) == "function" then
-            local ok, cs = pcall(debug.getconstants, f)
-            if ok and type(cs) == "table" then
-                local sw, cu, ty = false, false, false
-                for _, x in ipairs(cs) do
-                    if x == "savedWords" then sw = true end
-                    if x == "cur" then cu = true end
-                    if x == "typed" then ty = true end
-                end
-                if sw and cu and ty then
-                    local oku, u = pcall(debug.getupvalues, f)
-                    if oku and type(u) == "table" and type(u[1]) == "table"
-                        and type(u[1].cur) == "number" and type(u[1].words) == "table" then
-                        return u[1]
-                    end
-                end
-            end
-        end
-    end
-    return nil
-end
-
-local function nextChars()
-    local st = getRunState()
-    if not st or st.state ~= "running" then return nil end
-    local w = st.words[st.cur]
-    if type(w) ~= "table" then return nil end
-    local target = tostring(w.target or "")
-    local typed = tostring(w.typed or "")
-    if target == "" then return nil end
-    -- If typed already matches target, send space to confirm the word.
-    if typed == target then return " " end
-    -- Otherwise send the remaining characters of the correct target.
-    local start = 1
-    if typed:sub(1, #target) == target then
-        start = #target + 1
-    else
-        -- typed drifted (e.g. "withoutwwww"): restart from the beginning.
-        start = 1
-    end
-    if start > #target then return " " end
-    return target:sub(start)
-end
 
 ----------------------------------------------------------------------
 -- Main loop
 ----------------------------------------------------------------------
 local running = false
+local token = os.clock()
+_G.YDX_TYP_TOKEN = token
+
 local function autoLoop()
     if running then return end
     running = true
@@ -201,17 +184,13 @@ local function autoLoop()
         while Settings.Enabled and _G.YDX_TYP_TOKEN == token do
             local input = getInput()
             if input and input:IsFocused() then
-                local text = nextChars() or ""
-                if text ~= "" then
-                    for i = 1, #text do
-                        if not Settings.Enabled then break end
-                        local ch = text:sub(i, i)
-                        input.Text = ch
-                        statusLbl.Text = string.format("typing... %d chars left", #text - i)
-                        task.wait(keyDelay(ch))
-                    end
+                local ch = nextChar()
+                if ch then
+                    pcall(function() input.Text = ch end)
+                    statusLbl.Text = string.format("typing '%s' | %d-%d WPM", ch == " " and "SPACE" or ch, Settings.MinWPM, Settings.MaxWPM)
+                    task.wait(keyDelay(ch))
                 else
-                    task.wait(0.2)
+                    task.wait(0.15)
                 end
             else
                 task.wait(0.1)
@@ -221,11 +200,9 @@ local function autoLoop()
     end)
 end
 
-local token = os.clock()
-_G.YDX_TYP_TOKEN = token
-
 track(toggle.MouseButton1Click:Connect(function()
     Settings.Enabled = not Settings.Enabled
+    lastWord = nil
     refreshUI()
     if Settings.Enabled then autoLoop() end
 end))
