@@ -560,6 +560,36 @@
     ]
   },
   {
+    "id": "fearless-bypass",
+    "title": "Fearless Contract - Bypass (renamed identifiers)",
+    "game": "Fearless Contract",
+    "gameUrl": "https://www.roblox.com/games/126053292546368/Fearless-Contract",
+    "placeIds": [
+      126053292546368,
+      83618065917332,
+      85553143680843,
+      91808132832703,
+      95981873281930,
+      101518233812412,
+      108525579874146,
+      126641990194443,
+      131088854031226
+    ],
+    "universeId": 10768266283,
+    "category": "BYPASS + RENAMED IDENTIFIERS",
+    "file": "scripts/fearless_bypass.lua",
+    "badge": "RENAMED BUILD",
+    "accent": "#a855f7",
+    "updated": "2026-12-13",
+    "description": "Mesma suite Fearless com identificadores renomeados: 546 nomes locais trocados por tokens x??, corpo das funcoes e ordem de chamadas intactos. Silent Aim, Aimbot, TriggerBot, ESP e Unlock All continuam funcionando. Mapa completo em scripts/fearless_bypass_names.txt.",
+    "features": [
+      "546 nomes renomeados (mapa incluso)",
+      "Silent Aim / Aimbot / TriggerBot intactos",
+      "Unlock All + ESP + Kill FX intactos",
+      "Strings, chaves de tabela e APIs preservados"
+    ]
+  },
+  {
     "id": "luta-asas-unlock",
     "title": "Luta de Asas (Wings Fight) - Unlock All 44 Planes, Inf Ammo & Aim Assist",
     "game": "Wings Fight",
