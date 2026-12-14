@@ -12,19 +12,24 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = workspace
 local LP = Players.LocalPlayer
 
+local MPH_PER_STUD = 0.6818   -- conversao do velocimetro do jogo
+
 local CFG = {
     lookahead = 14,       -- quantos pontos do path olhar a frente
     targetAngle = 28,     -- angulo de drift alvo
     angleTol = 8,
     maxAngle = 60,
     minSpeed = 14,
-    maxSpeed = 80,
-    cornerSpeed = 32,     -- velocidade em curva
+    targetMPH = 68,       -- velocidade que o velocimetro mostrou / alvo
+    cornerMPH = 45,       -- velocidade em curva (MPH)
     steerGain = 1.0,
     smooth = 0.2,
     handbrakeEvery = 50,
     handbrakeLen = 16,
 }
+
+local function mphToStuds(mph) return mph / MPH_PER_STUD end
+local function studsToMph(s) return s * MPH_PER_STUD end
 
 local S = {
     enabled = false,
@@ -180,7 +185,9 @@ local function drive(estado, ctrl, dt)
     if fwd < -0.3 then steerAlvo = side >= 0 and 1 or -1 end
 
     local curve = curvatureAt(idx + CFG.lookahead)
-    local wantSpeed = math.clamp(CFG.cornerSpeed + (90 - curve) * 0.55, CFG.minSpeed, CFG.maxSpeed)
+    -- Velocidade alvo em MPH (a que o velocimetro mostra), convertida para studs/s.
+    local wantMPH = math.clamp(CFG.cornerMPH + (CFG.targetMPH - CFG.cornerMPH) * (1 - math.clamp(curve / 45, 0, 1)), CFG.cornerMPH, CFG.targetMPH)
+    local wantSpeed = mphToStuds(wantMPH)
 
     local angle = 0
     if speed > 0.5 then
@@ -269,8 +276,8 @@ RunService.Heartbeat:Connect(function()
         local chassis = S.chassis
         local sp = chassis and chassis.AssemblyLinearVelocity.Magnitude or 0
         local angle = chassis and (function() local v=chassis.AssemblyLinearVelocity if v.Magnitude<0.5 then return 0 end return math.deg(math.acos(math.clamp(chassis.CFrame.LookVector:Dot(v.Unit),-1,1))) end)() or 0
-        status.Text = string.format("carro: %s | pista: %s | vel: %d | ang: %d",
-            S.car.Name, S.courseId ~= "" and S.courseId or "?", math.floor(sp), math.floor(angle))
+        status.Text = string.format("carro: %s | pista: %s | vel: %d MPH | alvo: %d | ang: %d",
+            S.car.Name, S.courseId ~= "" and S.courseId or "?", math.floor(studsToMph(sp)), CFG.targetMPH, math.floor(angle))
     else
         status.Text = "carro: procurando..."
     end
