@@ -589,6 +589,37 @@
     ]
   },
   {
+    "id": "fearless-stealth",
+    "title": "Fearless Contract - Stealth Unlock (cosméticos + perfil)",
+    "game": "Fearless Contract",
+    "gameUrl": "https://www.roblox.com/games/126053292546368/Fearless-Contract",
+    "placeIds": [
+      126053292546368,
+      83618065917332,
+      85553143680843,
+      91808132832703,
+      95981873281930,
+      101518233812412,
+      108525579874146,
+      126641990194443,
+      131088854031226
+    ],
+    "universeId": 10768266283,
+    "category": "UNLOCK ALL + PERFIL",
+    "file": "scripts/fearless_stealth.lua",
+    "badge": "STEALTH UNLOCK",
+    "accent": "#a855f7",
+    "updated": "2026-12-13",
+    "description": "Desbloqueio local de cosméticos e perfil para Fearless Contract: skins, cards, agentes, buddies, sprays, títulos, nível e mastery, sem miras, sem rage e sem ajuste de disparo. Identificadores renomeados, sem _G com nomes suspeitos, sem PlayerGui visível e sem prints expostos.",
+    "features": [
+      "Skins, cards, agentes, buddies, sprays e títulos liberados localmente",
+      "Nível 500 e mastery 30 no perfil local",
+      "Identificadores renomeados (tokens x??)",
+      "Sem _G com nomes suspeitos, sem PlayerGui visível, sem prints expostos",
+      "Sem mira, sem rage, sem ajuste de disparo/recoil"
+    ]
+  },
+  {
     "id": "luta-asas-unlock",
     "title": "Luta de Asas (Wings Fight) - Unlock All 44 Planes, Inf Ammo & Aim Assist",
     "game": "Wings Fight",
