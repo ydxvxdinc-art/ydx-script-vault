@@ -15,18 +15,22 @@ local LP = Players.LocalPlayer
 local MPH_PER_STUD = 0.6818   -- conversao do velocimetro do jogo
 
 local CFG = {
-    lookahead = 14,       -- quantos pontos do path olhar a frente
-    targetAngle = 28,     -- angulo de drift alvo
-    angleTol = 8,
-    maxAngle = 60,
-    minSpeed = 14,
-    targetMPH = 68,       -- velocidade que o velocimetro mostrou / alvo
-    cornerMPH = 45,       -- velocidade em curva (MPH)
-    steerGain = 1.0,
-    smooth = 0.2,
-    handbrakeEvery = 50,
-    handbrakeLen = 16,
+    lookahead = 10,       -- pontos a frente (menos em curva = mais preciso)
+    targetAngle = 26,
+    angleTol = 7,
+    maxAngle = 50,
+    minSpeed = 12,
+    targetMPH = 52,       -- velocidade alvo (mais baixa = menos batida)
+    cornerMPH = 32,       -- velocidade em curva
+    steerGain = 1.6,      -- vira mais
+    smooth = 0.35,        -- responde mais rapido
+    handbrakeEvery = 60,
+    handbrakeLen = 12,
+    stuckSpeed = 5,       -- abaixo disso = preso na parede
+    stuckTime = 1.2,
 }
+
+local stuckSince = 0
 
 local function mphToStuds(mph) return mph / MPH_PER_STUD end
 local function studsToMph(s) return s * MPH_PER_STUD end
@@ -136,6 +140,19 @@ local function updateNearest(pos)
     S.nearest = best
 end
 
+-- Altura real do terreno no ponto (x,z), para nao mirar no ar ou embaixo da pista
+local groundParams = RaycastParams.new()
+groundParams.FilterType = Enum.RaycastFilterType.Exclude
+local function groundY(x, z, car)
+    local from = Vector3.new(x, 2000, z)
+    local ok, hit = pcall(function()
+        groundParams.FilterDescendantsInstances = car and { car } or {}
+        return workspace:Raycast(from, Vector3.new(0, -4000, 0), groundParams)
+    end)
+    if ok and hit and hit.Instance then return hit.Position.Y end
+    return nil
+end
+
 local function curvatureAt(idx)
     local world = S.pathWorld
     local a = world[math.max(1, idx - 6)]
@@ -171,13 +188,31 @@ local function drive(estado, ctrl, dt)
     updateNearest(pos)
     local world = S.pathWorld
     local idx = S.nearest
-    local aim = world[math.min(#world, idx + CFG.lookahead)]
-    if not aim then aim = world[idx] end
 
     local vel = chassis.AssemblyLinearVelocity
     local speed = vel.Magnitude
     local look = chassis.CFrame.LookVector
     local right = chassis.CFrame.RightVector
+
+    -- Recuperacao: preso na parede por muito tempo => desfaz e recua
+    if speed < CFG.stuckSpeed then
+        if stuckSince == 0 then stuckSince = now end
+        if now - stuckSince > CFG.stuckTime then
+            ctrl.throttle = 0
+            ctrl.steer = -S.steerSmooth
+            ctrl.handbrake = true
+            return origStep(estado, ctrl, dt)
+        end
+    else
+        stuckSince = 0
+    end
+
+    local aim = world[math.min(#world, idx + CFG.lookahead)]
+    if not aim then aim = world[idx] end
+    -- Altura real do terreno no alvo (a pista tem elevacao)
+    local gy = groundY(aim.X, aim.Z, S.car)
+    if gy then aim = Vector3.new(aim.X, gy, aim.Z) end
+
     local to = (aim - pos).Unit
     local side = right:Dot(to)
     local fwd = look:Dot(to)
