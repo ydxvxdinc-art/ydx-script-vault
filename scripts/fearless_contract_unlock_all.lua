@@ -3621,18 +3621,22 @@ local function StepAimbot(dt)
     local camPos = cam.CFrame.Position
     local targetPos, targetModel = nil, nil
 
-    -- Tenta manter o alvo travado (lock) para o smooth funcionar de verdade.
-    if aimbotLockedModel and aimbotLockedPos then
+    -- Mantem o alvo travado, mas RECOMPUTA a posicao a cada frame.
+    -- Usar aimbotLockedPos fixo fazia a mira puxar para onde o inimigo estava.
+    if aimbotLockedModel then
         local lockedHum = aimbotLockedModel:FindFirstChildOfClass("Humanoid")
         local lockedHrp = aimbotLockedModel:FindFirstChild("HumanoidRootPart")
         if lockedHum and lockedHum.Health > 0 and lockedHrp and aimbotLockedModel.Parent then
             local now = os.clock()
             if now - aimbotLockTime < 5 then
                 local pts = CollectTargetPoints(aimbotLockedModel, lockedHrp, CombatConfig.AimBone)
-                local anchor = (aimbotLockedModel:FindFirstChild("Head") and aimbotLockedModel.Head.CFrame.Position) or lockedHrp.Position
-                local dist = (anchor - camPos).Magnitude
-                if dist <= CombatConfig.FovRadius then
-                    targetPos = aimbotLockedPos
+                local raw = pts[1] or lockedHrp.Position
+                local aimPos = LeadPosition(lockedHrp, raw)
+                local sp = cam:WorldToViewportPoint(aimPos)
+                local vp = cam.ViewportSize
+                local screenDist = (Vector2.new(sp.X, sp.Y) - Vector2.new(vp.X * 0.5, vp.Y * 0.5)).Magnitude
+                if sp.Z > 0.1 and screenDist <= CombatConfig.FovRadius then
+                    targetPos = aimPos
                     targetModel = aimbotLockedModel
                 else
                     ReleaseAimbotLock()
