@@ -3936,23 +3936,29 @@ local function StepEspVisuals(cam, myChar)
             UpdateModelChams(model, entry, vis)
 
             if CanDraw then
-                -- Anchor the box to the head only. During buy/dead phases the game
-                -- moves HumanoidRootPart to a fake position, so using it skews the box.
+                -- Box 2D: converte a posicao do HRP para tela e desenha ao redor,
+                -- sem adicionar offsets em studs do mundo (que desalinhavam o box).
                 local anchor = (head and head.CFrame.Position) or hrp.CFrame.Position
                 local dist = (anchor - camPos).Magnitude
-                local boxH = math.clamp(9000 / math.max(dist, 1), 22, 220)
-                local boxW = boxH * 0.56
-                local topScreen = cam:WorldToViewportPoint(anchor + Vector3.new(0, boxH * 0.1, 0))
-                local botScreen = cam:WorldToViewportPoint(anchor - Vector3.new(0, boxH * 0.9, 0))
-
-                if topScreen.Z > 0.2 and botScreen.Z > 0.2 then
-                    boxH = math.max(18, math.abs(botScreen.Y - topScreen.Y))
-                    boxW = boxH * 0.56
-                    local cx = (topScreen.X + botScreen.X) * 0.5
+                local vp = cam:WorldToViewportPoint(anchor)
+                if vp.Z <= 0.2 then
+                    for i = 1, 8 do
+                        if entry.outlines[i] then entry.outlines[i].Visible = false end
+                        if entry.corners[i] then entry.corners[i].Visible = false end
+                    end
+                    if entry.hpBg then entry.hpBg.Visible = false end
+                    if entry.hpFill then entry.hpFill.Visible = false end
+                    if entry.label then entry.label.Visible = false end
+                else
+                    -- Tamanho da caixa em pixels baseado na distancia.
+                    local boxH = math.clamp(7000 / math.max(dist, 1), 40, 320)
+                    local boxW = boxH * 0.55
+                    local cx, cy = vp.X, vp.Y
+                    -- Desloca para cima para caber a cabeca acima do HRP
+                    local topY = cy - boxH * 0.45
+                    local botY = cy + boxH * 0.55
                     local left = cx - boxW * 0.5
                     local right = cx + boxW * 0.5
-                    local topY = math.min(topScreen.Y, botScreen.Y)
-                    local botY = topY + boxH
 
                     if CombatConfig.EspBoxes then
                         local lenX = math.clamp(boxW * 0.28, 5, 16)
@@ -3978,7 +3984,7 @@ local function StepEspVisuals(cam, myChar)
 
                     if CombatConfig.EspHealth and entry.hpBg and entry.hpFill then
                         local frac = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
-                        local barX = left - 5
+                        local barX = left - 6
                         PlaceGuiSegment(entry.hpBg, barX, topY - 1, barX, botY + 1, 3, nil)
                         local fillTop = botY - (boxH * frac)
                         PlaceGuiSegment(entry.hpFill, barX, fillTop, barX, botY, 1.5, Color3.fromHSV(frac * 0.34, 0.78, 0.96))
@@ -3988,7 +3994,7 @@ local function StepEspVisuals(cam, myChar)
                     end
 
                     if CombatConfig.EspNames and entry.label then
-                        local distMeters = math.floor((hrp.Position - camPos).Magnitude * 0.28 + 0.5)
+                        local distMeters = math.floor(dist * 0.28 + 0.5)
                         entry.label.Text = string.format("%s | %dm", info.name, distMeters)
                         entry.label.Position = UDim2.fromOffset(cx, topY - 18)
                         entry.label.TextColor3 = vis and Color3.fromRGB(245, 248, 255) or Color3.fromRGB(205, 212, 224)
@@ -3996,14 +4002,6 @@ local function StepEspVisuals(cam, myChar)
                     elseif entry.label then
                         entry.label.Visible = false
                     end
-                else
-                    for i = 1, 8 do
-                        if entry.outlines[i] then entry.outlines[i].Visible = false end
-                        if entry.corners[i] then entry.corners[i].Visible = false end
-                    end
-                    if entry.hpBg then entry.hpBg.Visible = false end
-                    if entry.hpFill then entry.hpFill.Visible = false end
-                    if entry.label then entry.label.Visible = false end
                 end
             end
         end
