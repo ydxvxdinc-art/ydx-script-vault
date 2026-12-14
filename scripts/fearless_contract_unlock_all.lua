@@ -2871,7 +2871,10 @@ RemoteHandlersByName["Fire"] = function(payload, ...)
             end
             if (aimPos - activeOrigin).Magnitude > 0.05 then
                 local desiredDir = (aimPos - activeOrigin).Unit
-                payload.aimDir = SolveNoSpreadRecoilDir(desiredDir, payload)
+                -- Silent aim aponta direto para o alvo (com lead). Nao aplica
+                -- SolveNoSpreadRecoilDir aqui porque LastPredictInfo expira em 0.2s
+                -- e pode distorcer a direcao, fazendo o tiro errar o alvo.
+                payload.aimDir = desiredDir
                 return false
             end
         end
@@ -3548,6 +3551,19 @@ local AIMBOT = {
 AIMBOT.rp.FilterType = Enum.RaycastFilterType.Exclude
 AIMBOT.rp.RespectCanCollide = false
 
+-- Target lock para o aimbot nao pular de alvo entre frames,
+-- o que quebra o smooth. Uma vez travado, mantem o mesmo alvo
+-- enquanto ele for valido e estiver no FOV.
+local aimbotLockedModel = nil
+local aimbotLockedPos = nil
+local aimbotLockTime = 0
+
+local function ReleaseAimbotLock()
+    aimbotLockedModel = nil
+    aimbotLockedPos = nil
+    aimbotLockTime = 0
+end
+
 local function TriggerOnTarget()
     if not CombatConfig.TriggerBot then return false end
     local cam = workspace.CurrentCamera
@@ -3569,21 +3585,73 @@ local function TriggerOnTarget()
     return false
 end
 
-local function StepAimbot()
-    if not CombatConfig.Aimbot then return end
-    if LocalPlayer:GetAttribute("TacticalMenuOpen") == true then return end
+local function StepAimbot(dt)
+    if not CombatConfig.Aimbot then
+        ReleaseAimbotLock()
+        return end
+    if LocalPlayer:GetAttribute("TacticalMenuOpen") == true then
+        ReleaseAimbotLock()
+        return end
     local cam = workspace.CurrentCamera
     local char = LocalPlayer.Character
-    if not cam or not char then return end
+    if not cam or not char then
+        ReleaseAimbotLock()
+        return end
     local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return end
-    local targetPos = GetBestSilentAimTarget(cam.CFrame.Position)
+    if not hum or hum.Health <= 0 then
+        ReleaseAimbotLock()
+        return end
+
+    local camPos = cam.CFrame.Position
+    local targetPos, targetModel = nil, nil
+
+    -- Tenta manter o alvo travado (lock) para o smooth funcionar de verdade.
+    if aimbotLockedModel and aimbotLockedPos then
+        local lockedHum = aimbotLockedModel:FindFirstChildOfClass("Humanoid")
+        local lockedHrp = aimbotLockedModel:FindFirstChild("HumanoidRootPart")
+        if lockedHum and lockedHum.Health > 0 and lockedHrp and aimbotLockedModel.Parent then
+            local now = os.clock()
+            if now - aimbotLockTime < 5 then
+                local pts = CollectTargetPoints(aimbotLockedModel, lockedHrp, CombatConfig.AimBone)
+                local anchor = (aimbotLockedModel:FindFirstChild("Head") and aimbotLockedModel.Head.CFrame.Position) or lockedHrp.Position
+                local dist = (anchor - camPos).Magnitude
+                if dist <= CombatConfig.FovRadius then
+                    targetPos = aimbotLockedPos
+                    targetModel = aimbotLockedModel
+                else
+                    ReleaseAimbotLock()
+                end
+            else
+                ReleaseAimbotLock()
+            end
+        else
+            ReleaseAimbotLock()
+        end
+    end
+
+    if not targetPos then
+        local aimPos, aimModel = GetBestSilentAimTarget(camPos)
+        if aimPos then
+            targetPos = aimPos
+            targetModel = aimModel
+            aimbotLockedModel = targetModel
+            aimbotLockedPos = targetPos
+            aimbotLockTime = os.clock()
+        end
+    end
+
     if not targetPos then return end
+
     local desired = CFrame.lookAt(cam.CFrame.Position, targetPos)
     local smooth = math.clamp(tonumber(CombatConfig.AimbotSmoothing) or 0.25, 0.02, 1)
-    cam.CFrame = cam.CFrame:Lerp(desired, smooth)
+    -- Suavizacao independente da taxa de quadros
+    local alpha = 1 - math.pow(1 - smooth, dt * 60)
+    cam.CFrame = cam.CFrame:Lerp(desired, alpha)
 end
-RunService:BindToRenderStep(AIMBOT.bind, Enum.RenderPriority.Camera.Value + 60, StepAimbot)
+
+RunService:BindToRenderStep(AIMBOT.bind, Enum.RenderPriority.Camera.Value + 60, function(dt)
+    StepAimbot(dt)
+end)
 
 -- Rapid fire: force auto trigger for every fire mode and shorten the local shot gate.
 local RapidState = { last = 0, minInterval = 0.045 }
