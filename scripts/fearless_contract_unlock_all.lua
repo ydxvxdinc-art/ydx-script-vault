@@ -3458,6 +3458,27 @@ end
 bind(closeBtn.MouseButton1Click, function() setOpen(false) end)
 bind(statusPill.MouseButton1Click, function() setOpen(not menuOpen) end)
 
+-- Mouse customizado: visivel apenas quando o menu esta aberto.
+local customMouse = create("Frame", { Name = "CustomMouse", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(20, 20), BackgroundTransparency = 1, Visible = false, ZIndex = 99999 }, screen)
+local mouseDot = create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = T.accent, BorderSizePixel = 0, ZIndex = 100000 }, customMouse)
+round(mouseDot, 3)
+local mouseRing = create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 99999 }, customMouse)
+stroke(mouseRing, T.accent, 2)
+local mouseLineV = create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(0, 2, 0, 10), BackgroundColor3 = T.accent, BorderSizePixel = 0, ZIndex = 99999 }, customMouse)
+local mouseLineH = create("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(0, 10, 0, 2), BackgroundColor3 = T.accent, BorderSizePixel = 0, ZIndex = 99999 }, customMouse)
+
+bind(RunService.RenderStepped, function()
+    if menuOpen then
+        customMouse.Visible = true
+        UserInputService.MouseIconEnabled = false
+        local ml = UserInputService:GetMouseLocation()
+        customMouse.Position = UDim2.fromOffset(ml.X, ml.Y)
+    else
+        customMouse.Visible = false
+        UserInputService.MouseIconEnabled = true
+    end
+end)
+
 local pageG = addTab("general", "GENERAL", "GENERAL", "Unlock All, combat & aim")
 local pageV = addTab("visuals", "VISUALS", "VISUALS", "ESP, chams, third person")
 local pageK = addTab("keys", "KEYS", "KEYS", "Keybind & info")
