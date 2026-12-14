@@ -1,5 +1,26 @@
 [
   {
+    "id": "pro-drifter",
+    "title": "Pro Drifter - Auto Drift & Drive",
+    "game": "Drift / Car Games",
+    "placeIds": [
+      72708474319092
+    ],
+    "universeId": 10771508240,
+    "category": "AUTO DRIVE + DRIFT",
+    "file": "scripts/pro_drifter.lua",
+    "badge": "AUTO DRIFT",
+    "accent": "#22c55e",
+    "updated": "2026-12-14",
+    "description": "Drifting automatico que detecta o carro e os gates do mapa atual, controla steer/throttle/handbrake para manter angulo de derrapagem estavel e segue os gates. Funciona em qualquer mapa.",
+    "features": [
+      "Detecta carro e gates automaticamente",
+      "Drift com angulo alvo estavel",
+      "Segue gates do mapa atual",
+      "GUI ligar/desligar"
+    ]
+  },
+  {
     "id": "subway-livesplit",
     "title": "Subway Surfing - LiveSplit No-Coin Timer",
     "game": "Subway Surfing",

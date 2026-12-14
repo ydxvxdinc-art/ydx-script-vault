@@ -1039,6 +1039,25 @@
 
     const FALLBACK_SCRIPTS = [
       {
+        id: "pro-drifter",
+        title: "Pro Drifter — Auto Drift & Drive",
+        game: "Drift / Car Games",
+        gameUrl: "https://www.roblox.com/games/72708474319092",
+        placeIds: [72708474319092],
+        category: "AUTO DRIVE + DRIFT",
+        file: "scripts/pro_drifter.lua",
+        badge: "AUTO DRIFT",
+        accent: "#22c55e",
+        updated: "2026-12-14",
+        description: "Drifting automatico que detecta o carro e os gates do mapa atual, controla steer/throttle/handbrake para manter angulo de derrapagem estavel e segue os gates. Funciona em qualquer mapa.",
+        features: [
+          "Detecta carro e gates automaticamente",
+          "Drift com angulo alvo estavel",
+          "Segue gates do mapa atual",
+          "GUI ligar/desligar"
+        ]
+      },
+      {
         id: "subway-livesplit",
         title: "Subway Surfing — LiveSplit No-Coin Timer",
         game: "Subway Surfing",
@@ -1562,6 +1581,10 @@
       }
     };
     const SCRIPTS_EN = {
+      "pro-drifter": {
+        description: "Automatic drifting that detects the car and the current map's gates, controls steer/throttle/handbrake to hold a stable drift angle, and follows the gates. Works on any map.",
+        features: ["Auto-detects car and gates", "Stable target-angle drift", "Follows current map gates", "On/off GUI"]
+      },
       "subway-livesplit": {
         description: "Exact LiveSplit Dev Build clone for No-Coin speedruns in Subway Surfing: auto-starts in green when the run begins, instantly pauses and turns gray when you grab any coin, use a hoverboard/jetpack or die, and saves your Personal Best (PB) under Previous Segment.",
         features: ["Auto-Start on Run (Green)", "Instant Pause on Coin (Gray)", "Detects Death, Pause & Powerups", "Saves Previous Segment + PB"]

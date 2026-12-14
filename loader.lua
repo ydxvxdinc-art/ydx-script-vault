@@ -23,6 +23,7 @@ local SCRIPTS_BY_ID = {
     ["sidespin-unlock"]   = "scripts/sidespin_unlock_all.lua",
     ["towers-unlock"]     = "scripts/towers_unlock_all.lua",
     ["pingapong-unlock"]         = "scripts/pingapong_unlock_all.lua",
+    ["pro-drifter"]              = "scripts/pro_drifter.lua",
     ["kart-autodrive"]           = "scripts/kart_autodrive.lua",
     ["country-highlight"]        = "scripts/country_highlight.lua",
     ["bladeball-unlock"]         = "scripts/bladeball_unlock_all.lua",
