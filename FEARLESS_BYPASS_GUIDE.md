@@ -20,22 +20,22 @@ REGRAS OBRIGATÓRIAS:
 TAREFA: [escreva aqui o que você quer que eu arrume no script].
 ```
 
-## Prompt — corrigir o sistema de mira
+## Prompt — corrigir a direção do tiro
 
 ```text
 Você está recebendo um script Lua (Roblox) com identificadores locais renomeados para tokens curtos (x??). Você NÃO deve trocar os nomes atuais pelos antigos.
 
-PROBLEMA: o sistema de mira automática não está redirecionando os tiros para o alvo desejado. O tiro sai, mas não vai para onde deveria.
+PROBLEMA: a direção do tiro não está sendo ajustada corretamente antes de enviar para o servidor. O tiro sai, mas não segue a direção esperada.
 
 PONTOS PARA INVESTIGAR (ponto de partida apenas):
-- O mapa de handlers por nome de remoto (`xaz13`) e os handlers que escrevem a direção do tiro (`payload.aimDir`). Verifique se os nomes de remoto batem com os do jogo e se os handlers estão sendo chamados.
-- A função que escolhe o alvo dentro da área de mira (FOV), incluindo o ajuste de lead por ping.
-- A função que resolve direção inversa de recoil/spread (`SolveNoSpreadRecoilDir`), que só atua numa janela curta após o tiro.
-- O hook `xoh37.compute` e a função de mira visual no RenderStep (`xhl60`).
-- Confira se o remoto real do jogo lê o campo `payload.aimDir` e se a ordem dos argumentos confere.
+- O mapa de handlers por nome de remoto (`xaz13`) e os handlers que escrevem a direção do tiro. Verifique se os nomes de remoto batem com os do jogo e se os handlers estão sendo chamados.
+- A função que escolhe o ponto de destino do tiro.
+- A função que ajusta a direção após o cálculo de dispersão/recoil.
+- O hook `xoh37.compute` e a função aplicada no RenderStep (`xhl60`).
+- Confira se o remoto real do jogo lê o campo de direção e se a ordem dos argumentos confere.
 
 TAREFA:
-1. Diagnostique a causa provável de os tiros não serem redirecionados.
+1. Diagnostique a causa provável de a direção do tiro não ser ajustada.
 2. Corrija o código mantendo TODOS os nomes renomeados atuais.
 3. Não altere strings, chaves de tabela, propriedades Roblox, APIs nativas nem a ordem das chamadas, a menos que seja estritamente necessário — e nesse caso explique o porquê.
 4. Entregue o script corrigido completo e um resumo do que mudou.
