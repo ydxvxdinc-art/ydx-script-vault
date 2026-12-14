@@ -1,6 +1,8 @@
 -- ============================================================
--- PRO DRIFTER - auto drift + direcao automatica (Roblox drift games)
--- Injeta os controles direto no RaycastCar.step do jogo.
+-- PRO DRIFTER - auto drive + drift seguindo a pista real
+-- Usa o modulo Courses do jogo: detecta o mapa, converte o path
+-- (coordenadas de layout) para o mundo e segue com lookahead.
+-- Injeta os controles direto no RaycastCar.step.
 -- Place: 72708474319092 (Prime Hub / Turbo Soccer)
 -- ============================================================
 
@@ -11,26 +13,34 @@ local Workspace = workspace
 local LP = Players.LocalPlayer
 
 local CFG = {
-    targetAngle = 30,
-    angleTol = 6,
-    minSpeed = 16,
-    maxSpeed = 75,
-    steerGain = 0.9,
-    smooth = 0.15,
-    followGates = true,
-    maxAngle = 55,
+    lookahead = 14,       -- quantos pontos do path olhar a frente
+    targetAngle = 28,     -- angulo de drift alvo
+    angleTol = 8,
+    maxAngle = 60,
+    minSpeed = 14,
+    maxSpeed = 80,
+    cornerSpeed = 32,     -- velocidade em curva
+    steerGain = 1.0,
+    smooth = 0.2,
+    handbrakeEvery = 50,
+    handbrakeLen = 16,
 }
 
-local State = {
+local S = {
     enabled = false,
     car = nil,
     chassis = nil,
-    gate = nil,
-    gateTime = 0,
+    course = nil,
+    courseId = "",
+    pathWorld = {},
+    nearest = 1,
+    scale = 0.204,
+    offX = 0,
+    offZ = 0,
     dir = 1,
-    dirTime = 0,
     steerSmooth = 0,
-    stepCount = 0,
+    step = 0,
+    lastRecalc = 0,
 }
 
 local function msg(t) print("[ProDrifter] " .. tostring(t)) end
@@ -44,131 +54,166 @@ local function findCar()
                 if hum and hum.Parent and hum.Parent:IsA("Model") then
                     local car = hum.Parent
                     local chassis = car:FindFirstChild("Chassis", true)
-                    if chassis and chassis:IsA("BasePart") then
-                        return car, chassis
-                    end
+                    if chassis and chassis:IsA("BasePart") then return car, chassis end
                 end
             end
         end
     end
     for _, o in ipairs(Workspace:GetDescendants()) do
-        if o:IsA("Model") and o:GetAttribute("Owner") == LP.UserId then
-            local chassis = o:FindFirstChild("Chassis", true)
-            if chassis and chassis:IsA("BasePart") then
-                return o, chassis
-            end
+        if o:IsA("Model") and o:FindFirstChild("Chassis", true) and o:GetAttribute("Owner") == LP.UserId then
+            return o, o:FindFirstChild("Chassis", true)
         end
     end
     return nil, nil
 end
 
-local function collectGates()
-    local gates = {}
-    local camPos = Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.Position or Vector3.new()
-    for _, o in ipairs(Workspace:GetDescendants()) do
-        local nm = string.lower(o.Name)
-        if (o:IsA("Model") or o:IsA("BasePart")) and string.find(nm, "gate") then
-            local p = o:IsA("BasePart") and o or (o:FindFirstChild("HumanoidRootPart") or o:FindFirstChild("PrimaryPart") or o:FindFirstChildWhichIsA("BasePart"))
-            if p and p:IsA("BasePart") and (p.Position - camPos).Magnitude < 1500 then
-                table.insert(gates, p)
+-- Detecta em qual pista o carro esta e deriva a conversao layout->mundo
+local function setupCourse(pos)
+    local ok, Courses = pcall(function() return require(ReplicatedStorage.Shared.Courses) end)
+    if not ok or type(Courses) ~= "table" or type(Courses.byId) ~= "table" then return false end
+
+    local found = nil
+    for id, c in pairs(Courses.byId) do
+        if type(c) == "table" and type(c.contains) == "function" then
+            local okc, inside = pcall(function() return c.contains(pos) end)
+            if okc and inside and type(c.path) == "table" and #c.path > 10 then
+                found = id
+                break
             end
         end
     end
-    table.sort(gates, function(a, b)
-        return (a.Position - camPos).Magnitude < (b.Position - camPos).Magnitude
-    end)
-    return gates
-end
+    if not found then return false end
 
-local function angleOf(chassis)
-    local v = chassis.AssemblyLinearVelocity
-    if v.Magnitude < 0.5 then return 0 end
-    return math.deg(math.acos(math.clamp(chassis.CFrame.LookVector:Dot(v.Unit), -1, 1)))
-end
+    local c = Courses.byId[found]
+    local okl, l0 = pcall(function() return c.toLayout(pos) end)
+    local okx, lx = pcall(function() return c.toLayout(pos + Vector3.new(10, 0, 0)) end)
+    local okz, lz = pcall(function() return c.toLayout(pos + Vector3.new(0, 0, 10)) end)
+    if not (okl and okx and okz) then return false end
 
-local function steerToGate(chassis, gate)
-    if not gate then return 0 end
-    local to = (gate.Position - chassis.Position).Unit
-    local look = chassis.CFrame.LookVector
-    local right = chassis.CFrame.RightVector
-    local fwd = look:Dot(to)
-    local side = right:Dot(to)
-    if fwd < -0.2 then return side >= 0 and 1 or -1 end
-    return math.clamp(side * 1.5, -1, 1)
-end
+    local sx = (lx - l0).X / 10
+    local sz = (lz - l0).Y / 10
+    if math.abs(sx) < 0.0001 or math.abs(sz) < 0.0001 then return false end
 
--- Hook do RaycastCar.step: injeta throttle/steer/handbrake no ctrl que o jogo ja usa.
-local okRC, RC = pcall(function() return require(ReplicatedStorage.Shared.Cars.RaycastCar) end)
-if not okRC or type(RC) ~= "table" or type(RC.step) ~= "function" then
-    msg("ERRO: RaycastCar.step nao encontrado")
-    return
-end
+    S.scale = math.abs(sx)
+    S.offX = l0.X - pos.X * sx
+    S.offZ = l0.Y - pos.Z * sz
+    S.course = c
+    S.courseId = found
 
-local origStep = RC.step
-
-RC.step = function(estado, ctrl, dt)
-    if not State.enabled then
-        return origStep(estado, ctrl, dt)
+    local world = {}
+    for i, p in ipairs(c.path) do
+        world[i] = Vector3.new((p.X - S.offX) / sx, pos.Y, (p.Y - S.offZ) / sz)
     end
+    S.pathWorld = world
+    S.nearest = 1
+    msg("pista: " .. found .. " (" .. #world .. " pts)")
+    return true
+end
 
-    State.stepCount = State.stepCount + 1
+local function updateNearest(pos)
+    local best, bestD = S.nearest, math.huge
+    local world = S.pathWorld
+    if #world == 0 then return end
+    -- procura perto do indice atual (pista e sequencial)
+    local from = math.max(1, S.nearest - 40)
+    local to = math.min(#world, S.nearest + 120)
+    for i = from, to do
+        local d = (world[i] - pos).Magnitude
+        if d < bestD then bestD = d; best = i end
+    end
+    -- se perdeu a pista, varre tudo
+    if bestD > 120 then
+        for i = 1, #world do
+            local d = (world[i] - pos).Magnitude
+            if d < bestD then bestD = d; best = i end
+        end
+    end
+    S.nearest = best
+end
+
+local function curvatureAt(idx)
+    local world = S.pathWorld
+    local a = world[math.max(1, idx - 6)]
+    local b = world[idx]
+    local c = world[math.min(#world, idx + 6)]
+    if not (a and b and c) then return 0 end
+    local v1 = (b - a).Unit
+    local v2 = (c - b).Unit
+    return math.deg(math.acos(math.clamp(v1:Dot(v2), -1, 1)))
+end
+
+local RC, origStep
+
+local function drive(estado, ctrl, dt)
+    if not S.enabled then return origStep(estado, ctrl, dt) end
+    S.step = S.step + 1
     local chassis = estado and estado.chassis
-    if not chassis then
-        return origStep(estado, ctrl, dt)
+    if not chassis then return origStep(estado, ctrl, dt) end
+
+    local pos = chassis.Position
+    local now = os.clock()
+
+    if not S.course or #S.pathWorld == 0 or now - S.lastRecalc > 20 then
+        if not setupCourse(pos) then
+            -- sem pista: so anda reto acelerando
+            ctrl.throttle = 1
+            ctrl.steer = 0
+            return origStep(estado, ctrl, dt)
+        end
+        S.lastRecalc = now
     end
 
-    local now = os.clock()
+    updateNearest(pos)
+    local world = S.pathWorld
+    local idx = S.nearest
+    local aim = world[math.min(#world, idx + CFG.lookahead)]
+    if not aim then aim = world[idx] end
+
     local vel = chassis.AssemblyLinearVelocity
     local speed = vel.Magnitude
-    local angle = angleOf(chassis)
+    local look = chassis.CFrame.LookVector
+    local right = chassis.CFrame.RightVector
+    local to = (aim - pos).Unit
+    local side = right:Dot(to)
+    local fwd = look:Dot(to)
+    local steerAlvo = math.clamp(side * 1.6, -1, 1)
+    if fwd < -0.3 then steerAlvo = side >= 0 and 1 or -1 end
 
-    if CFG.followGates and (not State.gate or not State.gate.Parent or now - State.gateTime > 10) then
-        local gates = collectGates()
-        if #gates > 0 then
-            State.gate = gates[1]
-            State.gateTime = now
-        end
+    local curve = curvatureAt(idx + CFG.lookahead)
+    local wantSpeed = math.clamp(CFG.cornerSpeed + (90 - curve) * 0.55, CFG.minSpeed, CFG.maxSpeed)
+
+    local angle = 0
+    if speed > 0.5 then
+        angle = math.deg(math.acos(math.clamp(look:Dot(vel.Unit), -1, 1)))
     end
 
-    local target
-    if CFG.followGates and State.gate then
-        target = steerToGate(chassis, State.gate)
-    else
-        if now - State.dirTime > 4 then
-            State.dir = -State.dir
-            State.dirTime = now
-        end
-        target = State.dir
-    end
-
-    local steer = 0
+    local steer = steerAlvo * CFG.steerGain
     local handbrake = false
-
-    if angle > CFG.maxAngle then
-        steer = -target * 0.7
-    elseif speed >= CFG.minSpeed then
+    if curve > 18 and speed > CFG.minSpeed then
         if angle < CFG.targetAngle - CFG.angleTol then
-            steer = target * CFG.steerGain
-            handbrake = (State.stepCount % 48) < 16
-        elseif angle > CFG.targetAngle + CFG.angleTol then
-            steer = -target * CFG.steerGain * 0.6
-        else
-            steer = target * 0.15
+            handbrake = (S.step % CFG.handbrakeEvery) < CFG.handbrakeLen
         end
-    else
-        steer = target * 0.5
     end
+    if angle > CFG.maxAngle then steer = -steerAlvo * 0.8 end
 
-    State.steerSmooth = State.steerSmooth + (steer - State.steerSmooth) * CFG.smooth
+    S.steerSmooth = S.steerSmooth + (steer - S.steerSmooth) * CFG.smooth
 
-    ctrl.throttle = speed < CFG.maxSpeed and 1 or 0.35
-    ctrl.steer = math.clamp(State.steerSmooth, -1, 1)
+    ctrl.throttle = speed < wantSpeed and 1 or 0
+    if speed < 4 then ctrl.throttle = 1 end
+    ctrl.steer = math.clamp(S.steerSmooth, -1, 1)
     ctrl.handbrake = handbrake
-
-    if speed < 3 then ctrl.throttle = 1 end
 
     return origStep(estado, ctrl, dt)
 end
+
+local okRC, mod = pcall(function() return require(ReplicatedStorage.Shared.Cars.RaycastCar) end)
+if not okRC or type(mod) ~= "table" or type(mod.step) ~= "function" then
+    msg("ERRO: RaycastCar.step nao encontrado")
+    return
+end
+RC = mod
+origStep = RC.step
+RC.step = drive
 
 -- GUI
 local sg = Instance.new("ScreenGui")
@@ -177,7 +222,7 @@ sg.ResetOnSpawn = false
 sg.Parent = LP:WaitForChild("PlayerGui")
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(230, 96)
+panel.Size = UDim2.fromOffset(250, 100)
 panel.Position = UDim2.fromOffset(20, 120)
 panel.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 panel.BackgroundTransparency = 0.15
@@ -195,7 +240,7 @@ toggle.TextSize = 13
 toggle.Parent = panel
 
 local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, -20, 0, 40)
+status.Size = UDim2.new(1, -20, 0, 44)
 status.Position = UDim2.fromOffset(10, 50)
 status.BackgroundTransparency = 1
 status.Text = "carro: procurando..."
@@ -205,38 +250,37 @@ status.TextSize = 11
 status.Parent = panel
 
 toggle.MouseButton1Click:Connect(function()
-    State.enabled = not State.enabled
-    toggle.Text = "PRO DRIFTER: " .. (State.enabled and "ON" or "OFF")
-    toggle.BackgroundColor3 = State.enabled and Color3.fromRGB(40, 200, 140) or Color3.fromRGB(120, 120, 130)
-    if State.enabled then
+    S.enabled = not S.enabled
+    toggle.Text = "PRO DRIFTER: " .. (S.enabled and "ON" or "OFF")
+    toggle.BackgroundColor3 = S.enabled and Color3.fromRGB(40, 200, 140) or Color3.fromRGB(120, 120, 130)
+    if S.enabled then
         local car, chassis = findCar()
-        State.car, State.chassis = car, chassis
-        if car then msg("ativado em " .. car.Name) else msg("carro nao encontrado") end
+        S.car, S.chassis = car, chassis
+        msg(car and ("ativado em " .. car.Name) or "carro nao encontrado")
     end
 end)
 
 RunService.Heartbeat:Connect(function()
-    local car = State.car
-    if not car then
-        car = findCar()
-        State.car = car
-        State.chassis = car and car:FindFirstChild("Chassis", true) or nil
+    if not S.car then
+        local car, chassis = findCar()
+        S.car, S.chassis = car, chassis
     end
-    if car then
-        local chassis = State.chassis
+    if S.car then
+        local chassis = S.chassis
         local sp = chassis and chassis.AssemblyLinearVelocity.Magnitude or 0
-        status.Text = string.format("carro: %s | vel: %d | angulo: %do",
-            car.Name, math.floor(sp), math.floor(angleOf(chassis)))
+        local angle = chassis and (function() local v=chassis.AssemblyLinearVelocity if v.Magnitude<0.5 then return 0 end return math.deg(math.acos(math.clamp(chassis.CFrame.LookVector:Dot(v.Unit),-1,1))) end)() or 0
+        status.Text = string.format("carro: %s | pista: %s | vel: %d | ang: %d",
+            S.car.Name, S.courseId ~= "" and S.courseId or "?", math.floor(sp), math.floor(angle))
     else
         status.Text = "carro: procurando..."
     end
 end)
 
 _G.YDX_PRO_DRIFTER_CLEANUP = function()
-    State.enabled = false
+    S.enabled = false
     RC.step = origStep
     sg:Destroy()
     _G.YDX_PRO_DRIFTER_CLEANUP = nil
 end
 
-msg("carregado - clique em PRO DRIFTER para ligar")
+msg("carregado")
