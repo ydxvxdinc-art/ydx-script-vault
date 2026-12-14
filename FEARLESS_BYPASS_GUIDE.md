@@ -1,59 +1,44 @@
-# Fearless Bypass — Guia para ChatGPT
+# Guia para ChatGPT
 
 ## O que é este arquivo
 
-`scripts/fearless_bypass.lua` é um script Lua com **todos os identificadores locais renomeados**. Nenhuma linha de lógica foi alterada: corpos de função, ordem de chamadas, strings, chaves de tabela, propriedades Roblox, APIs nativas e palavras-chave permanecem idênticos.
+`scripts/fearless_bypass.lua` é um script Lua com todos os identificadores locais renomeados para tokens curtos no formato `x` + 2 letras + 2 dígitos (ex.: `xjl46`, `xqp85`). Nenhuma linha de lógica foi alterada: corpos de função, ordem de chamadas, strings, chaves de tabela, propriedades Roblox, APIs nativas e palavras-chave permanecem idênticos.
 
-## Como os nomes foram mudados
-
-- Esquema: cada nome local virou um token curto no formato `x` + 2 letras minúsculas + 2 dígitos (ex.: `xjl46`, `xqp85`, `xcy57`).
-- Foram **546 nomes** renomeados em **3.951 ocorrências**.
-- Todos os nomes novos são **únicos** (sem colisões) e o gerador usou seed fixo (`20261213`), então o resultado é reproduzível.
-
-### Regras que foram preservadas
-
-- `strings` e `comentários` — **não** foram tocados.
-- Chaves de tabela (`.campo` e `["campo"]`) — **não** foram tocadas.
-- Propriedades Roblox, APIs nativas (`GetService`, `game`, ...) e palavras-chave Lua — **não** foram tocadas.
-- Corpo das funções e ordem de chamadas — **idênticos**.
+Foram 546 nomes renomeados em 3.951 ocorrências. Todos os nomes novos são únicos (sem colisões) e o gerador usou seed fixo, então o resultado é reproduzível.
 
 ## Prompt pronto para colar no ChatGPT
 
 ```text
-Você está recebendo um script Lua (Roblox) chamado fearless_bypass.lua.
-Todos os identificadores locais foram renomeados para tokens curtos no formato x?? (ex.: xjl46, xqp85, xcy57).
+Você está recebendo um script Lua (Roblox) com todos os identificadores locais renomeados para tokens curtos no formato x?? (ex.: xjl46, xqp85).
 
 REGRAS OBRIGATÓRIAS:
 1. MANTENHA os nomes renomeados exatamente como estão. NUNCA tente adivinhar ou trocar por outros nomes.
-2. Não altere corpos de função, ordem de chamadas, strings, chaves de tabela (campo e ["campo"]), propriedades Roblox, APIs nativas nem palavras-chave Lua.
+2. Não altere corpos de função, ordem de chamadas, strings, chaves de tabela, propriedades Roblox, APIs nativas nem palavras-chave Lua.
 3. Corrija ou ajuste apenas o que eu pedir, usando SEMPRE os nomes atuais do script.
 4. Se precisar criar uma variável ou função nova, use o mesmo padrão x?? e me informe o nome escolhido.
 
 TAREFA: [escreva aqui o que você quer que eu arrume no script].
 ```
 
-## Prompt — corrigir a mira silenciosa
+## Prompt — corrigir o sistema de mira
 
 ```text
-Você está recebendo um script Lua (Roblox) chamado fearless_bypass.lua.
-Todos os identificadores locais foram renomeados para tokens curtos no formato x?? (ex.: xhl60, xaz13, xoh37).
-Você NÃO deve trocar os nomes atuais pelos nomes antigos.
+Você está recebendo um script Lua (Roblox) com identificadores locais renomeados para tokens curtos (x??). Você NÃO deve trocar os nomes atuais pelos antigos.
 
-PROBLEMA: a mira silenciosa não está funcionando. O jogador atira normalmente, mas os tiros não são redirecionados para o alvo dentro do FOV.
+PROBLEMA: o sistema de mira automática não está redirecionando os tiros para o alvo desejado. O tiro sai, mas não vai para onde deveria.
 
-PONTOS DO CÓDIGO PARA INVESTIGAR (use como ponto de partida):
-- Linha 50: config padrão `SilentAimEnabled = true`. Confira se o carregamento de estado (linhas ~120-130) não está sobrescrevendo para false.
-- `xaz13` é o mapa de handlers por nome de remoto. `xaz13["Fire"]` (linha 2811) e `xaz13["Melee"]` (linha 2894) são os handlers que escrevem `payload.aimDir` com a direção até o alvo. Verifique se o nome "Fire" bate com o remoto real do jogo e se esses handlers estão sendo chamados de fato — veja `_G.YDX_FC_REMOTE_HANDLERS_BY_NAME` (linha 2933) e os proxies a partir da linha 2929.
-- `GetBestSilentAimTarget` (definido na linha 2444) escolhe o alvo dentro do FOV, com lead por ping via `xhd91` (linha 2426). Confira se ele retorna nil por causa de FOV, WallCheck ou AimBone.
-- `SolveNoSpreadRecoilDir` (linha 2521) resolve recoil/spread inversos. Ele só atua numa janela de 0,2s após o tiro (linha 2523) — verifique se essa condição está bloqueando o resultado.
-- `xoh37.compute` é hookado na linha 875; `xhl60` (linha 3572) é a mira visual no RenderStep.
-- O campo escrito é `payload.aimDir`. Confira se o remoto real do jogo lê esse campo e se a ordem dos argumentos confere.
+PONTOS PARA INVESTIGAR (ponto de partida apenas):
+- O mapa de handlers por nome de remoto (`xaz13`) e os handlers que escrevem a direção do tiro (`payload.aimDir`). Verifique se os nomes de remoto batem com os do jogo e se os handlers estão sendo chamados.
+- A função que escolhe o alvo dentro da área de mira (FOV), incluindo o ajuste de lead por ping.
+- A função que resolve direção inversa de recoil/spread (`SolveNoSpreadRecoilDir`), que só atua numa janela curta após o tiro.
+- O hook `xoh37.compute` e a função de mira visual no RenderStep (`xhl60`).
+- Confira se o remoto real do jogo lê o campo `payload.aimDir` e se a ordem dos argumentos confere.
 
 TAREFA:
 1. Diagnostique a causa provável de os tiros não serem redirecionados.
 2. Corrija o código mantendo TODOS os nomes renomeados atuais.
-3. Não altere strings, chaves de tabela, propriedades Roblox, APIs nativas nem a ordem das chamadas, a menos que seja estritamente necessário para a correção — e nesse caso explique o porquê.
-4. Entregue o script corrigido completo e um resumo do que mudou e por quê.
+3. Não altere strings, chaves de tabela, propriedades Roblox, APIs nativas nem a ordem das chamadas, a menos que seja estritamente necessário — e nesse caso explique o porquê.
+4. Entregue o script corrigido completo e um resumo do que mudou.
 
 REGRAS OBRIGATÓRIAS:
 - MANTENHA os nomes x?? exatamente como estão. NUNCA tente adivinhar ou restaurar nomes antigos.
@@ -63,11 +48,11 @@ REGRAS OBRIGATÓRIAS:
 ## Como usar
 
 1. Abra `scripts/fearless_bypass.lua` e copie todo o conteúdo.
-2. Cole no ChatGPT junto com um dos dois prompts acima (o geral ou o da mira silenciosa).
+2. Cole no ChatGPT junto com o prompt de sua escolha.
 3. Ao receber o script de volta, me envie que eu valido (luau-compile, ASCII 0) e publico.
 
 ## Observações
 
-- O mapa completo de nomes está em `scripts/fearless_bypass_names.txt` (arquivo separado, não entra no prompt).
+- Não publique nem compartilhe o mapa de nomes originais. Mantenha-o só no seu computador.
 - Arquivo do executor (mirror): `C:/Users/ydxvxd/AppData/Local/Potassium/workspace/fearless_bypass.lua`.
 - Catálogo atualizado em `scripts.json`, `loader.lua` e `index.html`.

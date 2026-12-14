@@ -581,11 +581,10 @@
     "badge": "RENAMED BUILD",
     "accent": "#a855f7",
     "updated": "2026-12-13",
-    "description": "Mesma suite Fearless com identificadores renomeados: 546 nomes locais trocados por tokens x??, corpo das funcoes e ordem de chamadas intactos. Silent Aim, Aimbot, TriggerBot, ESP e Unlock All continuam funcionando. Mapa completo em scripts/fearless_bypass_names.txt.",
+    "description": "Suite com 546 identificadores locais renomeados para tokens x??; corpo das funcoes e ordem de chamadas intactos. Todos os recursos continuam funcionando. Strings, chaves de tabela e APIs preservados.",
     "features": [
-      "546 nomes renomeados (mapa incluso)",
-      "Silent Aim / Aimbot / TriggerBot intactos",
-      "Unlock All + ESP + Kill FX intactos",
+      "546 nomes renomeados",
+      "Corpo de funcoes e ordem de chamadas intactos",
       "Strings, chaves de tabela e APIs preservados"
     ]
   },
