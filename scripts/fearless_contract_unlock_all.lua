@@ -27,9 +27,40 @@ while not LocalPlayer do
     LocalPlayer = Players.LocalPlayer
 end
 
-if _G.YDX_FC_UNLOCK_CLEANUP then
-    pcall(_G.YDX_FC_UNLOCK_CLEANUP)
+-- Fecha TODOS os scripts Fearless anteriores antes de iniciar este.
+-- Garante que so a instancia mais nova esteja ativa.
+local function xForceCleanupPrevious()
+    if _G.YDX_FC_UNLOCK_CLEANUP then
+        pcall(_G.YDX_FC_UNLOCK_CLEANUP)
+    end
+    -- Destroi qualquer GUI de ESP remanescente
+    local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, gui in ipairs(pg:GetChildren()) do
+            local name = gui.Name or ""
+            if name == "YDX_FC_ESP_Gui" or name == "YDX_FC_CombatHud" or name == "FC_GuiV2" then
+                pcall(function() gui:Destroy() end)
+            end
+        end
+    end
+    -- Desliga render steps conhecidos de execucoes antigas
+    for _, bindName in ipairs({
+        "YDX_FC_Aimbot",
+        "YDX_FC_CombatFovCircle",
+        "YDX_FC_ThirdPerson",
+    }) do
+        pcall(function() RunService:UnbindFromRenderStep(bindName) end)
+    end
+    -- Restaura hooks de armas que versoes antigas podem ter deixado
+    if type(ClientWeaponState) == "table" and _G.YDX_FC_PERF_ORIG then
+        local PerfOrig = _G.YDX_FC_PERF_ORIG
+        if PerfOrig.wantsShot then ClientWeaponState.wantsShot = PerfOrig.wantsShot end
+        if PerfOrig.canFire then ClientWeaponState.canFire = PerfOrig.canFire end
+        if PerfOrig.predictShot then ClientWeaponState.predictShot = PerfOrig.predictShot end
+    end
 end
+
+xForceCleanupPrevious()
 
 -- ============================================================
 -- 1. PERSISTENT STATE (SAVED ACROSS SERVERS & MATCHES)
@@ -3735,35 +3766,46 @@ end
 
 local function GetOrCreateEspEntry(model)
     local entry = EspPool[model]
-    if entry then return entry end
-    entry = { outlines = {}, corners = {} }
-    local sg = EnsureEspGui()
-    if sg then
-        local holder = Instance.new("Frame")
-        holder.BackgroundTransparency = 1
-        holder.Size = UDim2.fromScale(1, 1)
-        holder.Parent = sg
-        SizeHolderToViewport(holder)
-        entry.holder = holder
-        for i = 1, 8 do
-            entry.outlines[i] = NewGuiLine(holder, 1, Color3.fromRGB(8, 10, 14))
-            entry.corners[i] = NewGuiLine(holder, 2, Color3.fromRGB(255, 76, 94))
+    if entry then
+        -- Se o PlayerGui foi limpo (ex.: abriu/fechou a loja), o holder e
+        -- os outlines foram destruidos. Recria a entrada do zero.
+        if not entry.holder or not entry.holder.Parent then
+            DestroyEspEntry(model)
+            entry = nil
+        else
+            return entry
         end
-        entry.hpBg = NewGuiLine(holder, 1, Color3.fromRGB(10, 12, 16))
-        entry.hpFill = NewGuiLine(holder, 2, Color3.fromRGB(92, 242, 168))
-        local txt = Instance.new("TextLabel")
-        txt.BackgroundTransparency = 1
-        txt.Font = Enum.Font.GothamBold
-        txt.TextSize = 12
-        txt.TextColor3 = Color3.fromRGB(245, 248, 255)
-        txt.TextStrokeTransparency = 0.25
-        txt.TextStrokeColor3 = Color3.fromRGB(8, 10, 14)
-        txt.Size = UDim2.fromOffset(180, 16)
-        txt.AnchorPoint = Vector2.new(0.5, 0)
-        txt.ZIndex = 3
-        txt.Visible = false
-        txt.Parent = holder
-        entry.label = txt
+    end
+    if not entry then
+        entry = { outlines = {}, corners = {} }
+        local sg = EnsureEspGui()
+        if sg then
+            local holder = Instance.new("Frame")
+            holder.BackgroundTransparency = 1
+            holder.Size = UDim2.fromScale(1, 1)
+            holder.Parent = sg
+            SizeHolderToViewport(holder)
+            entry.holder = holder
+            for i = 1, 8 do
+                entry.outlines[i] = NewGuiLine(holder, 1, Color3.fromRGB(8, 10, 14))
+                entry.corners[i] = NewGuiLine(holder, 2, Color3.fromRGB(255, 76, 94))
+            end
+            entry.hpBg = NewGuiLine(holder, 1, Color3.fromRGB(10, 12, 16))
+            entry.hpFill = NewGuiLine(holder, 2, Color3.fromRGB(92, 242, 168))
+            local txt = Instance.new("TextLabel")
+            txt.BackgroundTransparency = 1
+            txt.Font = Enum.Font.GothamBold
+            txt.TextSize = 12
+            txt.TextColor3 = Color3.fromRGB(245, 248, 255)
+            txt.TextStrokeTransparency = 0.25
+            txt.TextStrokeColor3 = Color3.fromRGB(8, 10, 14)
+            txt.Size = UDim2.fromOffset(180, 16)
+            txt.AnchorPoint = Vector2.new(0.5, 0)
+            txt.ZIndex = 3
+            txt.Visible = false
+            txt.Parent = holder
+            entry.label = txt
+        end
     end
     EspPool[model] = entry
     return entry
