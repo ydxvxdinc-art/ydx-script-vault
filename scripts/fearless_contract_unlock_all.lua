@@ -3701,6 +3701,15 @@ local function updateMiniEsp(cam, myChar)
     end
 end
 
+-- Loop separado e garantido para o minimap (nao depende do StepEspVisuals)
+table.insert(Connections, RunService.RenderStepped:Connect(function()
+    pcall(function()
+        local cam = workspace.CurrentCamera
+        local myChar = LocalPlayer.Character
+        if cam and myChar then updateMiniEsp(cam, myChar) end
+    end)
+end))
+
 local LastEspViewport = Vector2.new(0, 0)
 local function StepEspVisuals(cam, myChar)
     if not cam then return end
@@ -3711,8 +3720,6 @@ local function StepEspVisuals(cam, myChar)
             SizeHolderToViewport(entry.holder)
         end
     end
-    pcall(updateMiniEsp, cam, myChar)
-
     if not CombatConfig.EspEnabled then
         for model, entry in pairs(EspPool) do
             if not model.Parent then
@@ -3966,7 +3973,7 @@ end
 local function StepCombatFovCircle()
     local cam = workspace.CurrentCamera
     local myChar = LocalPlayer.Character
-    local show = CombatConfig.SilentAimEnabled and CombatConfig.ShowFov and cam ~= nil
+    local show = CombatConfig.ShowFov and cam ~= nil
     if show then
         local myHead = myChar and myChar:FindFirstChild("Head")
         local fovOrigin = (ThirdPersonEnabled and myHead and myHead.Position) or cam.CFrame.Position
