@@ -3221,6 +3221,11 @@ if not okLib or type(lib) ~= "table" then
 else
 local Window = lib:new({ textsize = 13.5, font = Enum.Font.RobotoMono, name = "FEARLESS CONTRACT", color = Color3.fromRGB(225, 58, 81) })
 
+-- Nome fixo no ScreenGui para o cleanup encontrar e nao duplicar
+pcall(function()
+    if Window.screen then Window.screen.Name = "YDX_FC_SplixGui" end
+end)
+
 -- Redimensiona a janela (a library cria 600x790, muito grande)
 local winRoot = Window.outline
 if winRoot then
@@ -4179,6 +4184,13 @@ _G.YDX_FC_UNLOCK_CLEANUP = function()
         local cg = game:GetService("CoreGui")
         if cg:FindFirstChild("Shaman") then cg.Shaman:Destroy() end
         if cg:FindFirstChild("Tooltips") then cg.Tooltips:Destroy() end
+        -- Destroi TODOS os GUI do Splix/FC (inclusive os de nome aleatorio)
+        for _, gui in ipairs(cg:GetChildren()) do
+            local nm = string.lower(gui.Name or "")
+            if nm == "ydx_fc_splixgui" or string.find(nm, "splix") or string.find(nm, "shaman") then
+                pcall(function() gui:Destroy() end)
+            end
+        end
     end)
     RageCtrl.End(false)
     pcall(task.cancel, SyncThread)
