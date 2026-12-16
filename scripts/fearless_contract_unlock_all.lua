@@ -3230,7 +3230,19 @@ do
 end
 
 -- FOV Circle + Modern Tactical Glass Hub ([R-SHIFT] Open/Close)
+-- FOV circle via Drawing API (criado fora do GUI para nunca ficar nil)
 local FovDrawing = nil
+if typeof(Drawing) == "table" then
+    pcall(function()
+        FovDrawing = Drawing.new("Circle")
+        FovDrawing.Thickness = 1.5
+        FovDrawing.Color = Color3.fromRGB(0, 240, 90)
+        FovDrawing.Filled = false
+        FovDrawing.Transparency = 0.4
+        FovDrawing.Visible = false
+        FovDrawing.NumSides = 60
+    end)
+end
 local FovGuiCircle = nil
 local FovGuiStroke = nil
 local CombatHudGui = nil
