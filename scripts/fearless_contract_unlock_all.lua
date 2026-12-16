@@ -2338,7 +2338,7 @@ end))
 local ThirdPersonBindName = "YDX_FC_ThirdPersonCam"
 local CombatConfig = PersistentState.Combat
 local SetThirdPerson
-local CollectTargetPoints, IsTargetVisible, GetEnemyModels, GetBestSilentAimTarget, SolveNoSpreadRecoilDir, GetCrosshairTargetPoint
+local CollectTargetPoints, IsTargetVisible, GetEnemyModels, GetBestSilentAimTarget, SolveNoSpreadRecoilDir, GetCrosshairTargetPoint, LeadPosition
 do
 local rpCombat = RaycastParams.new()
 rpCombat.FilterType = Enum.RaycastFilterType.Exclude
@@ -2452,7 +2452,7 @@ GetEnemyModels = function()
     return candidates
 end
 
-local function LeadPosition(hrp, pos)
+LeadPosition = function(hrp, pos)
     if not CombatConfig.TargetLead then return pos end
     local lead = 0.1
     pcall(function()
@@ -3202,299 +3202,69 @@ local MenuExpanded = false
 local ActiveMenuTab = "Combat"
 
 -- ============================================================
--- 3. GUI - Shaman library + nossa logica (toggles escrevem em Cfg)
 -- ============================================================
-local Cfg = PersistentState.Combat
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Rain-Design/Libraries/main/Shaman/Library.lua", true))()
-local Flags = Library.Flags
+-- 3. GUI - SplixUiLib (mesma logica, so troca o GUI)
+-- ============================================================
+local okLib, lib = pcall(function()
+    return loadstring(game:HttpGet("https://raw.githubusercontent.com/insanedude59/SplixUiLib/main/Main", true))()
+end)
+if not okLib or type(lib) ~= "table" then
+    warn("[FC GUI] SplixUiLib falhou ao carregar")
+else
+local Window = lib:new({ textsize = 13.5, font = Enum.Font.RobotoMono, name = "FEARLESS CONTRACT", color = Color3.fromRGB(225, 58, 81) })
 
-local Window = Library:Window({
-    Text = "Baseplate"
-})
+local CombatPage = Window:page({ name = "Combat" })
+local VisualPage = Window:page({ name = "Visual" })
+local UnlockPage = Window:page({ name = "Unlock" })
 
-local Tab = Window:Tab({
-    Text = "Aiming"
-})
+local AimSec = CombatPage:section({ name = "Aimbot", side = "left", size = 260 })
+local MiscSec = CombatPage:section({ name = "Misc", side = "right", size = 260 })
+local EspSec = VisualPage:section({ name = "ESP", side = "left", size = 230 })
+local ChamSec = VisualPage:section({ name = "Chams", side = "right", size = 160 })
+local InfoSec = UnlockPage:section({ name = "Unlock All", side = "left", size = 200 })
 
-local Tab2 = Window:Tab({
-    Text = "Visual"
-})
-
-local ChamsSection = Tab2:Section({
-    Text = "Chams"
-})
-
-local EspSection = Tab2:Section({
-    Text = "ESP"
-})
-
-local UnlockSection = Tab2:Section({
-    Text = "Unlock All",
-    Side = "Right"
-})
-
-local Section = Tab:Section({
-    Text = "Aimbot"
-})
-
-local Section2 = Tab:Section({
-    Text = "FOV"
-})
-
-local Section3 = Tab:Section({
-    Text = "Misc",
-    Side = "Right"
-})
-
+local function cfg(key) return PersistentState.Combat[key] end
 local function setCfg(key, value)
-    Cfg[key] = value
+    PersistentState.Combat[key] = value
     SavePersistentState()
 end
 
--- FOV Drawing (antes nao era criado; agora o toggle Filled funciona de verdade)
-if typeof(Drawing) == "table" then
-    FovDrawing = Drawing.new("Circle")
-    FovDrawing.Thickness = 1.5
-    FovDrawing.Color = Color3.fromRGB(0, 240, 90)
-    FovDrawing.Filled = false
-    FovDrawing.Transparency = 0.4
-    FovDrawing.Visible = false
-end
+-- COMBAT / AIMBOT
+AimSec:toggle({ name = "Aimbot", def = cfg("Aimbot") == true, callback = function(v) setCfg("Aimbot", v) end })
+AimSec:toggle({ name = "Silent Aim", def = cfg("SilentAimEnabled") == true, callback = function(v) setCfg("SilentAimEnabled", v) end })
+AimSec:toggle({ name = "Trigger Bot", def = cfg("TriggerBot") == true, callback = function(v) setCfg("TriggerBot", v) end })
+AimSec:toggle({ name = "Wall Check", def = cfg("WallCheck") == true, callback = function(v) setCfg("WallCheck", v) end })
+AimSec:toggle({ name = "Target Lead", def = cfg("TargetLead") == true, callback = function(v) setCfg("TargetLead", v) end })
+AimSec:toggle({ name = "No Recoil / Spread", def = cfg("NoSpreadRecoil") == true, callback = function(v) setCfg("NoSpreadRecoil", v) end })
+AimSec:dropdown({ name = "Aim Bone", def = cfg("AimBone") or "Smart", max = 3, options = { "Smart", "Head", "Body" }, callback = function(v) setCfg("AimBone", v) end })
+AimSec:slider({ name = "FOV Radius", def = cfg("FovRadius") or 140, max = 450, min = 40, rounding = true, callback = function(v) setCfg("FovRadius", v) end })
+AimSec:slider({ name = "Smoothing %", def = math.floor((tonumber(cfg("AimbotSmoothing")) or 0.25) * 100), max = 100, min = 2, rounding = true, callback = function(v) setCfg("AimbotSmoothing", v / 100) end })
+AimSec:slider({ name = "Trigger Range", def = cfg("TriggerRange") or 250, max = 500, min = 20, rounding = true, callback = function(v) setCfg("TriggerRange", v) end })
+AimSec:toggle({ name = "Show FOV Circle", def = cfg("ShowFov") == true, callback = function(v) setCfg("ShowFov", v) end })
+AimSec:keybind({ name = "Aimbot Key", def = nil, callback = function(key) setCfg("Aimbot", not cfg("Aimbot")) end })
 
--- Chams
-ChamsSection:Toggle({
-    Text = "Enabled",
-    Default = Cfg.EspChams == true,
-    Callback = function(v) setCfg("EspChams", v) end
-})
-
-ChamsSection:Toggle({
-    Text = "Color",
-    Default = true,
-    Callback = function(v)
-        Flags.ChamsColor = v
-    end
-})
-
-ChamsSection:Toggle({
-    Text = "Filled",
-    Default = false,
-    Callback = function(v)
-        Flags.ChamsFilled = v
-    end
-})
-
-ChamsSection:Toggle({
-    Text = "Team Check",
-    Default = Cfg.WallCheck == true,
-    Callback = function(v) setCfg("WallCheck", v) end
-})
+-- MISC
+MiscSec:toggle({ name = "Rage Mode", def = cfg("RageMode") == true, callback = function(v) setCfg("RageMode", v); if v then setCfg("SilentAimEnabled", true) end end })
+MiscSec:toggle({ name = "Rapid Fire", def = cfg("RapidFire") == true, callback = function(v) setCfg("RapidFire", v) end })
+MiscSec:toggle({ name = "Bhop", def = cfg("BhopEnabled") == true, callback = function(v) setCfg("BhopEnabled", v) end })
+MiscSec:toggle({ name = "Skin Kill FX", def = cfg("SkinKillFx") == true, callback = function(v) setCfg("SkinKillFx", v) end })
+MiscSec:toggle({ name = "Skin Finisher", def = cfg("SkinFinisher") == true, callback = function(v) setCfg("SkinFinisher", v) end })
 
 -- ESP
-EspSection:Toggle({
-    Text = "Enemy ESP",
-    Default = Cfg.EspEnabled == true,
-    Callback = function(v) setCfg("EspEnabled", v) end
-})
+EspSec:toggle({ name = "Enemy ESP", def = cfg("EspEnabled") == true, callback = function(v) setCfg("EspEnabled", v) end })
+EspSec:toggle({ name = "Box ESP", def = cfg("EspBoxes") == true, callback = function(v) setCfg("EspBoxes", v) end })
+EspSec:toggle({ name = "Name ESP", def = cfg("EspNames") == true, callback = function(v) setCfg("EspNames", v) end })
+EspSec:toggle({ name = "Health Bar", def = cfg("EspHealth") == true, callback = function(v) setCfg("EspHealth", v) end })
 
-EspSection:Toggle({
-    Text = "Box ESP",
-    Default = Cfg.EspBoxes == true,
-    Callback = function(v) setCfg("EspBoxes", v) end
-})
+-- CHAMS
+ChamSec:toggle({ name = "Chams Highlight", def = cfg("EspChams") == true, callback = function(v) setCfg("EspChams", v) end })
 
-EspSection:Toggle({
-    Text = "Name ESP",
-    Default = Cfg.EspNames == true,
-    Callback = function(v) setCfg("EspNames", v) end
-})
+-- UNLOCK INFO
+InfoSec:button({ name = "Refresh Unlocks", callback = function() BroadcastAllUnlockedStates() end })
+InfoSec:button({ name = "Re-Equip Skins", callback = function() ForceRefreshInMatchWeapons() end })
 
-EspSection:Toggle({
-    Text = "Health Bar",
-    Default = Cfg.EspHealth == true,
-    Callback = function(v) setCfg("EspHealth", v) end
-})
-
-EspSection:Toggle({
-    Text = "Minimap ESP",
-    Default = Cfg.MinimapEsp == true,
-    Callback = function(v) setCfg("MinimapEsp", v) end
-})
-
--- Aimbot
-Section:Toggle({
-    Text = "Enabled",
-    Default = Cfg.Aimbot == true,
-    Callback = function(v) setCfg("Aimbot", v) end
-})
-
-Section:Toggle({
-    Text = "Silent Aimbot",
-    Default = Cfg.SilentAimEnabled == true,
-    Callback = function(v) setCfg("SilentAimEnabled", v) end
-})
-
-Section:Toggle({
-    Text = "Wall Check",
-    Default = Cfg.WallCheck == true,
-    Callback = function(v) setCfg("WallCheck", v) end
-})
-
-local smoothEnabled = true
-Section:Toggle({
-    Text = "Smooth Aimbot",
-    Default = true,
-    Callback = function(v)
-        smoothEnabled = v
-        setCfg("AimbotSmoothing", v and (tonumber(Cfg.AimbotSmoothing) or 0.25) or 1)
-    end
-})
-
-Section:Dropdown({
-    Text = "Aim Part",
-    List = { "Smart", "Head", "Body" },
-    Default = Cfg.AimBone or "Smart",
-    Flag = "AimPart",
-    Callback = function(v) setCfg("AimBone", v) end
-})
-
-Section:RadioButton({
-    Text = "Mode",
-    Options = { "Legit", "Blatant" },
-    Callback = function(v)
-        Flags.Mode = v
-        if v == "Blatant" then
-            setCfg("AimbotSmoothing", 0.05)
-            setCfg("WallCheck", false)
-        else
-            setCfg("AimbotSmoothing", 0.25)
-            setCfg("WallCheck", true)
-        end
-    end
-})
-
-Section:Slider({
-    Text = "Smoothing",
-    Default = math.floor((tonumber(Cfg.AimbotSmoothing) or 0.25) * 100),
-    Minimum = 2,
-    Maximum = 100,
-    Flag = "Smoothing",
-    Callback = function(v)
-        if smoothEnabled then setCfg("AimbotSmoothing", v / 100) end
-    end
-})
-
-Section:Keybind({
-    Default = Enum.KeyCode.E,
-    Text = "Aimbot Key",
-    Callback = function()
-        setCfg("Aimbot", not Cfg.Aimbot)
-    end
-})
-
--- FOV
-Section2:Toggle({
-    Text = "Enabled",
-    Default = Cfg.ShowFov == true,
-    Callback = function(v) setCfg("ShowFov", v) end
-})
-
-Section2:Toggle({
-    Text = "Filled FOV",
-    Default = false,
-    Callback = function(v)
-        if FovDrawing then FovDrawing.Filled = v end
-        Flags.FilledFOV = v
-    end
-})
-
-Section2:Slider({
-    Text = "FOV Transparency",
-    Default = 40,
-    Minimum = 0,
-    Maximum = 100,
-    Flag = "FovTransparency",
-    Callback = function(v)
-        if FovDrawing then FovDrawing.Transparency = v / 100 end
-    end
-})
-
-Section2:Slider({
-    Text = "FOV Radius",
-    Default = Cfg.FovRadius or 140,
-    Minimum = 40,
-    Maximum = 450,
-    Flag = "FovRadius",
-    Callback = function(v) setCfg("FovRadius", v) end
-})
-
-Section2:Button({
-    Text = "Reset FOV",
-    Callback = function()
-        setCfg("FovRadius", 140)
-    end
-})
-
--- Misc
-Section3:Toggle({
-    Text = "Infinite Ammo",
-    Default = true,
-    Callback = function(v) Flags.InfiniteAmmo = v end
-})
-
-Section3:Toggle({
-    Text = "No Spread",
-    Default = Cfg.NoSpreadRecoil == true,
-    Callback = function(v) setCfg("NoSpreadRecoil", v) end
-})
-
-Section3:Toggle({
-    Text = "No Bullet Drop",
-    Default = true,
-    Callback = function(v) Flags.NoBulletDrop = v end
-})
-
-Section3:Toggle({
-    Text = "Full Auto",
-    Default = Cfg.RapidFire == true,
-    Callback = function(v) setCfg("RapidFire", v) end
-})
-
-Section3:Toggle({
-    Text = "No Recoil",
-    Default = Cfg.NoSpreadRecoil == true,
-    Callback = function(v) setCfg("NoSpreadRecoil", v) end
-})
-
-Section3:Toggle({
-    Text = "Rage Mode",
-    Default = Cfg.RageMode == true,
-    Callback = function(v) setCfg("RageMode", v) end
-})
-
-Section3:Toggle({
-    Text = "Trigger Bot",
-    Default = Cfg.TriggerBot == true,
-    Callback = function(v) setCfg("TriggerBot", v) end
-})
-
-Section3:Toggle({
-    Text = "Bhop",
-    Default = Cfg.BhopEnabled == true,
-    Callback = function(v) setCfg("BhopEnabled", v) end
-})
-
-UnlockSection:Label({
-    Text = "Unlock All ativo: skins, buddies, agentes",
-    Color = Color3.fromRGB(217, 97, 99)
-})
-
-local unlockLabel = UnlockSection:Label({
-    Text = "Cards, sprays, titulos, level 500",
-    Color = Color3.fromRGB(48, 207, 106)
-})
-
-Tab:Select()
+CombatPage:openpage()
+end
 
 print("[FEARLESS CONTRACT] Unlock All + Silent Aim + Shaman GUI Loaded!")
 
@@ -3860,6 +3630,69 @@ local function UpdateModelChams(model, entry, vis)
     end
 end
 
+-- Minimap ESP proprio (canto superior direito)
+local MiniGui = Instance.new("ScreenGui")
+MiniGui.Name = "YDX_FC_MiniESP"
+MiniGui.ResetOnSpawn = false
+MiniGui.IgnoreGuiInset = true
+MiniGui.DisplayOrder = 9997
+MiniGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+local miniHolder = Instance.new("Frame")
+miniHolder.Size = UDim2.fromOffset(160, 160)
+miniHolder.Position = UDim2.new(1, -170, 0, 20)
+miniHolder.BackgroundColor3 = Color3.fromRGB(10, 12, 18)
+miniHolder.BackgroundTransparency = 0.35
+miniHolder.BorderSizePixel = 1
+miniHolder.Parent = MiniGui
+local miniCorner = Instance.new("UICorner")
+miniCorner.CornerRadius = UDim.new(1, 0)
+miniCorner.Parent = miniHolder
+local miniStroke = Instance.new("UIStroke")
+miniStroke.Color = Color3.fromRGB(60, 80, 110)
+miniStroke.Thickness = 1
+miniStroke.Parent = miniHolder
+local miniDots = {}
+
+local function updateMiniEsp(cam, myChar)
+    if not CombatConfig.EspEnabled then
+        miniHolder.Visible = false
+        return
+    end
+    miniHolder.Visible = true
+    local myPos = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myPos then return end
+    local range = 120
+    local idx = 0
+    for _, info in ipairs(GetEnemyModels()) do
+        local hrp = info.model and info.model:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            idx = idx + 1
+            local dot = miniDots[idx]
+            if not dot then
+                dot = Instance.new("Frame")
+                dot.Size = UDim2.fromOffset(7, 7)
+                dot.AnchorPoint = Vector2.new(0.5, 0.5)
+                dot.BorderSizePixel = 0
+                dot.Parent = miniHolder
+                local c = Instance.new("UICorner")
+                c.CornerRadius = UDim.new(1, 0)
+                c.Parent = dot
+                miniDots[idx] = dot
+            end
+            local dx = hrp.Position.X - myPos.Position.X
+            local dz = hrp.Position.Z - myPos.Position.Z
+            local nx = math.clamp(dx / range, -1, 1)
+            local nz = math.clamp(dz / range, -1, 1)
+            dot.Position = UDim2.new(0.5 + nx * 0.45, 0, 0.5 + nz * 0.45, 0)
+            dot.BackgroundColor3 = Color3.fromRGB(255, 76, 94)
+            dot.Visible = true
+        end
+    end
+    for i = idx + 1, #miniDots do
+        if miniDots[i] then miniDots[i].Visible = false end
+    end
+end
+
 local LastEspViewport = Vector2.new(0, 0)
 local function StepEspVisuals(cam, myChar)
     if not cam then return end
@@ -3870,6 +3703,8 @@ local function StepEspVisuals(cam, myChar)
             SizeHolderToViewport(entry.holder)
         end
     end
+    pcall(updateMiniEsp, cam, myChar)
+
     if not CombatConfig.EspEnabled then
         for model, entry in pairs(EspPool) do
             if not model.Parent then
@@ -3916,13 +3751,16 @@ local function StepEspVisuals(cam, myChar)
                     if entry.hpFill then entry.hpFill.Visible = false end
                     if entry.label then entry.label.Visible = false end
                 else
-                    -- Tamanho da caixa em pixels baseado na distancia.
-                    local boxH = math.clamp(7000 / math.max(dist, 1), 40, 320)
-                    local boxW = boxH * 0.55
-                    local cx, cy = vp.X, vp.Y
-                    -- Desloca para cima para caber a cabeca acima do HRP
-                    local topY = cy - boxH * 0.45
-                    local botY = cy + boxH * 0.55
+                    -- Box exato: projetar cabeca (topo) e pes (base) na tela
+                    local headP = head and head.Position or (hrp.Position + Vector3.new(0, 1.5, 0))
+                    local footP = hrp.Position - Vector3.new(0, hrp.Size.Y * 0.5 + 0.6, 0)
+                    local topScr = cam:WorldToViewportPoint(headP + Vector3.new(0, 0.15, 0))
+                    local botScr = cam:WorldToViewportPoint(footP)
+                    local topY = topScr.Y
+                    local botY = botScr.Y
+                    local boxH = math.max(18, botY - topY)
+                    local boxW = math.clamp(boxH * 0.42, 16, 120)
+                    local cx = (topScr.X + botScr.X) * 0.5
                     local left = cx - boxW * 0.5
                     local right = cx + boxW * 0.5
 
