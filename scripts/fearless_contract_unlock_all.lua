@@ -1482,7 +1482,33 @@ local function ResolveGunPivotForBuddy(vmObj, cam, wepId)
     return CFrame.new(finalPos) * gunRot
 end
 
-local GetCurrentWieldedWeaponId
+local function GetCurrentWieldedWeaponId()
+    if WeaponController and type(WeaponController.state) == "function" then
+        local ok, st = pcall(WeaponController.state)
+        if ok and type(st) == "table" then
+            if st.equippedSlot == (WeaponConfig and WeaponConfig.KNIFE_SLOT or 3) then
+                return (WeaponConfig and WeaponConfig.KNIFE) or "Knife"
+            end
+            if ClientWeaponState and type(ClientWeaponState.equipped) == "function" then
+                local eq = ClientWeaponState.equipped(st)
+                if type(eq) == "table" and type(eq.id) == "string" then
+                    return eq.id
+                end
+            end
+            if type(st.slots) == "table" and st.equippedSlot and type(st.slots[st.equippedSlot]) == "table" then
+                return st.slots[st.equippedSlot].id
+            end
+        end
+    end
+    local char = LocalPlayer.Character
+    if char then
+        local attrWep = char:GetAttribute("EquippedWeaponId")
+        if type(attrWep) == "string" and attrWep ~= "" then
+            return attrWep
+        end
+    end
+    return "Knife"
+end
 
 StepFirstPersonBuddy = function(cam, myChar)
     local nowClock = os.clock()
@@ -1569,34 +1595,6 @@ StepFirstPersonBuddy = function(cam, myChar)
         pcall(ActiveFirstPersonBuddy.step, dt, gunPivot, vel)
     end
 end
-end
-
-GetCurrentWieldedWeaponId = function()
-    if WeaponController and type(WeaponController.state) == "function" then
-        local ok, st = pcall(WeaponController.state)
-        if ok and type(st) == "table" then
-            if st.equippedSlot == (WeaponConfig and WeaponConfig.KNIFE_SLOT or 3) then
-                return (WeaponConfig and WeaponConfig.KNIFE) or "Knife"
-            end
-            if ClientWeaponState and type(ClientWeaponState.equipped) == "function" then
-                local eq = ClientWeaponState.equipped(st)
-                if type(eq) == "table" and type(eq.id) == "string" then
-                    return eq.id
-                end
-            end
-            if type(st.slots) == "table" and st.equippedSlot and type(st.slots[st.equippedSlot]) == "table" then
-                return st.slots[st.equippedSlot].id
-            end
-        end
-    end
-    local char = LocalPlayer.Character
-    if char then
-        local attrWep = char:GetAttribute("EquippedWeaponId")
-        if type(attrWep) == "string" and attrWep ~= "" then
-            return attrWep
-        end
-    end
-    return "Knife"
 end
 
 local PreloadAllEquippedSkins
