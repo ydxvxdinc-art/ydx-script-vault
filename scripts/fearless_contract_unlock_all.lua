@@ -4146,8 +4146,12 @@ local function StepCombatFovCircle()
         if FovDrawing then FovDrawing.Visible = false end
         if FovGuiCircle then FovGuiCircle.Visible = false end
     end
-    EspCtrl.Step(cam, LocalPlayer.Character)
-    StepFirstPersonBuddy(cam, LocalPlayer.Character)
+    -- pcall: se qualquer helper estiver nil, nao derruba o RenderStepped
+    -- (isso travava ESP, kill banner e finisher).
+    pcall(EspCtrl.Step, cam, LocalPlayer.Character)
+    if type(StepFirstPersonBuddy) == "function" then
+        pcall(StepFirstPersonBuddy, cam, LocalPlayer.Character)
+    end
 end
 
 table.insert(Connections, RunService.RenderStepped:Connect(StepCombatFovCircle))
