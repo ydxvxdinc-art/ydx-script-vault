@@ -3201,7 +3201,8 @@ local CombatHudRefreshFn = nil
 local MenuExpanded = false
 local ActiveMenuTab = "Combat"
 
--- ============================================================
+local MiniGui
+
 -- ============================================================
 -- 3. GUI - SplixUiLib (mesma logica, so troca o GUI)
 -- ============================================================
@@ -3213,15 +3214,22 @@ if not okLib or type(lib) ~= "table" then
 else
 local Window = lib:new({ textsize = 13.5, font = Enum.Font.RobotoMono, name = "FEARLESS CONTRACT", color = Color3.fromRGB(225, 58, 81) })
 
+-- Redimensiona a janela (a library cria 600x790, muito grande)
+local winRoot = Window.outline
+if winRoot then
+    winRoot.Size = UDim2.new(0, 500, 0, 360)
+    winRoot.Position = UDim2.new(0.5, 0, 0.5, 0)
+end
+
 local CombatPage = Window:page({ name = "Combat" })
 local VisualPage = Window:page({ name = "Visual" })
 local UnlockPage = Window:page({ name = "Unlock" })
 
-local AimSec = CombatPage:section({ name = "Aimbot", side = "left", size = 260 })
-local MiscSec = CombatPage:section({ name = "Misc", side = "right", size = 260 })
-local EspSec = VisualPage:section({ name = "ESP", side = "left", size = 230 })
-local ChamSec = VisualPage:section({ name = "Chams", side = "right", size = 160 })
-local InfoSec = UnlockPage:section({ name = "Unlock All", side = "left", size = 200 })
+local AimSec = CombatPage:section({ name = "Aimbot", side = "left", size = 250 })
+local MiscSec = CombatPage:section({ name = "Misc", side = "right", size = 150 })
+local EspSec = VisualPage:section({ name = "ESP", side = "left", size = 140 })
+local ChamSec = VisualPage:section({ name = "Chams", side = "right", size = 80 })
+local InfoSec = UnlockPage:section({ name = "Unlock All", side = "left", size = 120 })
 
 local function cfg(key) return PersistentState.Combat[key] end
 local function setCfg(key, value)
@@ -3255,6 +3263,7 @@ EspSec:toggle({ name = "Enemy ESP", def = cfg("EspEnabled") == true, callback = 
 EspSec:toggle({ name = "Box ESP", def = cfg("EspBoxes") == true, callback = function(v) setCfg("EspBoxes", v) end })
 EspSec:toggle({ name = "Name ESP", def = cfg("EspNames") == true, callback = function(v) setCfg("EspNames", v) end })
 EspSec:toggle({ name = "Health Bar", def = cfg("EspHealth") == true, callback = function(v) setCfg("EspHealth", v) end })
+EspSec:toggle({ name = "Minimap ESP", def = true, callback = function(v) MiniGui.Enabled = v end })
 
 -- CHAMS
 ChamSec:toggle({ name = "Chams Highlight", def = cfg("EspChams") == true, callback = function(v) setCfg("EspChams", v) end })
@@ -3266,7 +3275,7 @@ InfoSec:button({ name = "Re-Equip Skins", callback = function() ForceRefreshInMa
 CombatPage:openpage()
 end
 
-print("[FEARLESS CONTRACT] Unlock All + Silent Aim + Shaman GUI Loaded!")
+print("[FEARLESS CONTRACT] Unlock All + Silent Aim + Splix GUI Loaded!")
 
 
 -- ============================================================
@@ -3639,7 +3648,7 @@ local function UpdateModelChams(model, entry, vis)
 end
 
 -- Minimap ESP proprio (canto superior direito)
-local MiniGui = Instance.new("ScreenGui")
+MiniGui = Instance.new("ScreenGui")
 MiniGui.Name = "YDX_FC_MiniESP"
 MiniGui.ResetOnSpawn = false
 MiniGui.IgnoreGuiInset = true
