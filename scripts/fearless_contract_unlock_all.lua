@@ -33,14 +33,21 @@ local function xForceCleanupPrevious()
     if _G.YDX_FC_UNLOCK_CLEANUP then
         pcall(_G.YDX_FC_UNLOCK_CLEANUP)
     end
-    -- Destroi qualquer GUI de ESP remanescente
+    -- Destroi TODOS os GUIs de execucoes anteriores (sem duplicatas)
     local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if pg then
         for _, gui in ipairs(pg:GetChildren()) do
-            local name = gui.Name or ""
-            if name == "YDX_FC_ESP_Gui" or name == "YDX_FC_CombatHud" or name == "FC_GuiV2" then
+            local name = string.lower(gui.Name or "")
+            if string.find(name, "ydx_fc") or string.find(name, "splix") or name == "fc_gui_v2" then
                 pcall(function() gui:Destroy() end)
             end
+        end
+    end
+    local cg = game:GetService("CoreGui")
+    for _, gui in ipairs(cg:GetChildren()) do
+        local name = string.lower(gui.Name or "")
+        if string.find(name, "splix") or string.find(name, "shaman") or string.find(name, "fearless") then
+            pcall(function() gui:Destroy() end)
         end
     end
     -- Desliga render steps conhecidos de execucoes antigas
@@ -3304,6 +3311,48 @@ local function LocalEquippedSkinFor(weaponId)
 end
 
 -- KillCelebration payload -> swap in the locally equipped skin banner/sound.
+-- Toca o som de kill da skin localmente (garante que o barulho apareca)
+local function playKillSound(assetId)
+    if type(assetId) ~= "string" or assetId == "" then return end
+    pcall(function()
+        local ok, sound = pcall(function()
+            local s = Instance.new("Sound")
+            s.SoundId = assetId
+            s.Volume = 0.7
+            s.Parent = workspace
+            s:Play()
+            Debris:AddItem(s, 6)
+            return true
+        end)
+        return ok
+    end)
+end
+
+-- Mostra um banner de kill local (garante que o efeito apareca)
+local function showKillBanner(payload, info)
+    if not CombatConfig.SkinKillFx then return end
+    pcall(function()
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not pg then return end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "YDX_FC_KillFx"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.DisplayOrder = 9990
+        sg.Parent = pg
+        local lbl = Instance.new("ImageLabel")
+        lbl.Size = UDim2.fromOffset(220, 70)
+        lbl.Position = UDim2.new(0.5, -110, 0.35, 0)
+        lbl.BackgroundTransparency = 1
+        local bannerId = (info and info.killBannerAssetId) or payload.bannerAssetId
+        if type(bannerId) == "string" and bannerId ~= "" then
+            lbl.Image = bannerId
+        end
+        lbl.Parent = sg
+        Debris:AddItem(sg, 2.2)
+    end)
+end
+
 RemoteTransformMap.KillCelebration = function(payload, userId)
     if not CombatConfig.SkinKillFx or type(payload) ~= "table" or userId ~= LocalPlayer.UserId then
         return payload
@@ -3319,7 +3368,27 @@ RemoteTransformMap.KillCelebration = function(payload, userId)
     if type(info.killSounds) == "table" and #info.killSounds > 0 then
         out.soundAssetId = info.killSounds[math.random(#info.killSounds)]
     end
+    -- Dispara o efeito localmente para garantir que apareca
+    pcall(playKillSound, out.soundAssetId)
+    pcall(showKillBanner, out, info)
     return out
+end
+
+-- Toca a animacao de finisher localmente quando matamos
+local function playFinisherAnim()
+    if not CombatConfig.SkinFinisher then return end
+    pcall(function()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if not animator then return end
+        local a = Instance.new("Animation")
+        a.AnimationId = "rbxassetid://" .. tostring((WeaponConfig and WeaponConfig.FINISHER_ANIM) or 0)
+        local loaded = animator:LoadAnimation(a)
+        loaded.Priority = Enum.AnimationPriority.Action
+        loaded:Play()
+    end)
 end
 
 -- KillFeed payload -> swap skinId so FinisherFx plays our skin finisher.
@@ -3330,6 +3399,7 @@ RemoteTransformMap.KillFeed = function(payload)
     if not skinId then return payload end
     local out = table.clone(payload)
     out.skinId = skinId
+    pcall(playFinisherAnim)
     return out
 end
 
@@ -3775,10 +3845,11 @@ local function StepEspVisuals(cam, myChar)
                     if entry.hpFill then entry.hpFill.Visible = false end
                     if entry.label then entry.label.Visible = false end
                 else
-                    -- Box exato: projetar cabeca (topo) e pes (base) na tela
-                    local headP = head and head.Position or (hrp.Position + Vector3.new(0, 1.5, 0))
-                    local footP = hrp.Position - Vector3.new(0, hrp.Size.Y * 0.5 + 0.6, 0)
-                    local topScr = cam:WorldToViewportPoint(headP + Vector3.new(0, 0.15, 0))
+                    -- Box exato: topo da cabeca ate os pes, usando altura real do Humanoid
+                    local hip = hum and hum.HipHeight or 2
+                    local headTop = head and (head.Position + Vector3.new(0, head.Size.Y * 0.5, 0)) or (hrp.Position + Vector3.new(0, 2.0, 0))
+                    local footP = hrp.Position - Vector3.new(0, hip + 0.5, 0)
+                    local topScr = cam:WorldToViewportPoint(headTop)
                     local botScr = cam:WorldToViewportPoint(footP)
                     local topY = topScr.Y
                     local botY = botScr.Y
