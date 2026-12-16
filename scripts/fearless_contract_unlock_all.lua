@@ -3369,8 +3369,16 @@ local function TriggerOnTarget()
     return false
 end
 
+-- Hotkey do aimbot: so puxa a mira enquanto o botao estiver segurado.
+-- MouseButton2 (direito) por padrao. Mude aqui se quiser outra tecla.
+local AIMBOT_HOTKEY = Enum.UserInputType.MouseButton2
+
 local function StepAimbot(dt)
     if not CombatConfig.Aimbot then
+        ReleaseAimbotLock()
+        return end
+    -- so ativa com o hotkey pressionado (evita puxar "do nada")
+    if not UserInputService:IsMouseButtonPressed(AIMBOT_HOTKEY) then
         ReleaseAimbotLock()
         return end
     if LocalPlayer:GetAttribute("TacticalMenuOpen") == true then
