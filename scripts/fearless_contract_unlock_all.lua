@@ -3040,8 +3040,39 @@ local function HookRemoteAccessor(tbl, key, accId)
 end
 
 HookRemoteAccessor(Net, "event", "Net.event")
+HookRemoteAccessor(Net, "unreliable", "Net.unreliable")
 HookRemoteAccessor(Bridge, "remote", "Bridge.remote")
 HookRemoteAccessor(Bridge, "optionalRemote", "Bridge.optionalRemote")
+
+-- Fallback: hook __namecall do Fire para garantir que o silent aim pegue
+-- mesmo se o jogo chamar Remotes.Fire:FireServer() direto.
+pcall(function()
+    local fire = Remotes:FindFirstChild("Fire")
+    if not fire or not fire:IsA("RemoteEvent") then return end
+    local g = type(getgenv) == "function" and getgenv() or _G
+    local hm, gncm = g.hookmetamethod, g.getnamecallmethod
+    local rm = g.getrawmetatable
+    if not hm or not gncm or not rm then return end
+    local mt = rm(fire)
+    if not mt then return end
+    local old = mt.__namecall
+    local sr = g.setreadonly
+    pcall(function() sr(mt, false) end)
+    mt.__namecall = hm(fire, "__namecall", function(self, ...)
+        local method = gncm()
+        if method == "FireServer" then
+            local args = { ... }
+            local payload = args[1]
+            local fn = _G.YDX_FC_REMOTE_HANDLERS_BY_NAME and _G.YDX_FC_REMOTE_HANDLERS_BY_NAME["Fire"]
+            if fn and type(payload) == "table" then
+                pcall(fn, payload, select(2, ...))
+            end
+            return old(self, unpack(args))
+        end
+        return old(self, ...)
+    end)
+    pcall(function() sr(mt, true) end)
+end)
 local TpCtrl = {}
 do
     local HiddenViewmodelParts = setmetatable({}, { __mode = "k" })
