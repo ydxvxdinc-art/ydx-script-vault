@@ -61,7 +61,7 @@ local function speciesValue(speciesId)
     if valueCache[speciesId] ~= nil then return valueCache[speciesId] end
     local v = 0
     pcall(function()
-        local ok, res = pcall(function() return EC.IncomeFor(speciesId, 1, 1) end)
+        local ok, res = pcall(function() return EC.IncomeFor(speciesId, 1) end)
         if ok and type(res) == "number" then
             v = res
         elseif ok and type(res) == "table" then
@@ -364,7 +364,8 @@ table.insert(STATE.conns, RunService.Heartbeat:Connect(function()
                 local dist = (pos - camPos).Magnitude
                 if dist <= maxDist then
                     local sp, onScreen = cam:WorldToViewportPoint(pos)
-                    local txt = string.format("%s [%s] R$%d | %dm", e.info.name, e.info.rarity, e.info.value, math.floor(dist))
+                    local valStr = e.info.value >= 1000 and string.format("%.1fk", e.info.value / 1000) or tostring(e.info.value)
+                    local txt = string.format("%s [%s] R$%s | %dm", e.info.name, e.info.rarity, valStr, math.floor(dist))
                     if e.lastTxt ~= txt then
                         e.lastTxt = txt
                         e.label.Text = txt
