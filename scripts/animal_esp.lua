@@ -352,7 +352,7 @@ table.insert(STATE.conns, RunService.Heartbeat:Connect(function()
     if not cam then return end
     local camPos = cam.CFrame.Position
     local vp = cam.ViewportSize
-    local maxSq = STATE.maxDist * STATE.maxDist
+    local maxDist = STATE.maxDist
     local visibleCount = 0
 
     for _, animal in ipairs(AnimalsFolder:GetChildren()) do
@@ -361,10 +361,9 @@ table.insert(STATE.conns, RunService.Heartbeat:Connect(function()
             local pos = piv.Position
             local e = getEntry(animal)
             if passesFilter(e.info) then
-                local dSq = (pos - camPos).MagnitudeSquared
-                if dSq <= maxSq then
+                local dist = (pos - camPos).Magnitude
+                if dist <= maxDist then
                     local sp, onScreen = cam:WorldToViewportPoint(pos)
-                    local dist = math.sqrt(dSq)
                     local txt = string.format("%s [%s] R$%d | %dm", e.info.name, e.info.rarity, e.info.value, math.floor(dist))
                     if e.lastTxt ~= txt then
                         e.lastTxt = txt
