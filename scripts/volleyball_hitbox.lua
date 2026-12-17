@@ -108,6 +108,7 @@ local Config = {
 
     -- Visuals: Ball Trajectory Prediction & Player Body Aim Lines
     BallPredictionEnabled = true,       -- Smooth gradient trajectory arc + landing ring
+    BallLandingRingEnabled = true,      -- The ring showing where the ball will land (toggle independently)
     HeadLookDirectionEnabled = false,   -- Straight line showing where each player's whole body is aiming
     HeadLookLineLength = 22.0,          -- Length in studs of the body aim line
     HeadLookLineVisibility = 0.85,      -- 1 = 100% Solid (Transparency 0), 0 = Invisible (Transparency 1)
@@ -153,6 +154,16 @@ local Config = {
     CustomLevelEnabled = false,
     CustomLevelValue = "999",
 
+    -- Apply custom name everywhere: chat, point/kill banners, replays, MVP
+    CustomNameEverywhere = true,
+    -- Ranked banner: oscillating wins/losses (W 300-500, L 100-200)
+    CustomRankStatsEnabled = true,
+    RankWinsMin = 300,
+    RankWinsMax = 500,
+    RankLossesMin = 100,
+    RankLossesMax = 200,
+    RankStatsUpdateEvery = 3, -- seconds between oscillations
+
     -- Saved HUD position & visibility
     MenuVisible = true,
     PosXScale = 1,
@@ -177,6 +188,7 @@ local function saveHitboxConfig()
             ShowMoveHitbox = Config.ShowMoveHitbox,
             BypassCanInteract = Config.BypassCanInteract,
             BallPredictionEnabled = Config.BallPredictionEnabled,
+            BallLandingRingEnabled = Config.BallLandingRingEnabled,
             HeadLookDirectionEnabled = Config.HeadLookDirectionEnabled,
             HeadLookLineLength = Config.HeadLookLineLength,
             HeadLookLineVisibility = Config.HeadLookLineVisibility,
@@ -204,6 +216,12 @@ local function saveHitboxConfig()
             CustomRankValue = Config.CustomRankValue,
             CustomLevelEnabled = Config.CustomLevelEnabled,
             CustomLevelValue = Config.CustomLevelValue,
+            CustomNameEverywhere = Config.CustomNameEverywhere,
+            CustomRankStatsEnabled = Config.CustomRankStatsEnabled,
+            RankWinsMin = Config.RankWinsMin,
+            RankWinsMax = Config.RankWinsMax,
+            RankLossesMin = Config.RankLossesMin,
+            RankLossesMax = Config.RankLossesMax,
             MenuVisible = Config.MenuVisible,
             PosXScale = Config.PosXScale,
             PosXOffset = Config.PosXOffset,
@@ -239,6 +257,7 @@ local function loadHitboxConfig()
         if type(data.ShowMoveHitbox) == "boolean" then Config.ShowMoveHitbox = data.ShowMoveHitbox end
         Config.BypassCanInteract = true
         if type(data.BallPredictionEnabled) == "boolean" then Config.BallPredictionEnabled = data.BallPredictionEnabled end
+        if type(data.BallLandingRingEnabled) == "boolean" then Config.BallLandingRingEnabled = data.BallLandingRingEnabled end
         if type(data.HeadLookDirectionEnabled) == "boolean" then Config.HeadLookDirectionEnabled = data.HeadLookDirectionEnabled end
         if type(data.HeadLookLineLength) == "number" then Config.HeadLookLineLength = math.clamp(data.HeadLookLineLength, 6.0, 50.0) end
         if type(data.HeadLookLineVisibility) == "number" then Config.HeadLookLineVisibility = math.clamp(data.HeadLookLineVisibility, 0, 1) end
@@ -258,6 +277,12 @@ local function loadHitboxConfig()
         if type(data.CustomRankValue) == "string" and data.CustomRankValue ~= "" then Config.CustomRankValue = data.CustomRankValue end
         if type(data.CustomLevelEnabled) == "boolean" then Config.CustomLevelEnabled = data.CustomLevelEnabled end
         if type(data.CustomLevelValue) == "string" and data.CustomLevelValue ~= "" then Config.CustomLevelValue = data.CustomLevelValue end
+        if type(data.CustomNameEverywhere) == "boolean" then Config.CustomNameEverywhere = data.CustomNameEverywhere end
+        if type(data.CustomRankStatsEnabled) == "boolean" then Config.CustomRankStatsEnabled = data.CustomRankStatsEnabled end
+        if tonumber(data.RankWinsMin) then Config.RankWinsMin = math.floor(tonumber(data.RankWinsMin)) end
+        if tonumber(data.RankWinsMax) then Config.RankWinsMax = math.floor(tonumber(data.RankWinsMax)) end
+        if tonumber(data.RankLossesMin) then Config.RankLossesMin = math.floor(tonumber(data.RankLossesMin)) end
+        if tonumber(data.RankLossesMax) then Config.RankLossesMax = math.floor(tonumber(data.RankLossesMax)) end
         if type(data.MenuVisible) == "boolean" then Config.MenuVisible = data.MenuVisible end
         if type(data.PosXScale) == "number" then Config.PosXScale = data.PosXScale end
         if type(data.PosXOffset) == "number" then Config.PosXOffset = data.PosXOffset end
@@ -2467,7 +2492,7 @@ local function updateBallPredictionVisual()
         end
     end
 
-    if landingPos and predLandingOuterRing and predLandingInnerDot then
+    if landingPos and predLandingOuterRing and predLandingInnerDot and Config.BallLandingRingEnabled then
         local ringCF = CFrame.new(landingPos) * CFrame.Angles(math.rad(90), 0, 0)
         local pulse = 1.0 + 0.08 * math.sin(os.clock() * 7.0)
         predLandingOuterRing.InnerRadius = 1.30 * pulse
@@ -2896,6 +2921,33 @@ BallVisSection:AddToggle({
         end
     end
 })
+
+BallVisSection:AddToggle({
+    text = "Ball Landing Ring (where it falls)",
+    flag = "vbl_ball_landing_ring",
+    state = Config.BallLandingRingEnabled,
+    callback = function(bool)
+        Config.BallLandingRingEnabled = bool
+        if not bool then
+            if predLandingOuterRing then predLandingOuterRing.Visible = false end
+            if predLandingInnerDot then predLandingInnerDot.Visible = false end
+        end
+        if not isInitializingUI then
+            saveHitboxConfig()
+        end
+    end
+})
+
+BallVisSection:AddToggle({
+    text = "Custom Name Everywhere (chat/banners/replays)",
+    flag = "vbl_custom_name_everywhere",
+    state = Config.CustomNameEverywhere,
+    callback = function(bool)
+        Config.CustomNameEverywhere = bool
+        if not isInitializingUI then saveHitboxConfig() end
+    end
+})
+
 
 -- 3. Movement & Slam Section (Right Top)
 local leadFeetBind = nil
@@ -3788,6 +3840,8 @@ pcall(function()
     end
 end)
 
+local RankStatsState = nil
+
 local OriginalTrueStats = {
     Name = LocalPlayer.Name,
     DisplayName = LocalPlayer.DisplayName,
@@ -3862,6 +3916,107 @@ if type(PlayerCardHelperRef) == "table" and type(PlayerCardHelperRef.playerDispl
         return disp
     end
 end
+
+-- ============================================================
+-- Custom Name EVERYWHERE: chat, point/aced banners, replays, MVP.
+-- Replaces any occurrence of the real name/DisplayName in chat
+-- messages and remote payloads with the configured custom name.
+-- ============================================================
+local function getCustomNameForPlayer(plr)
+    if not plr or not plr:IsA("Player") then return nil end
+    if plr == LocalPlayer then
+        if Config.CustomNameEnabled and tostring(Config.CustomNameValue or "") ~= "" then
+            return tostring(Config.CustomNameValue)
+        end
+        return nil
+    end
+    local pv = peerVisualStates[tostring(plr.UserId)]
+    if pv and pv.nOn and type(pv.n) == "string" and pv.n ~= "" then
+        return pv.n
+    end
+    return nil
+end
+
+local function replaceNameInString(s)
+    if type(s) ~= "string" or s == "" then return s end
+    if not Config.CustomNameEverywhere then return s end
+    local out = s
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local custom = getCustomNameForPlayer(plr)
+        if custom then
+            local real = plr.Name
+            local disp = plr.DisplayName
+            if real and real ~= "" and real ~= custom then
+                out = string.gsub(out, real, custom)
+            end
+            if disp and disp ~= "" and disp ~= real and disp ~= custom then
+                out = string.gsub(out, disp, custom)
+            end
+        end
+    end
+    return out
+end
+
+local function replaceNamesInTable(t, seen, depth)
+    if type(t) ~= "table" or depth > 6 then return end
+    seen = seen or {}
+    if seen[t] then return end
+    seen[t] = true
+    for k, v in pairs(t) do
+        if type(v) == "string" then
+            t[k] = replaceNameInString(v)
+        elseif type(v) == "table" then
+            replaceNamesInTable(v, seen, depth + 1)
+        end
+    end
+end
+
+-- TextChatService: rewrite display names in outgoing/incoming chat messages
+pcall(function()
+    local TCS = game:GetService("TextChatService")
+    if TCS and type(TCS.OnIncomingMessage) ~= "nil" then
+        local orig = TCS.OnIncomingMessage
+        TCS.OnIncomingMessage = function(message)
+            local ok, res = pcall(function()
+                if type(message) == "table" then
+                    if type(message.Text) == "string" then message.Text = replaceNameInString(message.Text) end
+                    if type(message.PrefixText) == "string" then message.PrefixText = replaceNameInString(message.PrefixText) end
+                end
+                return message
+            end)
+            if ok and res then return res end
+            if type(orig) == "function" then return orig(message) end
+            return message
+        end
+    end
+end)
+
+-- Legacy Chat: hook SendMessage and OnClientEvent that carry player names/banners
+pcall(function()
+    local Chat = game:GetService("Chat")
+    if not Chat then return end
+    local function hookRemote(inst)
+        if not inst or not (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction")) then return end
+        local nm = string.lower(inst.Name)
+        local relevant = string.find(nm, "chat") or string.find(nm, "say") or string.find(nm, "message")
+            or string.find(nm, "feed") or string.find(nm, "ace") or string.find(nm, "kill")
+            or string.find(nm, "point") or string.find(nm, "banner") or string.find(nm, "replay")
+        if not relevant then return end
+        if inst:IsA("RemoteEvent") then
+            local old = inst.OnClientEvent
+            inst.OnClientEvent:Connect(function(...)
+                local args = { ... }
+                replaceNamesInTable(args, {}, 0)
+                -- re-fire the original listeners with rewritten args via firesignal if present
+                if type(firesignal) == "function" then
+                    pcall(firesignal, old, table.unpack(args))
+                end
+            end)
+        end
+    end
+    for _, inst in ipairs(Chat:GetDescendants()) do hookRemote(inst) end
+    for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do hookRemote(inst) end
+end)
 
 -- Apply overhead nametag, ScoreboardController, PlayerDatas (Party), Inspect, RankedQueue, and Tab Leaderboard for any target player
 local function applyPlayerVisualEntry(plr, visCfg, origSt, isSelf, forceUIRebuild)
@@ -4057,6 +4212,36 @@ local function applyPlayerVisualEntry(plr, visCfg, origSt, isSelf, forceUIRebuil
                         end
                     end
                 end
+                -- Custom rank stats: oscillating W 300-500 / L 100-200 (Season banner)
+                if Config.CustomRankStatsEnabled and isSelf and rankId >= 0 then
+                    local nowStats = os.clock()
+                    if not RankStatsState then
+                        RankStatsState = {
+                            nextAt = 0,
+                            wins = math.random(Config.RankWinsMin, Config.RankWinsMax),
+                            losses = math.random(Config.RankLossesMin, Config.RankLossesMax),
+                        }
+                    end
+                    if nowStats >= RankStatsState.nextAt then
+                        RankStatsState.wins = math.random(Config.RankWinsMin, Config.RankWinsMax)
+                        RankStatsState.losses = math.random(Config.RankLossesMin, Config.RankLossesMax)
+                        RankStatsState.nextAt = nowStats + (tonumber(Config.RankStatsUpdateEvery) or 3)
+                    end
+                    for _, modeKey in ipairs(RANKED_QUEUE_KEYS) do
+                        local mTbl = seasonal.Ranked[modeKey]
+                        if type(mTbl) == "table" then
+                            local wantGames = RankStatsState.wins + RankStatsState.losses
+                            if mTbl.Wins ~= RankStatsState.wins or mTbl.Games ~= wantGames then
+                                mTbl.Wins = RankStatsState.wins
+                                mTbl.Games = wantGames
+                                changedAny = true
+                            end
+                            -- losses is derived as Games - Wins; store explicitly too for custom UIs
+                            mTbl.Losses = RankStatsState.losses
+                        end
+                    end
+                end
+
                 if changedAny and forceUIRebuild then
                     pcall(withNormalIdentity, SessionStateRef.seasonal, table.clone(seasonal))
                 end
