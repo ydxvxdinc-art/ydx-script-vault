@@ -322,7 +322,9 @@ local function getEntry(animal)
     dot.BorderSizePixel = 0
     dot.Parent = espGui
     Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-    e = { label = lbl, dot = dot, info = animalInfo(animal) }
+    local info = animalInfo(animal)
+    local width = math.max(150, #info.name * 5 + 70)
+    e = { label = lbl, dot = dot, info = info, width = width }
     STATE.pool[animal] = e
     return e
 end
@@ -338,7 +340,7 @@ table.insert(STATE.conns, RunService.Heartbeat:Connect(function()
     if not STATE.alive then return end
     local now = os.clock()
     if now < STATE.espNextAt then return end
-    STATE.espNextAt = now + 1/30
+    STATE.espNextAt = now + 1/20 -- 20Hz: suave e leve
 
     if not STATE.enabled or not AnimalsFolder then
         for _, e in pairs(STATE.pool) do
@@ -350,76 +352,97 @@ table.insert(STATE.conns, RunService.Heartbeat:Connect(function()
 
     local cam = workspace.CurrentCamera
     if not cam then return end
-    local camPos = cam.CFrame.Position
-    local vp = cam.ViewportSize
+    local camCF = cam.CFrame
+    local camPos = camCF.Position
+    local look = camCF.LookVector
+    local right = camCF.RightVector
+    local up = camCF.UpVector
+    local vpX = cam.ViewportSize.X * 0.5
+    local vpY = cam.ViewportSize.Y * 0.5
+    local edgeX = cam.ViewportSize.X * 0.45
+    local edgeY = cam.ViewportSize.Y * 0.45
+    local screenX = cam.ViewportSize.X
+    local screenY = cam.ViewportSize.Y
     local maxDist = STATE.maxDist
     local visibleCount = 0
+    local cacheCount = 0
 
-    for _, animal in ipairs(AnimalsFolder:GetChildren()) do
-        local okP, piv = pcall(function() return animal:GetPivot() end)
-        if okP and piv then
-            local pos = piv.Position
-            local e = getEntry(animal)
-            if passesFilter(e.info) then
-                local dist = (pos - camPos).Magnitude
+    for animal, e in pairs(STATE.pool) do
+        local parent = animal.Parent
+        if not parent then
+            if e.label and e.label.Parent then e.label:Destroy() end
+            if e.dot and e.dot.Parent then e.dot:Destroy() end
+            STATE.pool[animal] = nil
+        else
+            cacheCount = cacheCount + 1
+            local pos = e.pos
+            -- GetPivot is cheap for a Model; no pcall per frame
+            local ok, piv = pcall(animal.GetPivot, animal)
+            if ok and piv then
+                pos = piv.Position
+                e.pos = pos
+            end
+            local show = pos and passesFilter(e.info)
+            if show then
+                local dx = pos.X - camPos.X
+                local dy = pos.Y - camPos.Y
+                local dz = pos.Z - camPos.Z
+                local dist = math.sqrt(dx*dx + dy*dy + dz*dz)
                 if dist <= maxDist then
-                    local sp, onScreen = cam:WorldToViewportPoint(pos)
-                    local valStr = e.info.value >= 1000 and string.format("%.1fk", e.info.value / 1000) or tostring(e.info.value)
-                    local txt = string.format("%s [%s] R$%s | %dm", e.info.name, e.info.rarity, valStr, math.floor(dist))
-                    if e.lastTxt ~= txt then
-                        e.lastTxt = txt
-                        e.label.Text = txt
+                    -- reuse cached text; only format when distance bucket changes
+                    local bucket = math.floor(dist / 5)
+                    if e.bucket ~= bucket or e.txt == nil then
+                        e.bucket = bucket
+                        local valStr = e.valStr or (e.info.value >= 1000 and string.format("%.1fk", e.info.value / 1000) or tostring(e.info.value))
+                        e.valStr = valStr
+                        e.txt = string.format("%s [%s] R$%s | %dm", e.info.name, e.info.rarity, valStr, bucket * 5)
+                        e.label.Text = e.txt
                         e.label.TextColor3 = e.info.color
-                        e.label.Size = UDim2.fromOffset(math.max(150, #txt * 6.2 + 12), 18)
+                        e.label.Size = UDim2.fromOffset(e.width or 170, 18)
                     end
+                    local sp, onScreen = cam:WorldToViewportPoint(pos)
                     if onScreen and sp.Z > 0.5 then
                         e.label.Position = UDim2.fromOffset(sp.X, sp.Y - 14)
-                        e.label.Visible = true
-                        e.dot.Visible = false
+                        if not e.label.Visible then e.label.Visible = true end
+                        if e.dot.Visible then e.dot.Visible = false end
                         visibleCount = visibleCount + 1
                     elseif STATE.showOffscreen then
-                        -- clamp to screen edge with a marker dot
-                        local dir = pos - camPos
-                        local look = cam.CFrame.LookVector
-                        local right = cam.CFrame.RightVector
-                        local up = cam.CFrame.UpVector
-                        local x = dir:Dot(right)
-                        local y = -dir:Dot(up)
-                        local z = dir:Dot(look)
-                        if z < 0.1 then x = -x; y = -y; z = math.abs(z) end
-                        local scale = math.min(vp.X * 0.45 / math.max(math.abs(x), 0.001), vp.Y * 0.45 / math.max(math.abs(y), 0.001))
-                        local sx = math.clamp(vp.X * 0.5 + x * (scale / math.max(z, 0.1)), 12, vp.X - 12)
-                        local sy = math.clamp(vp.Y * 0.5 + y * (scale / math.max(z, 0.1)), 12, vp.Y - 12)
+                        local x = dx * right.X + dy * right.Y + dz * right.Z
+                        local y = -(dx * up.X + dy * up.Y + dz * up.Z)
+                        local z = dx * look.X + dy * look.Y + dz * look.Z
+                        if z < 0.1 then x = -x; y = -y; z = -z end
+                        local sc = math.min(edgeX / math.max(math.abs(x), 0.001), edgeY / math.max(math.abs(y), 0.001))
+                        local sx = math.clamp(vpX + x * (sc / math.max(z, 0.001)), 12, screenX - 12)
+                        local sy = math.clamp(vpY + y * (sc / math.max(z, 0.001)), 12, screenY - 12)
                         e.dot.Position = UDim2.fromOffset(sx, sy)
-                        e.dot.BackgroundColor3 = e.info.color
-                        e.dot.Visible = true
-                        e.label.Visible = false
+                        if e.dot.BackgroundColor3 ~= e.info.color then e.dot.BackgroundColor3 = e.info.color end
+                        if not e.dot.Visible then e.dot.Visible = true end
+                        if e.label.Visible then e.label.Visible = false end
                     else
-                        e.label.Visible = false
-                        e.dot.Visible = false
+                        if e.label.Visible then e.label.Visible = false end
+                        if e.dot.Visible then e.dot.Visible = false end
                     end
                 else
-                    e.label.Visible = false
-                    e.dot.Visible = false
+                    if e.label.Visible then e.label.Visible = false end
+                    if e.dot.Visible then e.dot.Visible = false end
                 end
             else
-                e.label.Visible = false
-                e.dot.Visible = false
+                if e.label.Visible then e.label.Visible = false end
+                if e.dot.Visible then e.dot.Visible = false end
             end
         end
     end
 
-    -- remove stale
-    local live = {}
-    for _, a in ipairs(AnimalsFolder:GetChildren()) do live[a] = true end
-    for animal, e in pairs(STATE.pool) do
-        if not live[animal] or not animal.Parent then
-            if e.label and e.label.Parent then e.label:Destroy() end
-            if e.dot and e.dot.Parent then e.dot:Destroy() end
-            STATE.pool[animal] = nil
+    -- add new animals only when the folder changes (cheap count check)
+    local kids = AnimalsFolder:GetChildren()
+    if #kids ~= cacheCount then
+        for _, animal in ipairs(kids) do
+            if not STATE.pool[animal] then getEntry(animal) end
         end
     end
-    countLabel.Text = "Visible: " .. visibleCount .. " | Cached: " .. (function() local n=0 for _ in pairs(STATE.pool) do n=n+1 end return n end)()
+    if countLabel.Text ~= ("Visible: " .. visibleCount .. " | Cached: " .. cacheCount) then
+        countLabel.Text = "Visible: " .. visibleCount .. " | Cached: " .. cacheCount
+    end
 end))
 
 GENV.__ANIMAL_ESP_CLEANUP = function()
