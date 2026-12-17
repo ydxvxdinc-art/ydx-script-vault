@@ -1039,6 +1039,38 @@
 
     const FALLBACK_SCRIPTS = [
       {
+        id: "pesca-brasil-auto",
+        title: "Pesca Brasil — Auto Pesca + ESP Peixes",
+        game: "Pesca Brasil",
+        gameUrl: "https://www.roblox.com/games/84771721301438",
+        placeIds: [84771721301438],
+        category: "AUTO PESCA + ESP",
+        file: "scripts/pesca_brasil_auto_esp.lua",
+        badge: "AUTO FISH",
+        accent: "#24a574",
+        updated: "2026-12-17",
+        description: "Auto-pesca com puxao automatico e ESP otimizado de peixes (nome, peso e valor R$).",
+        features: ["Auto-pesca anti-arrebento", "Puxao automatico", "ESP peixes nome/peso/valor", "ESP otimizado 30Hz"]
+      },
+      {
+        id: "gamepass-unlock-all",
+        title: "Gamepass Unlock All - 9 Passes (Prime Hub)",
+        game: "Prime Hub / Turbo Soccer",
+        gameUrl: "https://www.roblox.com/games/72708474319092",
+        placeIds: [72708474319092],
+        category: "GAMEPASS UNLOCK",
+        file: "scripts/gamepass_unlock_all.lua",
+        badge: "9 GAMEPASSES",
+        accent: "#eab308",
+        updated: "2026-12-15",
+        description: "Desbloqueia as 9 gamepasses do jogo com toggle individual para ativar/desativar cada uma.",
+        features: [
+          "9 gamepasses desbloqueadas",
+          "Toggle individual ON/OFF",
+          "Hook MarketplaceService + modulos Shared + atributos"
+        ]
+      },
+      {
         id: "pro-drifter",
         title: "Pro Drifter — Auto Drift & Drive",
         game: "Drift / Car Games",
@@ -1581,6 +1613,10 @@
       }
     };
     const SCRIPTS_EN = {
+      "pesca-brasil-auto": {
+        description: "Auto-fishing with automatic hook pull and optimized fish ESP (name, weight and R$ value).",
+        features: ["Auto-fish anti-break", "Automatic hook pull", "Fish ESP name/weight/value", "Optimized 30Hz ESP"]
+      },
       "pro-drifter": {
         description: "Automatic drifting that detects the car and the current map's gates, controls steer/throttle/handbrake to hold a stable drift angle, and follows the gates. Works on any map.",
         features: ["Auto-detects car and gates", "Stable target-angle drift", "Follows current map gates", "On/off GUI"]

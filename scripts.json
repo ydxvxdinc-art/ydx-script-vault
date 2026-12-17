@@ -1,5 +1,46 @@
 [
   {
+    "id": "pesca-brasil-auto",
+    "title": "Pesca Brasil - Auto Pesca + ESP Peixes",
+    "game": "Pesca Brasil",
+    "placeIds": [
+      84771721301438
+    ],
+    "universeId": 10775608855,
+    "category": "AUTO PESCA + ESP",
+    "file": "scripts/pesca_brasil_auto_esp.lua",
+    "badge": "AUTO FISH",
+    "accent": "#24a574",
+    "updated": "2026-12-17",
+    "description": "Auto-pesca que maneja freio, A/D e recolhimento com protecao anti-arrebento e puxao automatico, mais ESP otimizado de peixes com nome, peso e valor R$.",
+    "features": [
+      "Auto-pesca com anti-arrebento",
+      "Puxao automatico",
+      "ESP peixes nome/peso/valor",
+      "ESP otimizado 30Hz"
+    ]
+  },
+  {
+    "id": "gamepass-unlock-all",
+    "title": "Gamepass Unlock All - 9 Passes (Prime Hub)",
+    "game": "Prime Hub / Turbo Soccer",
+    "placeIds": [
+      72708474319092
+    ],
+    "universeId": 10771508240,
+    "category": "GAMEPASS UNLOCK",
+    "file": "scripts/gamepass_unlock_all.lua",
+    "badge": "9 GAMEPASSES",
+    "accent": "#eab308",
+    "updated": "2026-12-15",
+    "description": "Desbloqueia as 9 gamepasses do jogo (Big Car Pack, Second AI, Offline Training, Fast Forward, Premium Tracks, Starter Pack, Mega Car Pack, 2x Experience, Small Car Pack) com toggle individual para ativar/desativar cada uma.",
+    "features": [
+      "9 gamepasses desbloqueadas",
+      "Toggle individual ON/OFF",
+      "Hook MarketplaceService + modulos Shared + atributos"
+    ]
+  },
+  {
     "id": "pro-drifter",
     "title": "Pro Drifter - Auto Drift & Drive",
     "game": "Drift / Car Games",
