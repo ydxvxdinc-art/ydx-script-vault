@@ -3991,32 +3991,10 @@ pcall(function()
     end
 end)
 
--- Legacy Chat: hook SendMessage and OnClientEvent that carry player names/banners
-pcall(function()
-    local Chat = game:GetService("Chat")
-    if not Chat then return end
-    local function hookRemote(inst)
-        if not inst or not (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction")) then return end
-        local nm = string.lower(inst.Name)
-        local relevant = string.find(nm, "chat") or string.find(nm, "say") or string.find(nm, "message")
-            or string.find(nm, "feed") or string.find(nm, "ace") or string.find(nm, "kill")
-            or string.find(nm, "point") or string.find(nm, "banner") or string.find(nm, "replay")
-        if not relevant then return end
-        if inst:IsA("RemoteEvent") then
-            local old = inst.OnClientEvent
-            inst.OnClientEvent:Connect(function(...)
-                local args = { ... }
-                replaceNamesInTable(args, {}, 0)
-                -- re-fire the original listeners with rewritten args via firesignal if present
-                if type(firesignal) == "function" then
-                    pcall(firesignal, old, table.unpack(args))
-                end
-            end)
-        end
-    end
-    for _, inst in ipairs(Chat:GetDescendants()) do hookRemote(inst) end
-    for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do hookRemote(inst) end
-end)
+-- Legacy Chat: name rewriting is handled by TextChatService above and by the
+-- PlayerCard/MVP hooks. Do NOT connect OnClientEvent + firesignal here: firing
+-- the same signal from inside its own listener recurses forever and crashes the
+-- client a few seconds in when the game starts emitting point/banner events.
 
 -- Apply overhead nametag, ScoreboardController, PlayerDatas (Party), Inspect, RankedQueue, and Tab Leaderboard for any target player
 local function applyPlayerVisualEntry(plr, visCfg, origSt, isSelf, forceUIRebuild)
