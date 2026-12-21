@@ -45,6 +45,7 @@ local CFG = {
 	BotStyle = "SMART PRO", -- "SMART PRO", "3PT HUNTER", "SLASHER"
 	BotSmartPass = true,
 	BotAbilities = true,
+	RageMode = false,
 	UnlockCosmetics = true,
 	UnlockPasses = true,
 	AutoSkipSpin = true,
@@ -114,6 +115,7 @@ local function savePreset()
 				BotStyle = CFG.BotStyle,
 				BotSmartPass = CFG.BotSmartPass,
 				BotAbilities = CFG.BotAbilities,
+				RageMode = CFG.RageMode,
 				UnlockCosmetics = CFG.UnlockCosmetics,
 				UnlockPasses = CFG.UnlockPasses,
 				AutoSkipSpin = CFG.AutoSkipSpin,
@@ -563,6 +565,24 @@ local BotMem = {
 	botHolding = false,
 	holdStartAt = 0,
 }
+
+-- Rage Mode: super-block closeout driven only by simulated player input.
+-- Config/table values are backed up and restored; no remote or packet is touched.
+local RAGE = { lastJumpAt = 0, blockUntil = 0, targetIdx = nil }
+local RAGE_CFG_BACKUP = nil
+local function setRageHitbox(on)
+	if on then
+		if not RAGE_CFG_BACKUP and type(Config.play) == "table" then
+			RAGE_CFG_BACKUP = { contestFt = Config.play.contestFt, reach = Config.play.reach }
+			Config.play.contestFt = (tonumber(Config.play.contestFt) or 8) + 4.5
+			Config.play.reach = (tonumber(Config.play.reach) or 4.4) + 2.2
+		end
+	elseif RAGE_CFG_BACKUP then
+		Config.play.contestFt = RAGE_CFG_BACKUP.contestFt
+		Config.play.reach = RAGE_CFG_BACKUP.reach
+		RAGE_CFG_BACKUP = nil
+	end
+end
 
 local OFFBALL_SPOTS = {
 	{ 25, 31 },
@@ -1565,6 +1585,30 @@ local function computeBotFrame(s)
 			local dxB, dyB = bx - me.x, by - me.y
 			local distB = len2(dxB, dyB)
 
+			-- RAGE MODE: launch immediately into the release pocket and stay glued to it.
+			-- Only simulated input is emitted; the opponent cannot see a teleport.
+			if CFG.RageMode then
+				local canRage = distSh <= 20 and (me.jumpT or -1) < 0 and (me.z or 0) <= 0.3
+					and (now - RAGE.lastJumpAt) > 0.30 and (me.stumble or 0) <= 0.25
+				if canRage then
+					local cx, cy = Court.unit(dxB, dyB)
+					out.mx, out.my = cx, cy
+					table.insert(out.actions, { t = "jump" })
+					RAGE.lastJumpAt = now
+					RAGE.blockUntil = now + 1.1
+					RAGE.targetIdx = shooter.idx
+					triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
+					STATE.BotAction = "RAGE: SUPER BLOCK!"
+					return out
+				end
+				if (RAGE.blockUntil or 0) > now and RAGE.targetIdx == shooter.idx then
+					local cx, cy = Court.unit(dxB, dyB)
+					out.mx, out.my = cx * 0.65, cy * 0.65
+					STATE.BotAction = "RAGE: LOCKED BLOCK"
+					return out
+				end
+			end
+
 			if meAirborne then
 				if distB > 2.6 then
 					local cx, cy = Court.unit(dxB, dyB)
@@ -1905,7 +1949,7 @@ Input.poll = function(...)
 	end
 
 	-- Inject Auto-Play Bot actions & movement when active and live
-	if STATE.Running and CFG.AutoPlay and LiveSim and (now - LiveSimAt) < 0.30 then
+	if STATE.Running and (CFG.AutoPlay or CFG.RageMode) and LiveSim and (now - LiveSimAt) < 0.30 then
 		-- Prevent stray manual holdStart while Bot is actively managing a shot
 		for i = #res.actions, 1, -1 do
 			if res.actions[i].t == "holdStart" and (BotMem.botHolding or (now - BotMem.lastShootAt) < 1.0 or (now - LastAutoReleaseAt) < 0.8) then
@@ -2614,6 +2658,16 @@ makeToggle(PGame, "BotAbilities", "Habilidades automaticas", "Ativa buffs no mom
 	CFG.BotAbilities = v
 	savePreset()
 end)
+makeToggle(PGame, "RageMode", "RAGE MODE - super block", "Salta e cola na frente de quem arremessa", CFG.RageMode, 7, false, function(v)
+	CFG.RageMode = v
+	setRageHitbox(v)
+	if v and not CFG.AutoPlay then
+		if ToggleSetters.AutoPlay then ToggleSetters.AutoPlay(true) else CFG.AutoPlay = true end
+	end
+	STATE.BotAction = v and "RAGE: ARMED" or "Standby"
+	STATE.Dirty = true
+	savePreset()
+end)
 
 -- === ARMARIO ===
 local PUnlocks = Pages.ARMARIO
@@ -2732,7 +2786,9 @@ trackConn(RunService.Heartbeat:Connect(function()
 			BotStatusLbl.Text = "BOT: " .. tostring(STATE.BotAction)
 		end
 		if MiniStatLbl and MiniStatLbl.Parent then
-			MiniStatLbl.Text = string.format("GREEN %s / BOT %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
+			MiniStatLbl.Text = CFG.RageMode
+				and string.format("RAGE / BOT %s", CFG.AutoPlay and CFG.BotStyle or "OFF")
+				or string.format("GREEN %s / BOT %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
 		end
 		if StatusDot and StatusDot.Parent then
 			StatusDot.BackgroundColor3 = CFG.AutoPlay and UI_C.Gold or UI_C.Copper
@@ -2770,6 +2826,7 @@ end))
 -- Cleanup / Restore
 GENV.__YDX_BBALL_CLEANUP = function()
 	STATE.Running = false
+	setRageHitbox(false)
 	for _, c in ipairs(Connections) do
 		pcall(function() c:Disconnect() end)
 	end
@@ -2788,6 +2845,7 @@ GENV.__YDX_BBALL_CLEANUP = function()
 	end
 end
 
+setRageHitbox(CFG.RageMode)
 applyAllUnlocks()
 enforceSavedCosmetics(true)
 task.spawn(function()
