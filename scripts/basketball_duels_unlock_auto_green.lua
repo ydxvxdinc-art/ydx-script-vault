@@ -2077,23 +2077,24 @@ RootList.Padding = UDim.new(0, 0)
 
 -- ---------------- Header / scoreboard strip ----------------
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 50)
+Header.Size = UDim2.new(1, 0, 0, 66)
 Header.BackgroundTransparency = 1
 Header.BorderSizePixel = 0
 Header.LayoutOrder = 1
 Header.Parent = Main
 
+-- Left column: dot, title, subtitle, live stat line. Fixed rows, no overlap.
 StatusDot = Instance.new("Frame")
 StatusDot.Size = UDim2.fromOffset(8, 8)
-StatusDot.Position = UDim2.fromOffset(14, 12)
+StatusDot.Position = UDim2.fromOffset(14, 14)
 StatusDot.BackgroundColor3 = CFG.AutoPlay and UI_C.Gold or UI_C.Copper
 StatusDot.BorderSizePixel = 0
 StatusDot.Parent = Header
 Instance.new("UICorner", StatusDot).CornerRadius = UDim.new(1, 0)
 
 local TitleLbl = Instance.new("TextLabel")
-TitleLbl.Size = UDim2.new(1, -150, 0, 18)
-TitleLbl.Position = UDim2.fromOffset(28, 7)
+TitleLbl.Size = UDim2.new(1, -150, 0, 20)
+TitleLbl.Position = UDim2.fromOffset(28, 6)
 TitleLbl.BackgroundTransparency = 1
 TitleLbl.Font = Enum.Font.Oswald
 TitleLbl.TextSize = 17
@@ -2113,10 +2114,22 @@ SubLbl.TextColor3 = UI_C.Ash
 SubLbl.Text = "SIDELINE PLAYBOOK  /  YDX"
 SubLbl.Parent = Header
 
+MiniStatLbl = Instance.new("TextLabel")
+MiniStatLbl.Size = UDim2.new(1, -150, 0, 14)
+MiniStatLbl.Position = UDim2.fromOffset(28, 45)
+MiniStatLbl.BackgroundTransparency = 1
+MiniStatLbl.Font = Enum.Font.Gotham
+MiniStatLbl.TextSize = 10
+MiniStatLbl.TextXAlignment = Enum.TextXAlignment.Left
+MiniStatLbl.TextTruncate = Enum.TextTruncate.AtEnd
+MiniStatLbl.TextColor3 = UI_C.Chalk
+MiniStatLbl.Text = "GREEN ON  /  BOT OFF"
+MiniStatLbl.Parent = Header
+
+-- Right column: controls pinned to the top row, clear of the stat line.
 local KeyHint = Instance.new("TextLabel")
-KeyHint.Size = UDim2.fromOffset(56, 22)
-KeyHint.AnchorPoint = Vector2.new(0, 0.5)
-KeyHint.Position = UDim2.new(1, -96, 0.5, 0)
+KeyHint.Size = UDim2.fromOffset(56, 20)
+KeyHint.Position = UDim2.new(1, -96, 0, 8)
 KeyHint.BackgroundColor3 = UI_C.Surface
 KeyHint.Font = Enum.Font.GothamMedium
 KeyHint.TextSize = 10
@@ -2126,28 +2139,9 @@ KeyHint.Parent = Header
 Instance.new("UICorner", KeyHint).CornerRadius = UDim.new(0, 5)
 addStroke(KeyHint, UI_C.Line, 1)
 
-local HeaderRule = Instance.new("Frame")
-HeaderRule.Size = UDim2.new(1, -20, 0, 1)
-HeaderRule.Position = UDim2.new(0, 10, 1, -1)
-HeaderRule.BackgroundColor3 = UI_C.Line
-HeaderRule.BorderSizePixel = 0
-HeaderRule.Parent = Header
-
-MiniStatLbl = Instance.new("TextLabel")
-MiniStatLbl.Size = UDim2.new(1, -150, 0, 12)
-MiniStatLbl.Position = UDim2.fromOffset(28, 39)
-MiniStatLbl.BackgroundTransparency = 1
-MiniStatLbl.Font = Enum.Font.Gotham
-MiniStatLbl.TextSize = 9
-MiniStatLbl.TextXAlignment = Enum.TextXAlignment.Left
-MiniStatLbl.TextColor3 = UI_C.Ash
-MiniStatLbl.Text = "Green ON  /  Bot OFF"
-MiniStatLbl.Parent = Header
-
 local MinBtn = Instance.new("TextButton")
 MinBtn.Size = UDim2.fromOffset(24, 24)
-MinBtn.AnchorPoint = Vector2.new(0, 0.5)
-MinBtn.Position = UDim2.new(1, -34, 0.5, 0)
+MinBtn.Position = UDim2.new(1, -34, 0, 6)
 MinBtn.BackgroundColor3 = UI_C.Surface
 MinBtn.AutoButtonColor = false
 MinBtn.Font = Enum.Font.GothamBold
@@ -2158,6 +2152,13 @@ MinBtn.Parent = Header
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 5)
 addStroke(MinBtn, UI_C.Line, 1)
 attachPress(MinBtn)
+
+local HeaderRule = Instance.new("Frame")
+HeaderRule.Size = UDim2.new(1, -20, 0, 1)
+HeaderRule.Position = UDim2.new(0, 10, 1, -1)
+HeaderRule.BackgroundColor3 = UI_C.Line
+HeaderRule.BorderSizePixel = 0
+HeaderRule.Parent = Header
 
 -- Drag by header
 do
@@ -2285,7 +2286,7 @@ do
 
 	local MeterTrack = Instance.new("Frame")
 	MeterTrack.Size = UDim2.new(1, 0, 0, 9)
-	MeterTrack.Position = UDim2.new(0, 0, 1, -10)
+	MeterTrack.Position = UDim2.new(0, 0, 1, -19)
 	MeterTrack.BackgroundColor3 = UI_C.Track
 	MeterTrack.BorderSizePixel = 0
 	MeterTrack.Parent = Hero
@@ -2731,7 +2732,7 @@ trackConn(RunService.Heartbeat:Connect(function()
 			BotStatusLbl.Text = "BOT: " .. tostring(STATE.BotAction)
 		end
 		if MiniStatLbl and MiniStatLbl.Parent then
-			MiniStatLbl.Text = string.format("GREEN %s  /  BOT %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
+			MiniStatLbl.Text = string.format("GREEN %s / BOT %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
 		end
 		if StatusDot and StatusDot.Parent then
 			StatusDot.BackgroundColor3 = CFG.AutoPlay and UI_C.Gold or UI_C.Copper
