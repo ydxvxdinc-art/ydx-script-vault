@@ -568,7 +568,7 @@ local BotMem = {
 
 -- Rage Mode: super-block closeout driven only by simulated player input.
 -- Config/table values are backed up and restored; no remote or packet is touched.
-local RAGE = { lastJumpAt = 0, blockUntil = 0, targetIdx = nil, lastAnkle = 0 }
+local RAGE = { lastJumpAt = 0, blockUntil = 0, targetIdx = nil, lastAnkle = 0, fakeUntil = 0 }
 local RAGE_CFG_BACKUP = nil
 local function setRageHitbox(on)
 	if on then
@@ -934,6 +934,17 @@ local function computeBotFrame(s)
 	end
 
 	local now = os.clock()
+
+	-- Rage anti-fake lockout: a pump fake anywhere suppresses the next jump briefly.
+	if CFG.RageMode and type(s.players) == "table" then
+		for _, op in ipairs(s.players) do
+			if op and op ~= me and (tonumber(op.fake) or 0) > 0 then
+				RAGE.fakeUntil = now + 0.9
+				break
+			end
+		end
+	end
+
 	local ball = s.ball
 	local HOOP = Config.HOOP
 	local holder = nil
@@ -1623,11 +1634,16 @@ local function computeBotFrame(s)
 			-- RAGE MODE: launch immediately into the release pocket and stay glued to it.
 			-- Only simulated input is emitted; the opponent cannot see a teleport.
 			if CFG.RageMode then
-				-- Wait for the real release, never bite on a pump fake.
-				local gReady = shooter.gather.jumped == true
-					or (tonumber(gT) or 0) >= (tonumber(gG) or 0.22) * 0.62
+				-- A pump fake sets fake>0 and also jumped=true, so jumped cannot confirm a
+				-- release. Require the ball to actually leave the hand, or the gather to
+				-- pass the jump-delay window, and respect a lockout after any fake seen.
+				local shotLive = ball and ball.state == "shot" and ball.shot
+					and ((ball.shot.pi == shooter.idx) or (ball.shot.shooter == shooter.idx))
+				local gReady = shotLive == true
+					or (tonumber(gT) or 0) >= (tonumber(gG) or 0.22) + (tonumber(gJd) or 0.58) * 0.45
 				local notFake = not (shooter.fake and (tonumber(shooter.fake) or 0) > 0)
-				local canRage = notFake and gReady and distSh <= 20 and (me.jumpT or -1) < 0
+				local fakeLock = now < (RAGE.fakeUntil or 0)
+				local canRage = notFake and not fakeLock and gReady and distSh <= 20 and (me.jumpT or -1) < 0
 					and (me.z or 0) <= 0.3 and (now - RAGE.lastJumpAt) > 0.30
 					and (tonumber(me.stumble) or 0) <= 0.25
 				if canRage then
