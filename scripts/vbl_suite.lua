@@ -167,6 +167,11 @@ local function clearCooldowns()
     for _, a in ipairs({ "CannonReadyAt", "TurretReadyAt", "SukunaOpenReady", "SukunaDomainReady" }) do
         if LP:GetAttribute(a) then LP:SetAttribute(a, 0) end
     end
+    -- silent ability locks: Gojo blocks EVERY skill while GojoRushUntil > server
+    -- time; SukunaBusy does the same. Server keeps rewriting them, so clear often.
+    for _, a in ipairs({ "GojoRushUntil", "SukunaBusy", "GojoDomainReady" }) do
+        if LP:GetAttribute(a) then LP:SetAttribute(a, 0) end
+    end
     local ch = LP.Character
     if ch then
         for _, a in ipairs({ "FistBusy", "FistAt", "WeaponBusy", "DashReadyAt" }) do
