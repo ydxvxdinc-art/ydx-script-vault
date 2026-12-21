@@ -1991,6 +1991,7 @@ local UI_C = {
 	Ash       = Color3.fromRGB(164, 181, 188),
 	Copper    = Color3.fromRGB(255, 138, 61),
 	Gold      = Color3.fromRGB(182, 255, 60),
+	Lime      = Color3.fromRGB(182, 255, 60),
 	Zone      = Color3.fromRGB(182, 255, 60),
 	KnobOff   = Color3.fromRGB(90, 104, 111),
 	DangerBg  = Color3.fromRGB(40, 23, 25),
