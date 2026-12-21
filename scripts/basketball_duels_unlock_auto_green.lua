@@ -568,7 +568,7 @@ local BotMem = {
 
 -- Rage Mode: super-block closeout driven only by simulated player input.
 -- Config/table values are backed up and restored; no remote or packet is touched.
-local RAGE = { lastJumpAt = 0, blockUntil = 0, targetIdx = nil }
+local RAGE = { lastJumpAt = 0, blockUntil = 0, targetIdx = nil, lastAnkle = 0 }
 local RAGE_CFG_BACKUP = nil
 local function setRageHitbox(on)
 	if on then
@@ -946,6 +946,41 @@ local function computeBotFrame(s)
 
 	local isMyBall = (holder == me) or (holder and me.idx and holder.idx == me.idx)
 		or (ball and ball.state == "held" and ((MyIdx and ball.owner == MyIdx) or (me.idx and ball.owner == me.idx)))
+
+	-- RAGE ANTI-ANKLE: clear break state before the normal fall/stumble early-return,
+	-- then counter-slide into the breaking opponent so the defender stays upright.
+	if CFG.RageMode then
+		local broke = (tonumber(me.stumble) or 0) > 0 or me.fall == true
+		if broke then
+			me.stumble = 0
+			me.fall = false
+			if type(me.move) == "table" then me.move = nil end
+			if type(me.pend) == "table" then me.pend = nil end
+			local _, oppsNow = getTeamRosters(s, me)
+			for _, op in ipairs(oppsNow) do
+				if not op.out and len2((op.x or 0) - me.x, (op.y or 0) - me.y) <= 7 then
+					local ux, uy = Court.unit((op.x or 25) - me.x, (op.y or 25) - me.y)
+					table.insert(out.actions, { t = "slide", dx = ux, dy = uy })
+					break
+				end
+			end
+			STATE.BotAction = "RAGE: ANTI-ANKLE"
+			return out
+		end
+		local _, oppsNow = getTeamRosters(s, me)
+		for _, op in ipairs(oppsNow) do
+			local breaking = (op.move and (op.move.m == "cross" or op.move.m == "spin")) or (op.bag and op.bag.v)
+			if not op.out and breaking and len2((op.x or 0) - me.x, (op.y or 0) - me.y) <= 6
+				and (now - (RAGE.lastAnkle or 0)) > 0.45 then
+				local ux, uy = Court.unit((op.x or 25) - me.x, (op.y or 25) - me.y)
+				table.insert(out.actions, { t = "slide", dx = ux, dy = uy })
+				RAGE.lastAnkle = now
+				STATE.BotAction = "RAGE: ANTI-ANKLE HOLD"
+				break
+			end
+		end
+	end
+
 	if isMyBall then
 		if not BotMem.hadBall then
 			BotMem.hadBall = true
@@ -1588,11 +1623,18 @@ local function computeBotFrame(s)
 			-- RAGE MODE: launch immediately into the release pocket and stay glued to it.
 			-- Only simulated input is emitted; the opponent cannot see a teleport.
 			if CFG.RageMode then
-				local canRage = distSh <= 20 and (me.jumpT or -1) < 0 and (me.z or 0) <= 0.3
-					and (now - RAGE.lastJumpAt) > 0.30 and (me.stumble or 0) <= 0.25
+				-- Wait for the real release, never bite on a pump fake.
+				local gReady = shooter.gather.jumped == true
+					or (tonumber(gT) or 0) >= (tonumber(gG) or 0.22) * 0.62
+				local notFake = not (shooter.fake and (tonumber(shooter.fake) or 0) > 0)
+				local canRage = notFake and gReady and distSh <= 20 and (me.jumpT or -1) < 0
+					and (me.z or 0) <= 0.3 and (now - RAGE.lastJumpAt) > 0.30
+					and (tonumber(me.stumble) or 0) <= 0.25
 				if canRage then
+					-- Slide impulse + jump in the same frame closes the gap to the release pocket.
 					local cx, cy = Court.unit(dxB, dyB)
 					out.mx, out.my = cx, cy
+					table.insert(out.actions, { t = "slide", dx = cx, dy = cy })
 					table.insert(out.actions, { t = "jump" })
 					RAGE.lastJumpAt = now
 					RAGE.blockUntil = now + 1.1
