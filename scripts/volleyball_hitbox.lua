@@ -145,7 +145,7 @@ local Config = {
     InfRoninKatanaEnabled = false,
 
     -- Visual Profile Spoofer (Custom Name, Winstreak, Rank, Level)
-    CustomNameEnabled = false,
+    CustomNameEnabled = true,
     CustomNameValue = "yDxHook",
     CustomStreakEnabled = false,
     CustomStreakValue = "999",
@@ -269,7 +269,9 @@ local function loadHitboxConfig()
         if type(data.SpikePowerValue) == "number" then Config.SpikePowerValue = math.clamp(data.SpikePowerValue, 0, 100) end
         if type(data.InfTSHBarEnabled) == "boolean" then Config.InfTSHBarEnabled = data.InfTSHBarEnabled end
         if type(data.InfRoninKatanaEnabled) == "boolean" then Config.InfRoninKatanaEnabled = data.InfRoninKatanaEnabled end
-        if type(data.CustomNameEnabled) == "boolean" then Config.CustomNameEnabled = data.CustomNameEnabled end
+        -- Custom name is ON by default in this build so banners/chat show the
+        -- configured name immediately; an old saved config must not re-disable it.
+        Config.CustomNameEnabled = true
         if type(data.CustomNameValue) == "string" and data.CustomNameValue ~= "" then Config.CustomNameValue = data.CustomNameValue end
         if type(data.CustomStreakEnabled) == "boolean" then Config.CustomStreakEnabled = data.CustomStreakEnabled end
         if type(data.CustomStreakValue) == "string" and data.CustomStreakValue ~= "" then Config.CustomStreakValue = data.CustomStreakValue end
@@ -3957,6 +3959,70 @@ local function replaceNameInString(s)
     return out
 end
 
+-- Banner texts ("<Name> hit the ball", aces, point feeds, replays) are mounted
+-- directly as local GuiObjects and never pass through chat/remotes, so rewrite
+-- their Text in place. Originals are cached so the Visual toggle can restore.
+local guiOriginalText = {}
+
+local function restoreGuiTexts()
+    for inst, txt in pairs(guiOriginalText) do
+        pcall(function()
+            if inst and inst.Parent then inst.Text = txt end
+        end)
+    end
+    table.clear(guiOriginalText)
+end
+
+local function replaceNameInGuiTexts()
+    if not Config.CustomNameEverywhere then return end
+    local customFor = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local custom = getCustomNameForPlayer(plr)
+        if custom then
+            customFor[plr.Name] = custom
+            local disp = plr.DisplayName
+            if type(disp) == "string" and disp ~= "" and disp ~= plr.Name then
+                customFor[disp] = custom
+            end
+        end
+    end
+    if next(customFor) == nil then return end
+
+    local roots = {}
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then table.insert(roots, pg) end
+    if CoreGui then table.insert(roots, CoreGui) end
+
+    local function walk(inst)
+        if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+            local cur = inst.Text
+            if type(cur) == "string" and cur ~= "" then
+                if guiOriginalText[inst] == nil then
+                    guiOriginalText[inst] = cur
+                end
+                local out = cur
+                for real, custom in pairs(customFor) do
+                    if real ~= "" and real ~= custom and out:find(real, 1, true) then
+                        local pattern = real:gsub("[%(%)%.%%%+%-%*%?%[%]%^%$]", "%%%0")
+                        out = out:gsub(pattern, custom)
+                    end
+                end
+                if out ~= cur then
+                    inst.Text = out
+                end
+            end
+        end
+        for _, child in ipairs(inst:GetChildren()) do
+            if child.Name ~= "YDX_VBL_HitboxGui" and child.Name ~= "yDxHook" then
+                walk(child)
+            end
+        end
+    end
+    for _, root in ipairs(roots) do
+        pcall(function() walk(root) end)
+    end
+end
+
 local function replaceNamesInTable(t, seen, depth)
     if type(t) ~= "table" or depth > 6 then return end
     seen = seen or {}
@@ -4523,6 +4589,9 @@ applyVisualProfileSpoof = function(forceUIRebuild)
                 end
             end
         end
+
+        -- Rewrite locally-mounted banner/feed TextLabels that bypass chat/remotes.
+        replaceNameInGuiTexts()
     end)
 
     isWritingVisualAttributes = false
@@ -4747,6 +4816,9 @@ VisualNameSection:AddToggle({
     callback = function(bool)
         Config.CustomNameEnabled = bool
         applyVisualProfileSpoof(true)
+        if not bool then
+            restoreGuiTexts()
+        end
         if not isInitializingUI then
             saveHitboxConfig()
             broadcastVisualP2P(true)
@@ -4882,6 +4954,7 @@ _G.__YDX_VBL_VisualRestore = function()
                 end
             end
         end
+        restoreGuiTexts()
         local offCfg = { nOn = false, lOn = false, sOn = false, rOn = false }
         applyPlayerVisualEntry(LocalPlayer, offCfg, OriginalTrueStats, true, true)
         for uidStr, origSt in pairs(peerOrigStats) do
