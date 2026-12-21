@@ -235,43 +235,238 @@ table.insert(STATE.conns, RunService.Heartbeat:Connect(function()
     if STATE.autoClaims then claimsTick() end
 end))
 
--- GUI via ydxhooklib
-local libSrc = GENV.__YDX_HOOKLIB_SRC
-if type(libSrc) ~= "string" or #libSrc < 1000 then
-    pcall(function() libSrc = game:HttpGet("https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua?cb=ugc2") end)
+-- ============================================================================
+-- NATIVE GUI (no external lib) — real GuiObjects, never a black Drawing box.
+-- ============================================================================
+local C = {
+    bg      = Color3.fromRGB(9, 12, 20),
+    panel   = Color3.fromRGB(18, 24, 38),
+    row     = Color3.fromRGB(26, 34, 52),
+    accent  = Color3.fromRGB(0, 229, 255),
+    green   = Color3.fromRGB(43, 255, 136),
+    text    = Color3.fromRGB(235, 242, 255),
+    dim     = Color3.fromRGB(130, 145, 175),
+}
+local guiParent = nil
+pcall(function() if type(gethui) == "function" then guiParent = gethui() end end)
+if not guiParent then guiParent = game:GetService("CoreGui") end
+if not guiParent then guiParent = LP:WaitForChild("PlayerGui", 5) end
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "YDX_UGC_Suite"
+sg.IgnoreGuiInset = true
+sg.ResetOnSpawn = false
+sg.DisplayOrder = 999999
+pcall(function() if syn and syn.protect_gui then syn.protect_gui(sg) end end)
+sg.Parent = guiParent
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.new(0, 330, 0, 376)
+main.Position = UDim2.new(0, 24, 0.5, -188)
+main.BackgroundColor3 = C.bg
+main.BorderSizePixel = 0
+main.Parent = sg
+local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 10); corner.Parent = main
+local stroke = Instance.new("UIStroke"); stroke.Color = C.accent; stroke.Thickness = 1; stroke.Transparency = 0.5; stroke.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Text = "yDx  //  UGC SUITE"
+title.Size = UDim2.new(1, -24, 0, 36)
+title.Position = UDim2.new(0, 12, 0, 0)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.TextColor3 = C.accent
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = main
+
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Name = "Status"
+statusLbl.Size = UDim2.new(1, -24, 0, 18)
+statusLbl.Position = UDim2.new(0, 12, 0, 34)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Font = Enum.Font.Gotham
+statusLbl.TextSize = 11
+statusLbl.TextColor3 = C.dim
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+statusLbl.Text = "status: idle"
+statusLbl.Parent = main
+
+local list = Instance.new("Frame")
+list.Size = UDim2.new(1, -24, 1, -70)
+list.Position = UDim2.new(0, 12, 0, 60)
+list.BackgroundTransparency = 1
+list.Parent = main
+local layout = Instance.new("UIListLayout")
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Padding = UDim.new(0, 6)
+layout.Parent = list
+
+local function sectionLabel(text)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, 0, 0, 20)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.GothamBold
+    l.TextSize = 11
+    l.TextColor3 = C.dim
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Text = text
+    l.Parent = list
+    return l
 end
-if type(libSrc) == "string" and #libSrc >= 1000 then
-    GENV.__YDX_HOOKLIB_SRC = libSrc
-    local okLib, library = pcall(function()
-        return loadstring(libSrc)({ cheatname = "ydxhook", gamename = "UGC Suite" })
-    end)
-    if okLib and library then
-        pcall(function() library:init() end)
-        local menu = library.NewWindow({ title = "yDxHook | UGC Suite", size = UDim2.new(0, 420, 0, 330) })
-        local tab = menu:AddTab("Main", 1)
-        local sec = tab:AddSection("Automation", 1)
-        sec:AddToggle({ text = "Auto Train (TrainRep)", flag = "ugc_auto_train", state = STATE.autoTrain,
-            callback = function(b) STATE.autoTrain = b; save() end })
-        sec:AddToggle({ text = "Auto 2x Claim", flag = "ugc_auto_2x", state = STATE.auto2x,
-            callback = function(b) STATE.auto2x = b; save() end })
-        sec:AddToggle({ text = "No Cooldown", flag = "ugc_no_cd", state = STATE.noCooldown,
-            callback = function(b) STATE.noCooldown = b; save() end })
-        sec:AddToggle({ text = "Unlock All (one-shot)", flag = "ugc_unlock", state = STATE.unlockAll,
-            callback = function(b) STATE.unlockAll = b; if b then unlockTick() end; save() end })
-        local rollSec = tab:AddSection("Roll / Claims", 2)
-        rollSec:AddToggle({ text = "Auto Roll (test signature)", flag = "ugc_auto_roll", state = STATE.autoRoll,
-            callback = function(b) STATE.autoRoll = b; STATE.done.rollFail = false; save() end })
-        rollSec:AddSlider({ text = "Roll Delay", flag = "ugc_roll_delay", suffix = "s", min = 0.1, max = 5, increment = 0.1,
-            value = STATE.rollDelay, callback = function(v) STATE.rollDelay = math.clamp(v, 0.1, 5); save() end })
-        rollSec:AddToggle({ text = "Auto Claims", flag = "ugc_claims", state = STATE.autoClaims,
-            callback = function(b) STATE.autoClaims = b; save() end })
+
+local toggleRefs = {}
+local function addToggle(text, key, onChange)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 34)
+    row.BackgroundColor3 = C.row
+    row.BorderSizePixel = 0
+    row.Parent = list
+    local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 6); rc.Parent = row
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -50, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.TextColor3 = C.text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Text = text
+    lbl.Parent = row
+
+    local box = Instance.new("TextLabel")
+    box.Size = UDim2.new(0, 26, 0, 26)
+    box.Position = UDim2.new(1, -32, 0.5, -13)
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 14
+    box.BorderSizePixel = 0
+    box.Parent = row
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 5); bc.Parent = box
+
+    local function refresh()
+        local on = STATE[key]
+        box.Text = on and "ON" or "OFF"
+        box.BackgroundColor3 = on and C.green or C.panel
+        box.TextColor3 = on and C.bg or C.dim
     end
+    refresh()
+    toggleRefs[key] = refresh
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 1, 0)
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.Parent = row
+    btn.MouseButton1Click:Connect(function()
+        STATE[key] = not STATE[key]
+        refresh()
+        save()
+        if onChange then onChange(STATE[key]) end
+    end)
 end
+
+local function addSlider(text, key, minV, maxV, step)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 42)
+    row.BackgroundColor3 = C.row
+    row.BorderSizePixel = 0
+    row.Parent = list
+    local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 6); rc.Parent = row
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -20, 0, 18)
+    lbl.Position = UDim2.new(0, 10, 0, 2)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.TextColor3 = C.text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -20, 0, 6)
+    track.Position = UDim2.new(0, 10, 0, 28)
+    track.BackgroundColor3 = C.panel
+    track.BorderSizePixel = 0
+    track.Parent = row
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(1, 0); tc.Parent = track
+    local fill = Instance.new("Frame")
+    fill.BackgroundColor3 = C.accent
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(1, 0); fc.Parent = fill
+
+    local function refresh()
+        local v = STATE[key]
+        lbl.Text = string.format("%s: %.1fs", text, v)
+        fill.Size = UDim2.new(math.clamp((v - minV) / (maxV - minV), 0, 1), 0, 1, 0)
+    end
+    refresh()
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 1, 0)
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.Parent = row
+    btn.MouseButton1Down:Connect(function()
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local ok, m = pcall(function() return UIS:GetMouseLocation().X end)
+            if not ok then return end
+            local rel = math.clamp((m - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+            local v = minV + rel * (maxV - minV)
+            v = math.floor(v / step + 0.5) * step
+            STATE[key] = math.clamp(v, minV, maxV)
+            refresh()
+        end)
+        local up
+        up = UIS.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                conn:Disconnect(); up:Disconnect(); save()
+            end
+        end)
+        table.insert(STATE.conns, conn); table.insert(STATE.conns, up)
+    end)
+end
+
+sectionLabel("AUTOMATION")
+addToggle("Auto Train (TrainRep)", "autoTrain")
+addToggle("Auto 2x Claim", "auto2x")
+addToggle("No Cooldown", "noCooldown")
+addToggle("Unlock All (safe items)", "unlockAll", function(b) if b then unlockTick() end end)
+sectionLabel("ROLL / CLAIMS")
+addToggle("Auto Roll", "autoRoll", function() STATE.done.rollFail = false end)
+addSlider("Roll Delay", "rollDelay", 0.1, 5, 0.1)
+addToggle("Auto Claims", "autoClaims")
+
+-- draggable by title bar
+local dragging, dragStart, posStart = false, nil, nil
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = UIS:GetMouseLocation()
+        posStart = main.Position
+    end
+end)
+title.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+table.insert(STATE.conns, RunService.RenderStepped:Connect(function()
+    if dragging and dragStart and posStart then
+        local d = UIS:GetMouseLocation() - dragStart
+        main.Position = posStart + UDim2.new(0, d.X, 0, d.Y)
+    end
+    statusLbl.Text = "status: " .. tostring(STATE.status)
+end))
 
 GENV.__YDX_UGC_CLEANUP = function()
     STATE.alive = false
     for _, c in ipairs(STATE.conns) do pcall(function() c:Disconnect() end) end
     table.clear(STATE.conns)
+    pcall(function() sg:Destroy() end)
 end
 
 print("[yDxHook | UGC Suite] Loaded. autoTrain=" .. tostring(STATE.autoTrain) .. " auto2x=" .. tostring(STATE.auto2x))
