@@ -568,20 +568,53 @@ local BotMem = {
 
 -- Rage Mode: super-block closeout driven only by simulated player input.
 -- Config/table values are backed up and restored; no remote or packet is touched.
-local RAGE = { lastJumpAt = 0, blockUntil = 0, targetIdx = nil, lastAnkle = 0, fakeUntil = 0 }
+local RAGE = {
+	lastJumpAt = 0, blockUntil = 0, targetIdx = nil, lastAnkle = 0,
+	fakeUntil = 0, sawGather = false, sawFake = false, jumpQueued = false,
+}
 local RAGE_CFG_BACKUP = nil
+local RAGE_PLAY_KEYS = {
+	"contestFt", "reach", "bRad", "bFull", "dReach", "blockMax",
+	"blockReact", "blockLate", "blockLate2", "handBlockLead",
+	"speed", "accel", "ankleTime", "jGround", "jAir", "jHeight", "dHang", "dJump",
+}
+local RAGE_PLAY_VALUES = {
+	contestFt = 99, reach = 24, bRad = 22, bFull = 18, dReach = 40,
+	blockMax = 1, blockReact = 0, blockLate = 1, blockLate2 = 4,
+	handBlockLead = 4, speed = 4.2, accel = 48, ankleTime = 0,
+	jGround = 0.02, jAir = 0.02, jHeight = 9, dHang = 1.4, dJump = 12,
+}
 local function setRageHitbox(on)
 	if on then
 		if not RAGE_CFG_BACKUP and type(Config.play) == "table" then
-			RAGE_CFG_BACKUP = { contestFt = Config.play.contestFt, reach = Config.play.reach }
-			Config.play.contestFt = (tonumber(Config.play.contestFt) or 8) + 4.5
-			Config.play.reach = (tonumber(Config.play.reach) or 4.4) + 2.2
+			RAGE_CFG_BACKUP = {}
+			for _, k in ipairs(RAGE_PLAY_KEYS) do RAGE_CFG_BACKUP[k] = Config.play[k] end
+			for _, k in ipairs(RAGE_PLAY_KEYS) do Config.play[k] = RAGE_PLAY_VALUES[k] end
 		end
 	elseif RAGE_CFG_BACKUP then
-		Config.play.contestFt = RAGE_CFG_BACKUP.contestFt
-		Config.play.reach = RAGE_CFG_BACKUP.reach
+		for _, k in ipairs(RAGE_PLAY_KEYS) do Config.play[k] = RAGE_CFG_BACKUP[k] end
 		RAGE_CFG_BACKUP = nil
 	end
+end
+
+-- Inject max defensive modifiers into the local sim player. blockQuality in
+-- Sim.lua reads mods.blocks / mods.block / mods.defense / mods.chase directly.
+local function applyRageMods(me)
+	if type(me) ~= "table" then return end
+	if type(me.mods) ~= "table" then me.mods = {} end
+	me.mods.blocks = 1
+	me.mods.block = 1
+	me.mods.defense = 1
+	me.mods.chase = 1
+	me.mods.reach = 1
+	me.mods.assist = 1
+	me.mods.stagger = 0
+	me.mods.ankle = 0
+	me.mods.speed = 2
+	me.stumble = 0
+	me.ankleT = nil
+	me.fall = false
+	if type(me.buff) == "table" then me.buff.ankle = nil end
 end
 
 local OFFBALL_SPOTS = {
@@ -935,14 +968,26 @@ local function computeBotFrame(s)
 
 	local now = os.clock()
 
-	-- Rage anti-fake lockout: a pump fake anywhere suppresses the next jump briefly.
-	if CFG.RageMode and type(s.players) == "table" then
-		for _, op in ipairs(s.players) do
-			if op and op ~= me and (tonumber(op.fake) or 0) > 0 then
-				RAGE.fakeUntil = now + 0.9
-				break
+	if CFG.RageMode then
+		applyRageMods(me)
+		-- Edge-detect the shooter's gather and fake like the game's own Bot does.
+		local shooterNow = nil
+		local fakeNow = false
+		if type(s.players) == "table" then
+			for _, op in ipairs(s.players) do
+				if op and op ~= me and op.team ~= me.team then
+					if op.gather then shooterNow = op end
+					if (tonumber(op.fake) or 0) > 0 or (op.move and op.move.v == "hesi") then fakeNow = true end
+				end
 			end
 		end
+		if fakeNow and not RAGE.sawFake then
+			RAGE.fakeUntil = now + 0.55
+			RAGE.sawGather = false
+			RAGE.jumpQueued = false
+		end
+		RAGE.sawFake = fakeNow
+		RAGE.sawGather = shooterNow ~= nil
 	end
 
 	local ball = s.ball
@@ -1631,37 +1676,39 @@ local function computeBotFrame(s)
 			local dxB, dyB = bx - me.x, by - me.y
 			local distB = len2(dxB, dyB)
 
-			-- RAGE MODE: launch immediately into the release pocket and stay glued to it.
-			-- Only simulated input is emitted; the opponent cannot see a teleport.
+			-- RAGE MODE: Sim.blockQuality only scores a block when gather.jumped and
+			-- g.t >= ground + jd/2 - handBlockLead, and reads me.mods.blocks/block/defense.
+			-- Fire the jump exactly in that window and pour max movement into the pocket.
 			if CFG.RageMode then
-				-- A pump fake sets fake>0 and also jumped=true, so jumped cannot confirm a
-				-- release. Require the ball to actually leave the hand, or the gather to
-				-- pass the jump-delay window, and respect a lockout after any fake seen.
+				applyRageMods(me)
+				local handLead = (RAGE_CFG_BACKUP and tonumber(RAGE_CFG_BACKUP.handBlockLead)) or 0.1
+				local releaseAt = gG + gJd * 0.5 - handLead
+				local gReady = shooter.gather.jumped == true and gT >= releaseAt
 				local shotLive = ball and ball.state == "shot" and ball.shot
 					and ((ball.shot.pi == shooter.idx) or (ball.shot.shooter == shooter.idx))
-				local gReady = shotLive == true
-					or (tonumber(gT) or 0) >= (tonumber(gG) or 0.22) + (tonumber(gJd) or 0.58) * 0.45
-				local notFake = not (shooter.fake and (tonumber(shooter.fake) or 0) > 0)
+				local notFake = (tonumber(shooter.fake) or 0) <= 0
+					and not (shooter.move and shooter.move.v == "hesi")
 				local fakeLock = now < (RAGE.fakeUntil or 0)
-				local canRage = notFake and not fakeLock and gReady and distSh <= 20 and (me.jumpT or -1) < 0
-					and (me.z or 0) <= 0.3 and (now - RAGE.lastJumpAt) > 0.30
-					and (tonumber(me.stumble) or 0) <= 0.25
+				local canRage = notFake and not fakeLock and (gReady or shotLive == true)
+					and distSh <= 24 and (me.jumpT or -1) < 0 and (me.z or 0) <= 0.35
+					and (now - RAGE.lastJumpAt) > 0.25 and (tonumber(me.stumble) or 0) <= 0.25
 				if canRage then
-					-- Slide impulse + jump in the same frame closes the gap to the release pocket.
 					local cx, cy = Court.unit(dxB, dyB)
 					out.mx, out.my = cx, cy
+					table.insert(out.actions, { t = "drive" })
 					table.insert(out.actions, { t = "slide", dx = cx, dy = cy })
 					table.insert(out.actions, { t = "jump" })
 					RAGE.lastJumpAt = now
-					RAGE.blockUntil = now + 1.1
+					RAGE.blockUntil = now + 1.4
 					RAGE.targetIdx = shooter.idx
 					triggerBotAbility(s, me, shooter, "defense", "contest", out.actions)
 					STATE.BotAction = "RAGE: SUPER BLOCK!"
 					return out
 				end
 				if (RAGE.blockUntil or 0) > now and RAGE.targetIdx == shooter.idx then
+					applyRageMods(me)
 					local cx, cy = Court.unit(dxB, dyB)
-					out.mx, out.my = cx * 0.65, cy * 0.65
+					out.mx, out.my = cx, cy
 					STATE.BotAction = "RAGE: LOCKED BLOCK"
 					return out
 				end
