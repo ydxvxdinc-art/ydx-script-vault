@@ -5007,9 +5007,9 @@ end))
 isInitializingUI = false
 flushCachedHitbox()
 
--- PERF: the expander sphere follows the ball every frame (cheap), but the 32-step
--- trajectory solve, head-aim rebuild and the full Visual spoof are heavy. Keep
--- them at ~16Hz / 12Hz / 2Hz so real FPS stays high.
+-- PERF: only the ball sphere follows every frame (cheap). The 32-step physics
+-- solve, head-aim rebuild and the full Visual spoof are heavy: 10Hz / 10Hz /
+-- 0.5Hz. The name spoof is static, so 2s refresh is plenty.
 local lastVisualSpoofTick = 0
 local lastPredTick = 0
 local lastAimTick = 0
@@ -5020,97 +5020,30 @@ table.insert(Connections, RunService.RenderStepped:Connect(function()
         end
     end
     local now = os.clock()
-    if Config.BallPredictionEnabled and (now - lastPredTick) > 0.06 then
+    if Config.BallPredictionEnabled and (now - lastPredTick) > 0.1 then
         lastPredTick = now
         updateBallPredictionVisual()
     end
-    if Config.HeadLookDirectionEnabled and (now - lastAimTick) > 0.08 then
+    if Config.HeadLookDirectionEnabled and (now - lastAimTick) > 0.1 then
         lastAimTick = now
         updatePlayerHeadAimLines()
     end
 
-    if hasActiveVisualPeers or Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
-        if (now - lastVisualSpoofTick) > 0.5 then
+    if hasActiveVisualPeers or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
+        if (now - lastVisualSpoofTick) > 2.0 then
             lastVisualSpoofTick = now
             applyVisualProfileSpoof(false)
         end
     end
 end))
 
--- The game's HUD text (nametags / point numbers with a bright background)
--- renders over our Drawing-based menu in some executors because their Drawing
--- container has a lower DisplayOrder than the game's ScreenGuis. ZIndex does
--- not help there, so hide only the small game TextLabels that actually overlap
--- the open menu rectangle, and restore them when the menu closes.
-local suppressedHud = {}
-
-local function getMenuRect()
-    if type(library) ~= "table" or type(library.windows) ~= "table" then return nil end
-    local win = library.windows[1]
-    local bg = win and type(win.objects) == "table" and win.objects.background
-    if not bg then return nil end
-    local p, s = bg.AbsolutePosition, bg.AbsoluteSize
-    if not p or not s then return nil end
-    return p.X, p.Y, p.X + s.X, p.Y + s.Y
-end
-
-local function restoreSuppressedHud()
-    for gui, orig in pairs(suppressedHud) do
-        pcall(function()
-            if gui and gui.Parent then gui.Visible = orig end
-        end)
-    end
-    table.clear(suppressedHud)
-end
-
-local function suppressOverlappingHud()
-    if type(library) ~= "table" then return end
-    local x1, y1, x2, y2 = getMenuRect()
-    if not x1 then return end
-    local roots = {}
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg then table.insert(roots, pg) end
-    -- Some game HUD lives in CoreGui (nametags, point numbers), not PlayerGui.
-    if CoreGui then table.insert(roots, CoreGui) end
-    local function walk(inst)
-        for _, child in ipairs(inst:GetChildren()) do
-            local nm = child.Name
-            if nm ~= "yDxHookInputShield" and nm ~= "YDX_VBL_HitboxGui"
-                and nm ~= "YDX_VBL_Visuals" and not nm:find("YDX_")
-                and (child:IsA("TextLabel") or child:IsA("TextButton")
-                     or child:IsA("ImageLabel") or child:IsA("BillboardGui"))
-                and child.Visible then
-                local okP, ap = pcall(function() return child.AbsolutePosition end)
-                local okS, as = pcall(function() return child.AbsoluteSize end)
-                if okP and okS and ap and as and as.X <= 400 and as.Y <= 220 then
-                    if ap.X + as.X > x1 and ap.X < x2 and ap.Y + as.Y > y1 and ap.Y < y2 then
-                        if suppressedHud[child] == nil then
-                            suppressedHud[child] = child.Visible
-                            pcall(function() child.Visible = false end)
-                        end
-                    end
-                end
-            end
-            walk(child)
-        end
-    end
-    for _, root in ipairs(roots) do
-        pcall(function() walk(root) end)
-    end
-end
-
-task.spawn(function()
-    while _G.__YDX_VBL_HitboxToken == scriptRunToken do
-        pcall(suppressOverlappingHud)
-        task.wait(0.25)
-    end
-    restoreSuppressedHud()
-end)
+-- HUD overlap is handled by the Drawing ZIndex (10M) in ydxhooklib.lua.
+-- Walking CoreGui/PlayerGui at 4Hz here reintroduced the FPS drop, so no
+-- per-frame HUD scan is done in this script.
 
 -- Cleanup handler if re-executed
 _G.YDX_VBL_HitboxCleanup = function()
     _G.__YDX_VBL_HitboxToken = nil
-    pcall(restoreSuppressedHud)
     if type(_G.__YDX_VBL_VisualRestore) == "function" then
         pcall(_G.__YDX_VBL_VisualRestore)
         _G.__YDX_VBL_VisualRestore = nil
