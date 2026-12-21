@@ -3199,7 +3199,7 @@ do
         broadcastP2P(true)
         local lastHeartbeat = os.clock()
         while _G.__VolleyballUnlockAllToken == scriptRunToken do
-            if os.clock() - lastHeartbeat >= 20 then
+            if os.clock() - lastHeartbeat >= 5 then
                 lastHeartbeat = os.clock()
                 broadcastP2P(true)
             end
@@ -3253,6 +3253,28 @@ do
         end)
     end
 end
+
+-- The server re-applies its own jersey/title on respawn and on periodic profile
+-- refreshes, which silently wipes our local P2P overrides. Re-apply every 3s so
+-- a peer's chosen jersey (e.g. another player's custom skin) stays visible.
+task.spawn(function()
+    while _G.__VolleyballUnlockAllToken == scriptRunToken do
+        task.wait(3)
+        for uidStr, peer in pairs(peerCosmetics) do
+            local peerPlr = Players:GetPlayerByUserId(tonumber(uidStr) or 0)
+            if peerPlr and peerPlr ~= LocalPlayer and peerPlr.Character then
+                if type(peer.equipped) == "table" then
+                    if peer.equipped.Jersey then
+                        pcall(applyJerseyToCharacter, peerPlr, peerPlr.Character, peer.equipped.Jersey)
+                    end
+                    if peer.equipped.Title then
+                        pcall(applyTitleToPlayer, peerPlr, peer.equipped.Title)
+                    end
+                end
+            end
+        end
+    end
+end)
 
 -- ============================================================================
 -- 6. HOOK INVENTORYSERVICE (EQUIP, TOGGLEFAVORITE, USE, STOPEMOTES)
@@ -4943,6 +4965,103 @@ end)()
                     end
                 end
             end
+        end
+    end)
+end)()
+
+-- ============================================================================
+-- UPDATE NOTIFIER - silent version check, toast when a newer build is live
+-- ============================================================================
+;(function()
+    local LOCAL_VERSION = "2026.12.21a"
+    local CHECK_URL = "https://ydxvxdinc-art.github.io/ydx-script-vault/version.json"
+    local parentGui = nil
+    pcall(function() if type(gethui) == "function" then parentGui = gethui() end end)
+    if not parentGui then
+        pcall(function()
+            local cg = game:GetService("CoreGui")
+            if cg:FindFirstChild("RobloxGui") then parentGui = cg end
+        end)
+    end
+    if not parentGui then
+        local lp = game:GetService("Players").LocalPlayer
+        if lp then parentGui = lp:WaitForChild("PlayerGui", 5) end
+    end
+    if not parentGui then return end
+
+    local function showUpdateToast(remoteVersion)
+        local old = parentGui:FindFirstChild("YDX_UpdateToast")
+        if old then pcall(function() old:Destroy() end) end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "YDX_UpdateToast"
+        sg.IgnoreGuiInset = true
+        sg.ResetOnSpawn = false
+        sg.DisplayOrder = 9999999
+        sg.Parent = parentGui
+        local card = Instance.new("Frame")
+        card.Size = UDim2.new(0, 360, 0, 56)
+        card.Position = UDim2.new(0.5, 0, 0, 8)
+        card.AnchorPoint = Vector2.new(0.5, 0)
+        card.BackgroundColor3 = Color3.fromRGB(10, 14, 24)
+        card.BorderSizePixel = 0
+        card.Parent = sg
+        local accent = Instance.new("Frame")
+        accent.Size = UDim2.new(0, 4, 1, 0)
+        accent.BackgroundColor3 = Color3.fromRGB(234, 179, 8)
+        accent.Parent = card
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 8)
+        corner.Parent = card
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(1, -18, 0, 22)
+        title.Position = UDim2.new(0, 14, 0, 8)
+        title.BackgroundTransparency = 1
+        title.Text = "ATUALIZACAO DISPONIVEL"
+        title.TextColor3 = Color3.fromRGB(234, 179, 8)
+        title.Font = Enum.Font.GothamBold
+        title.TextSize = 15
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Parent = card
+        local sub = Instance.new("TextLabel")
+        sub.Size = UDim2.new(1, -18, 0, 18)
+        sub.Position = UDim2.new(0, 14, 0, 30)
+        sub.BackgroundTransparency = 1
+        sub.Text = "v" .. tostring(remoteVersion) .. "  |  execute de novo para atualizar"
+        sub.TextColor3 = Color3.fromRGB(200, 215, 240)
+        sub.Font = Enum.Font.Gotham
+        sub.TextSize = 12
+        sub.TextXAlignment = Enum.TextXAlignment.Left
+        sub.Parent = card
+        task.delay(12, function()
+            pcall(function() sg:Destroy() end)
+        end)
+    end
+
+    local function check()
+        local ok, raw = pcall(function()
+            if type(httpRequest) == "function" then
+                local r = httpRequest({ Url = CHECK_URL, Method = "GET" })
+                return r and r.Body
+            end
+            return game:HttpGet(CHECK_URL)
+        end)
+        if not ok or type(raw) ~= "string" then return end
+        local okJson, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(raw)
+        end)
+        if not okJson or type(data) ~= "table" then return end
+        local remote = tostring((type(data.scripts) == "table" and data.scripts["volleyball-unlock"]) or data.version or "")
+        if remote ~= "" and remote ~= LOCAL_VERSION then
+            showUpdateToast(remote)
+        end
+    end
+
+    task.spawn(function()
+        task.wait(2)
+        check()
+        while _G.__VolleyballUnlockAllToken == scriptRunToken do
+            task.wait(60)
+            check()
         end
     end)
 end)()
