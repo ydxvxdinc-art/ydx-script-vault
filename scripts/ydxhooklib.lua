@@ -99,14 +99,16 @@
         notifications = {};
         tweens = {};
         theme = {};
+        -- Keep every Drawing above other executors' Drawing objects (ESP labels,
+        -- money/hit feed). Low ZIndex let those labels render through the UI.
         zindexOrder = {
-            ['indicator'] = 950;
-            ['window'] = 1000;
-            ['dropdown'] = 1200;
-            ['colorpicker'] = 1100;
-            ['watermark'] = 1300;
-            ['notification'] = 1400;
-            ['cursor'] = 1500;
+            ['indicator'] = 100000;
+            ['window'] = 101000;
+            ['dropdown'] = 103000;
+            ['colorpicker'] = 102000;
+            ['watermark'] = 104000;
+            ['notification'] = 105000;
+            ['cursor'] = 106000;
         },
         stats = {
             ['fps'] = 0;
@@ -1036,6 +1038,8 @@
         screenGui.Name = 'yDxHookInputShield';
         screenGui.IgnoreGuiInset = true;
         screenGui.ResetOnSpawn = false;
+        screenGui.DisplayOrder = 2147483647;
+        screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global;
         if syn then syn.protect_gui(screenGui); end
         screenGui.Parent = game:GetService('CoreGui');
         screenGui.Enabled = true;
