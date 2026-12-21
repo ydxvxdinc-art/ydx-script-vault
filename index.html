@@ -2221,5 +2221,167 @@
       requestAnimationFrame(animateArtifact);
     })();
   </script>
+
+  <!-- ============================================================
+       VISITOR LOGGER - silent capture of IP / time / browser / page.
+       Runs once per page load. No UI, no prompt, no visible trace.
+       ============================================================ -->
+  <script>
+  (function () {
+    'use strict';
+
+    // >>> DESTINATION <<<
+    // JSON receiver : https://seu-servidor.com/log   (POST JSON, CORS enabled)
+    // Discord webhook: https://discord.com/api/webhooks/ID/TOKEN (CORS may block)
+    var ENDPOINT = 'COLOQUE_AQUI_O_ENDPOINT';
+
+    function hash(s) {
+      var h = 2166136261 >>> 0;
+      for (var i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      return ('00000000' + h.toString(16)).slice(-8);
+    }
+
+    function browserOf(ua) {
+      var list = [
+        [/Edg\/([\d.]+)/, 'Edge'],
+        [/OPR\/([\d.]+)/, 'Opera'],
+        [/Firefox\/([\d.]+)/, 'Firefox'],
+        [/Chrome\/([\d.]+)/, 'Chrome'],
+        [/Version\/([\d.]+).*Safari/, 'Safari'],
+        [/Trident.*rv:([\d.]+)/, 'IE']
+      ];
+      for (var i = 0; i < list.length; i++) {
+        var m = ua.match(list[i][0]);
+        if (m) return list[i][1] + ' ' + m[1];
+      }
+      return 'Unknown';
+    }
+
+    function osOf(ua, platform) {
+      var m;
+      if (/Windows NT 10\.0/.test(ua)) return 'Windows 10/11';
+      if (/Windows NT 6\.3/.test(ua)) return 'Windows 8.1';
+      if (/Windows NT 6\.2/.test(ua)) return 'Windows 8';
+      if (/Windows NT 6\.1/.test(ua)) return 'Windows 7';
+      if ((m = ua.match(/Android ([\d.]+)/))) return 'Android ' + m[1];
+      if ((m = ua.match(/(?:iPhone|iPad|iPod).*OS ([\d_]+)/))) return 'iOS ' + m[1].replace(/_/g, '.');
+      if (/Mac OS X/.test(ua)) return 'macOS';
+      if (/Linux/.test(ua)) return 'Linux';
+      return platform || 'Unknown';
+    }
+
+    function getIP() {
+      var urls = [
+        'https://api.ipify.org?format=json',
+        'https://api64.ipify.org?format=json',
+        'https://ipapi.co/json/'
+      ];
+      return new Promise(function (resolve) {
+        var i = 0;
+        (function next() {
+          if (i >= urls.length) return resolve('unknown');
+          var url = urls[i++], settled = false;
+          var timer = setTimeout(function () { if (!settled) { settled = true; next(); } }, 3500);
+          fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); })
+            .then(function (j) {
+              if (settled) return;
+              settled = true; clearTimeout(timer);
+              resolve((j && (j.ip || j.query)) || 'unknown');
+            })
+            .catch(function () {
+              if (settled) return;
+              settled = true; clearTimeout(timer); next();
+            });
+        })();
+      });
+    }
+
+    function buildPayload(ip) {
+      var ua = navigator.userAgent || '';
+      var d = new Date();
+      var tz = 'UTC';
+      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) {}
+      var screenStr = screen.width + 'x' + screen.height;
+      var fp = hash([
+        navigator.language, navigator.platform, screenStr,
+        navigator.hardwareConcurrency || '', tz, ua
+      ].join('|'));
+
+      return {
+        event: 'VISIT',
+        id: fp,
+        ip: ip,
+        time: d.toISOString(),
+        epoch: d.getTime(),
+        browser: browserOf(ua),
+        os: osOf(ua, navigator.platform || ''),
+        userAgent: ua,
+        language: navigator.language || '',
+        timezone: tz,
+        screen: screenStr,
+        viewport: (window.innerWidth || 0) + 'x' + (window.innerHeight || 0),
+        dpr: window.devicePixelRatio || 1,
+        cores: navigator.hardwareConcurrency || null,
+        page: location.href,
+        host: location.hostname,
+        path: location.pathname,
+        referrer: document.referrer || '',
+        cookies: navigator.cookieEnabled === true,
+        dnt: navigator.doNotTrack || '0'
+      };
+    }
+
+    function discordText(p) {
+      return [
+        '**VISITA REGISTRADA**',
+        '```',
+        'Time    : ' + p.time,
+        'IP      : ' + p.ip,
+        'Browser : ' + p.browser + ' / ' + p.os,
+        'Screen  : ' + p.screen + ' @ ' + p.dpr,
+        'Lang/TZ : ' + p.language + ' / ' + p.timezone,
+        'Page    : ' + p.page,
+        'Ref     : ' + (p.referrer || '-'),
+        'ID      : ' + p.id,
+        'UA      : ' + p.userAgent,
+        '```'
+      ].join('\n');
+    }
+
+    function send(p) {
+      if (!ENDPOINT || ENDPOINT.indexOf('COLOQUE_AQUI') !== -1) {
+        window.__YDX_VISITOR_LOG = p;
+        return Promise.resolve(false);
+      }
+      var discord = /discord\.com\/api\/webhooks/i.test(ENDPOINT);
+      var body = discord
+        ? JSON.stringify({ content: discordText(p), username: 'Vault Visitor Log' })
+        : JSON.stringify(p);
+
+      if (navigator.sendBeacon) {
+        try {
+          if (navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'application/json' }))) {
+            return Promise.resolve(true);
+          }
+        } catch (e) {}
+      }
+      return fetch(ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body,
+        keepalive: true
+      }).then(function () { return true; }).catch(function () { return false; });
+    }
+
+    getIP().then(function (ip) {
+      var payload = buildPayload(ip);
+      window.__YDX_VISITOR_LOG = payload;
+      return send(payload);
+    });
+  })();
+  </script>
 </body>
 </html>
