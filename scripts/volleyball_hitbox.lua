@@ -679,11 +679,10 @@ if HitboxMod and type(OriginalHitboxGet) == "function" then
         if Config.TrueSphereMode then
             cloned.Size = PROBE_SIZE
             cloned.Offset = ZERO_OFFSET
+            -- AdjustBoundsLocal is left untouched: overriding it broke the
+            -- natural Kijo/Sanju tilt and sent hits to the side.
             if type(res.Custom) == "table" then
                 cloned.Custom = table.clone(res.Custom)
-                cloned.Custom.AdjustBoundsLocal = function()
-                    return ZERO_OFFSET, PROBE_SIZE
-                end
             end
         end
 
@@ -701,9 +700,7 @@ if StyleSpecialMod and type(OriginalComputeSpecialHitbox) == "function" then
             if offset ~= nil then
                 offset = Vector3.new(0, 0, 0)
             end
-            if tilt ~= nil then
-                tilt = 0
-            end
+            -- tilt is returned unchanged: zeroing it broke the tilt meter.
         end
         return size, offset, tilt
     end
@@ -715,8 +712,8 @@ if ClientHitboxMod and type(OriginalClientHitboxNew) == "function" then
             opts = table.clone(opts)
             opts.HitboxSize = PROBE_SIZE
             opts.HitboxOffset = Vector3.new(0, 0, 0)
-            opts.SpeedFactor = 0
-            opts.TiltFactor = 0
+            -- SpeedFactor / TiltFactor are preserved so the game's own tilt
+            -- meter still decides the spike direction.
         end
         if GameConfig then
             GameConfig._DebugHitboxes = Config.Enabled and Config.ShowMoveHitbox or false
