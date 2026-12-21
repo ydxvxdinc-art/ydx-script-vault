@@ -4102,14 +4102,20 @@ pcall(function()
                         return
                     end
 
-                    -- Case B: no ScoreEffect in props. Apply a favorite point VFX
-                    -- immediately whenever this bounce has a credited scorer.
-                    -- No PointScore/roundState gate: that gate was swallowing
-                    -- real points and stopping the FX from showing.
+                    -- Case B: no ScoreEffect in props. ONLY play a point VFX when
+                    -- the server's GameService.PointScore confirms this scorer's
+                    -- team. Out-of-bounds / errors never get a point effect.
                     local scorerPlayer = resolveScorerPlayerFromProps(props)
-                    local canCreditHit = (props.IsOutOfBounds == false) or (props.IsOutOfBounds == true and props.Character ~= nil)
+                    local scorerTeamIdx = getPlayerMatchTeamIndex(scorerPlayer)
+                    local pointConfirmed = (not lastPointScoreEvent.consumed)
+                        and (now - lastPointScoreEvent.at) <= 0.15
+                        and lastPointScoreEvent.teamIdx == scorerTeamIdx
 
-                    if scorerPlayer and canCreditHit then
+                    if props.IsOutOfBounds == true then
+                        -- Genuine miss: banner shows "hit the ball out of bounds".
+                        pendingUnownedPointHit = nil
+                    elseif scorerPlayer and scorerTeamIdx ~= nil and pointConfirmed then
+                        lastPointScoreEvent.consumed = true
                         pendingUnownedPointHit = nil
                         local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, false)
                         if chosen then
@@ -4125,6 +4131,19 @@ pcall(function()
                         if type(triggerFallbackFlashCardForScorer) == "function" then
                             triggerFallbackFlashCardForScorer(scorerPlayer)
                         end
+                    elseif scorerPlayer and scorerTeamIdx ~= nil then
+                        -- Wait up to 0.18s for PointScore. playDeferredPointScoreEffect
+                        -- only fires if winningTeamIdx == this scorer's team.
+                        pendingUnownedPointHit = {
+                            pos = props.Position,
+                            scorer = scorerPlayer,
+                            char = props.Character,
+                            teamIdx = scorerTeamIdx,
+                            recPayload = (now - lastLandingRecAt) <= 0.25 and lastLandingRecPayload or nil,
+                            recAt = lastLandingRecAt,
+                            at = now,
+                            fired = false
+                        }
                     end
                 end)
             end
