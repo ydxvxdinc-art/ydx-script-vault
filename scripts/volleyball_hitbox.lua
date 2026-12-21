@@ -827,7 +827,12 @@ local function getBoostedMultiplierValue(key, baseVal)
         baseVal = BasePlayerMultipliers[key] or 1.0
     end
     -- Pure ADDITIVE BOOST on top of your base power (0% = +0% normal power, 100% = +200% / 3.0x power!)
-    if key == "SpikePower" or key == "TiltPower" or key == "ServePower" or key == "DrawPower" then
+    -- SpikePower / TiltPower are EXCLUDED on purpose: on Kijo and Sanju the
+    -- game reads Multiplier_SpikePower and Multiplier_TiltPower as the TILT
+    -- METER (50% = half tilt, 100% = maximum right). Boosting them makes the
+    -- spike veer sideways. Hit force is amplified only via Charge / Power /
+    -- SpecialCharge in the Orchestrator + BallService hooks below.
+    if key == "ServePower" or key == "DrawPower" then
         if Config.SpikePowerEnabled then
             local pct = math.clamp(tonumber(Config.SpikePowerValue) or 0, 0, 100) / 100.0
             return baseVal * (1.0 + pct * 2.0)
