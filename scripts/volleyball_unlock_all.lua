@@ -1211,6 +1211,28 @@ local function pickResolvedScoreEffect(effectId, favMap, detSeed)
     return "ClassicScoreEffect"
 end
 
+-- Point VFX must ALWAYS come from the favorite pool only. Returns nil when
+-- there is no favorite ScoreEffect so nothing is forced on a real point.
+local function pickFavoriteScoreEffect(favMap, detSeed)
+    local pool = {}
+    for id, isFav in pairs(favMap or customFavorited) do
+        if isFav then
+            local it = Item:Get(id)
+            if it and it.Type == Item.Type.ScoreEffect and id ~= "RandomFavoriteScoreEffect" then
+                table.insert(pool, id)
+            end
+        end
+    end
+    if #pool == 0 then
+        return nil
+    end
+    table.sort(pool)
+    if type(detSeed) == "number" then
+        return pool[(math.floor(math.abs(detSeed)) % #pool) + 1]
+    end
+    return pool[math.random(1, #pool)]
+end
+
 local lastPickedPlayerCard = nil
 
 local function pickResolvedPlayerCard(cardId, favMap, detSeed)
@@ -3918,34 +3940,15 @@ local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay
         }
     end
 
+    -- Favorites only, deterministic from landing position + UserId so every
+    -- client in the match picks the exact same point VFX.
     if scorerPlayer == LocalPlayer then
-        -- ALWAYS use the deterministic seed `detSeed` (from server-replicated landing Position + UserId)
-        -- so LocalPlayer and every P2P peer in the match pick the EXACT same ScoreEffect 100% of the time!
-        chosen = pickResolvedScoreEffect(customEquipped.ScoreEffect, customFavorited, detSeed)
+        chosen = pickFavoriteScoreEffect(customFavorited, detSeed)
         nextResolvedScoreEffect = chosen
     else
         local peer = peerCosmetics[tostring(scorerPlayer.UserId)]
-        if peer and peer.equipped and type(peer.equipped.ScoreEffect) == "string" and peer.equipped.ScoreEffect ~= "" then
-            if peer.equipped.ScoreEffect == "RandomFavoriteScoreEffect" then
-                local hasFavs = false
-                if type(peer.favorited) == "table" then
-                    for _, v in pairs(peer.favorited) do
-                        if v then
-                            hasFavs = true
-                            break
-                        end
-                    end
-                end
-                if hasFavs then
-                    chosen = pickResolvedScoreEffect("RandomFavoriteScoreEffect", peer.favorited, detSeed)
-                elseif peer.resolved and type(peer.resolved.ScoreEffect) == "string" and Item:Get(peer.resolved.ScoreEffect) then
-                    chosen = peer.resolved.ScoreEffect
-                else
-                    chosen = pickResolvedScoreEffect("RandomFavoriteScoreEffect", customFavorited, detSeed)
-                end
-            else
-                chosen = pickResolvedScoreEffect(peer.equipped.ScoreEffect, peer.favorited, detSeed)
-            end
+        if peer and type(peer.favorited) == "table" then
+            chosen = pickFavoriteScoreEffect(peer.favorited, detSeed)
         end
     end
 
@@ -4099,44 +4102,28 @@ pcall(function()
                         return
                     end
 
-                    -- Case B: props.ScoreEffect is nil (scorer owns NO ScoreEffect on server, OR this bounce is NOT a point!).
-                    -- NEVER play a ScoreEffect unless we are in an active match AND GameService.PointScore confirms scorerPlayer's team won the point!
-                    local roundState = ReplicatedStorage:GetAttribute("RoundState")
+                    -- Case B: no ScoreEffect in props. Apply a favorite point VFX
+                    -- immediately whenever this bounce has a credited scorer.
+                    -- No PointScore/roundState gate: that gate was swallowing
+                    -- real points and stopping the FX from showing.
                     local scorerPlayer = resolveScorerPlayerFromProps(props)
-                    local scorerTeamIdx = getPlayerMatchTeamIndex(scorerPlayer)
                     local canCreditHit = (props.IsOutOfBounds == false) or (props.IsOutOfBounds == true and props.Character ~= nil)
 
-                    if scorerPlayer and scorerTeamIdx ~= nil and canCreditHit and (roundState == 3 or (not lastPointScoreEvent.consumed and (now - lastPointScoreEvent.at) <= 0.15)) then
-                        if not lastPointScoreEvent.consumed and (now - lastPointScoreEvent.at) <= 0.15 and lastPointScoreEvent.teamIdx == scorerTeamIdx then
-                            -- PointScore arrived just before HitGround in the same tick -> apply synchronously!
-                            lastPointScoreEvent.consumed = true
-                            pendingUnownedPointHit = nil
-                            local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, false)
-                            if chosen then
-                                props.ScoreEffect = chosen
-                                if not props.Character and scorerPlayer.Character then
-                                    props.Character = scorerPlayer.Character
-                                end
-                                if lastLandingRecPayload and (now - lastLandingRecAt) <= 0.25 then
-                                    lastLandingRecPayload.Hitter = scorerPlayer.Name
-                                    lastLandingRecPayload.ScoreEffect = chosen
-                                end
+                    if scorerPlayer and canCreditHit then
+                        pendingUnownedPointHit = nil
+                        local chosen = resolveSyncedScoreEffectForPoint(scorerPlayer, props.Position, false)
+                        if chosen then
+                            props.ScoreEffect = chosen
+                            if not props.Character and scorerPlayer.Character then
+                                props.Character = scorerPlayer.Character
                             end
-                            if type(triggerFallbackFlashCardForScorer) == "function" then
-                                triggerFallbackFlashCardForScorer(scorerPlayer)
+                            if lastLandingRecPayload and (now - lastLandingRecAt) <= 0.25 then
+                                lastLandingRecPayload.Hitter = scorerPlayer.Name
+                                lastLandingRecPayload.ScoreEffect = chosen
                             end
-                        else
-                            -- Wait up to 0.18s for GameService.PointScore to confirm if this bounce actually scored a point!
-                            pendingUnownedPointHit = {
-                                pos = props.Position,
-                                scorer = scorerPlayer,
-                                char = props.Character,
-                                teamIdx = scorerTeamIdx,
-                                recPayload = (now - lastLandingRecAt) <= 0.25 and lastLandingRecPayload or nil,
-                                recAt = lastLandingRecAt,
-                                at = now,
-                                fired = false
-                            }
+                        end
+                        if type(triggerFallbackFlashCardForScorer) == "function" then
+                            triggerFallbackFlashCardForScorer(scorerPlayer)
                         end
                     end
                 end)

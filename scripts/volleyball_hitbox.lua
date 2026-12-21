@@ -1133,33 +1133,9 @@ if SamuraiCustomUXMod and type(OrigHooks.SamuraiCustomUXGetCharge) == "function"
     end
 end
 
-if SpecialMoveMod and type(OrigHooks.SpecialAngleBetween) == "function" then
-    SpecialMoveMod.angleBetween = function(v1, v2, ...)
-        if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
-            return 0
-        end
-        return withNormalIdentity(OrigHooks.SpecialAngleBetween, v1, v2, ...)
-    end
-end
-
-if SpecialMoveMod and type(OrigHooks.SpecialGetDirection) == "function" then
-    SpecialMoveMod.getDirection = function(vec, ...)
-        local dir = withNormalIdentity(OrigHooks.SpecialGetDirection, vec, ...)
-        if Config.InfTSHBarEnabled and isChargeTypeSpecialActive() then
-            if not dir then
-                dir = (SpecialMoveMod.Direction and SpecialMoveMod.Direction.Forward) or "Forward"
-            end
-            pcall(function()
-                if SpecialControllerMod and type(SpecialControllerMod.Direction) == "function" then
-                    if SpecialControllerMod.Direction() ~= dir then
-                        SpecialControllerMod.Direction(dir)
-                    end
-                end
-            end)
-        end
-        return dir
-    end
-end
+-- Inf TSH Bar only fills the charge bar (force). SpecialMove.angleBetween and
+-- SpecialMove.getDirection are left alone: forcing angle to 0 or overwriting
+-- SpecialController.Direction was changing the direction the special is aimed.
 
 if SpecialControllerMod and type(OrigHooks.SpecialDebounceSprings) == "function" then
     SpecialControllerMod.DebounceSprings = function(self, ...)
