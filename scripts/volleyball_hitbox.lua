@@ -3988,10 +3988,11 @@ local function replaceNameInGuiTexts()
     end
     if next(customFor) == nil then return end
 
+    -- PlayerGui only: CoreGui holds Roblox's entire UI tree and walking it was
+    -- the main FPS killer. The game's banners/feeds live in PlayerGui.
     local roots = {}
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if pg then table.insert(roots, pg) end
-    if CoreGui then table.insert(roots, CoreGui) end
 
     local function walk(inst)
         if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
@@ -4022,6 +4023,18 @@ local function replaceNameInGuiTexts()
         pcall(function() walk(root) end)
     end
 end
+
+-- Slow, independent banner rewriter: 1Hz instead of every spoof tick.
+task.spawn(function()
+    task.wait(0.5)
+    replaceNameInGuiTexts()
+    while _G.__YDX_VBL_HitboxToken == scriptRunToken do
+        task.wait(1.0)
+        if _G.__YDX_VBL_HitboxToken == scriptRunToken then
+            replaceNameInGuiTexts()
+        end
+    end
+end)
 
 local function replaceNamesInTable(t, seen, depth)
     if type(t) ~= "table" or depth > 6 then return end
@@ -4590,8 +4603,8 @@ applyVisualProfileSpoof = function(forceUIRebuild)
             end
         end
 
-        -- Rewrite locally-mounted banner/feed TextLabels that bypass chat/remotes.
-        replaceNameInGuiTexts()
+        -- Banner/feed Text rewrites run on their own slow timer (see below),
+        -- never inside this 4Hz spoof path: walking PlayerGui here was the FPS hit.
     end)
 
     isWritingVisualAttributes = false
@@ -4994,9 +5007,9 @@ end))
 isInitializingUI = false
 flushCachedHitbox()
 
--- PERF: the expander sphere must follow the ball every frame, but the 32-step
--- trajectory solve + head-aim line rebuild are expensive. Throttle those to
--- ~30Hz so the real FPS stays high while the visuals still look smooth.
+-- PERF: the expander sphere follows the ball every frame (cheap), but the 32-step
+-- trajectory solve, head-aim rebuild and the full Visual spoof are heavy. Keep
+-- them at ~16Hz / 12Hz / 2Hz so real FPS stays high.
 local lastVisualSpoofTick = 0
 local lastPredTick = 0
 local lastAimTick = 0
@@ -5007,17 +5020,17 @@ table.insert(Connections, RunService.RenderStepped:Connect(function()
         end
     end
     local now = os.clock()
-    if Config.BallPredictionEnabled and (now - lastPredTick) > 0.033 then
+    if Config.BallPredictionEnabled and (now - lastPredTick) > 0.06 then
         lastPredTick = now
         updateBallPredictionVisual()
     end
-    if Config.HeadLookDirectionEnabled and (now - lastAimTick) > 0.05 then
+    if Config.HeadLookDirectionEnabled and (now - lastAimTick) > 0.08 then
         lastAimTick = now
         updatePlayerHeadAimLines()
     end
 
     if hasActiveVisualPeers or Config.CustomNameEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomLevelEnabled then
-        if (now - lastVisualSpoofTick) > 0.25 then
+        if (now - lastVisualSpoofTick) > 0.5 then
             lastVisualSpoofTick = now
             applyVisualProfileSpoof(false)
         end
