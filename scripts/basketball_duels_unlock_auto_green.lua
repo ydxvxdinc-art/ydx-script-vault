@@ -23,6 +23,8 @@ local Abilities = require(Iso:WaitForChild("Abilities"))
 local Input = require(Iso:WaitForChild("Input"))
 local FX = require(Iso:WaitForChild("FX"))
 local Sim = require(Iso:WaitForChild("Sim"))
+local Bot = require(Iso:WaitForChild("Bot"))
+pcall(function() FX.shown = nil end)
 
 local C_Data
 pcall(function()
@@ -534,7 +536,7 @@ local BotQueuedHoldEnd = false
 local LastFlashCountAt = 0
 -- Input.touchUp stamps holdEnd with the real wall-clock hold, which lands ~6ms
 -- after the green window. Compensate the injected held value, not the UI label.
-local RELEASE_COMP = 0.014
+local RELEASE_COMP = 0.004
 
 -- Smart Bot memory
 local BotMem = {
@@ -577,12 +579,12 @@ local RAGE = {
 }
 local RAGE_CFG_BACKUP = nil
 local RAGE_PLAY_KEYS = {
-	"contestFt", "reach", "bRad", "bFull", "dReach", "blockMax",
+	"bRad", "bFull", "dReach", "blockMax",
 	"blockReact", "blockLate", "blockLate2", "handBlockLead",
 	"speed", "accel", "ankleTime", "jGround", "jAir", "jHeight", "dHang", "dJump",
 }
 local RAGE_PLAY_VALUES = {
-	contestFt = 99, reach = 24, bRad = 22, bFull = 18, dReach = 40,
+	bRad = 22, bFull = 18, dReach = 40,
 	blockMax = 1, blockReact = 0, blockLate = 1, blockLate2 = 4,
 	handBlockLead = 4, speed = 4.2, accel = 48, ankleTime = 0,
 	jGround = 0.02, jAir = 0.02, jHeight = 9, dHang = 1.4, dJump = 12,
@@ -1949,6 +1951,26 @@ FX.meter = function(pState, simState, isLocal)
 		LiveSimAt = os.clock()
 	end
 
+	-- C_IsoClient rewrites holdEnd.held from FX.shown only while it is <0.1s old,
+	-- otherwise it falls back to the live gather.t (always ~6ms late). Keep it fresh.
+	if STATE.Running and CFG.AutoGreen and type(pState) == "table" then
+		local gNow = getTrueGather(pState)
+		if gNow and tonumber(gNow.fill) and tonumber(gNow.fill) > 0.05 then
+			local aim = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86) - RELEASE_COMP
+			local targetHeld = math.max(tonumber(gNow.ground) or 0, aim * gNow.fill)
+			-- C_IsoClient's fallback rewrites held from gather.t when FX.shown is stale.
+			-- Pin gather.t itself so both paths land on the same compensated value.
+			gNow.t = targetHeld
+			if type(FX.shown) ~= "table" then
+				FX.shown = { team = pState.team, t = targetHeld, at = os.clock() }
+			else
+				FX.shown.team = pState.team
+				FX.shown.t = targetHeld
+				FX.shown.at = os.clock()
+			end
+		end
+	end
+
 	if not (STATE.Running and CFG.AutoGreen and isLocal) then
 		return
 	end
@@ -2035,6 +2057,59 @@ FX.meter = function(pState, simState, isLocal)
 		STATE.LastShotStatus = string.format("Charging %.0f%%", math.clamp(m * 100, 0, 100))
 		STATE.ChargeRatio = math.clamp(m, 0, 1)
 		STATE.Dirty = true
+	end
+end
+
+-- Bot.lua:526 emits holdEnd with held = gather.t (wall clock) and replaces the
+-- already-corrected input. Wrap Bot:input so its release is compensated as well.
+local function botTargetHeld(simState)
+	if type(FX.shown) == "table" and type(FX.shown.t) == "number"
+		and (os.clock() - (FX.shown.at or 0)) < 0.12 then
+		return FX.shown.t
+	end
+	local meState = simState and type(simState.players) == "table" and simState.players[MyIdx]
+	local g = meState and meState.gather
+	if g and tonumber(g.fill) and tonumber(g.fill) > 0.05 then
+		local aim = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86) - RELEASE_COMP
+		return math.max(tonumber(g.ground) or 0, aim * g.fill)
+	end
+	return nil
+end
+
+local patchedBots = {}
+local function patchBotInput(obj)
+	if type(obj) ~= "table" or patchedBots[obj] or type(obj.input) ~= "function" then return end
+	patchedBots[obj] = true
+	local origInput = obj.input
+	obj.input = function(self, simState, ...)
+		local res = origInput(self, simState, ...)
+		if type(res) == "table" and STATE.Running and CFG.AutoGreen then
+			local held = botTargetHeld(simState)
+			if held then
+				for _, a in ipairs(res.actions or {}) do
+					if a.t == "holdEnd" then a.held = held end
+				end
+			end
+		end
+		return res
+	end
+end
+
+if type(getgc) == "function" then
+	pcall(function()
+		for _, o in ipairs(getgc(true)) do
+			if type(o) == "table" and type(o.input) == "function" and (o.releasing ~= nil or o.idx ~= nil) then
+				patchBotInput(o)
+			end
+		end
+	end)
+end
+if type(Bot) == "table" and type(Bot.new) == "function" then
+	local origBotNew = Bot.new
+	Bot.new = function(...)
+		local obj = origBotNew(...)
+		patchBotInput(obj)
+		return obj
 	end
 end
 
