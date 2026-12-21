@@ -5037,9 +5037,73 @@ table.insert(Connections, RunService.RenderStepped:Connect(function()
     end
 end))
 
+-- The game's HUD text (nametags / point numbers with a bright background)
+-- renders over our Drawing-based menu in some executors because their Drawing
+-- container has a lower DisplayOrder than the game's ScreenGuis. ZIndex does
+-- not help there, so hide only the small game TextLabels that actually overlap
+-- the open menu rectangle, and restore them when the menu closes.
+local suppressedHud = {}
+
+local function getMenuRect()
+    if type(library) ~= "table" or type(library.windows) ~= "table" then return nil end
+    local win = library.windows[1]
+    local bg = win and type(win.objects) == "table" and win.objects.background
+    if not bg then return nil end
+    local p, s = bg.AbsolutePosition, bg.AbsoluteSize
+    if not p or not s then return nil end
+    return p.X, p.Y, p.X + s.X, p.Y + s.Y
+end
+
+local function restoreSuppressedHud()
+    for gui, orig in pairs(suppressedHud) do
+        pcall(function()
+            if gui and gui.Parent then gui.Visible = orig end
+        end)
+    end
+    table.clear(suppressedHud)
+end
+
+local function suppressOverlappingHud()
+    if type(library) ~= "table" or library.open ~= true then
+        restoreSuppressedHud()
+        return
+    end
+    local x1, y1, x2, y2 = getMenuRect()
+    if not x1 then return end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return end
+    local function walk(inst)
+        for _, child in ipairs(inst:GetChildren()) do
+            if (child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("ImageLabel")) and child.Visible then
+                local okP, ap = pcall(function() return child.AbsolutePosition end)
+                local okS, as = pcall(function() return child.AbsoluteSize end)
+                if okP and okS and ap and as and as.X <= 400 and as.Y <= 220 then
+                    if ap.X + as.X > x1 and ap.X < x2 and ap.Y + as.Y > y1 and ap.Y < y2 then
+                        if suppressedHud[child] == nil then
+                            suppressedHud[child] = child.Visible
+                            pcall(function() child.Visible = false end)
+                        end
+                    end
+                end
+            end
+            walk(child)
+        end
+    end
+    pcall(function() walk(pg) end)
+end
+
+task.spawn(function()
+    while _G.__YDX_VBL_HitboxToken == scriptRunToken do
+        pcall(suppressOverlappingHud)
+        task.wait(0.4)
+    end
+    restoreSuppressedHud()
+end)
+
 -- Cleanup handler if re-executed
 _G.YDX_VBL_HitboxCleanup = function()
     _G.__YDX_VBL_HitboxToken = nil
+    pcall(restoreSuppressedHud)
     if type(_G.__YDX_VBL_VisualRestore) == "function" then
         pcall(_G.__YDX_VBL_VisualRestore)
         _G.__YDX_VBL_VisualRestore = nil
