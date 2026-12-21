@@ -110,14 +110,63 @@ local function claim2x()
     pendingBoostId = nil
 end
 
--- 3. No cooldown: overwrite local cooldown timestamps each frame.
+-- 3. No cooldown: zero the REAL local cooldown tables.
+-- u92 (weapons) and u205 (fist) are private upvalues holding os.clock()+cd.
+-- CooldownShifted only ADDS cooldown (decreases are ignored), so setting it to
+-- 0 did nothing. The tables are located once through the GC and cleared.
+local cdTables = {}
+local lastCdScan = 0
+local function scanCooldownTables()
+    if type(getgc) ~= "function" or type(getupvalue) ~= "function" then return end
+    local ids = { Haki = true, Storm = true, Strike = true }
+    local okW, WC = pcall(function()
+        return require(RS.Shared:WaitForChild("WeaponConfig"))
+    end)
+    if okW and type(WC) == "table" and type(WC.AbilityById) == "table" then
+        for id in pairs(WC.AbilityById) do ids[id] = true end
+    end
+    local okF, FC = pcall(function()
+        return require(RS.Shared:WaitForChild("FistSkillConfig"))
+    end)
+    if okF and type(FC) == "table" and type(FC.ById) == "table" then
+        for id in pairs(FC.ById) do ids[id] = true end
+    end
+    local gc = getgc(true)
+    for _, f in ipairs(gc) do
+        if type(f) == "function" then
+            for i = 1, 16 do
+                local ok, val = pcall(getupvalue, f, i)
+                if not ok or val == nil then break end
+                if type(val) == "table" and not cdTables[val] then
+                    local hits, total, allNum = 0, 0, true
+                    for k, vv in pairs(val) do
+                        total = total + 1
+                        if type(vv) ~= "number" then allNum = false end
+                        if type(k) == "string" and ids[k] then hits = hits + 1 end
+                    end
+                    if allNum and hits >= 2 and total <= 40 then
+                        cdTables[val] = true
+                    end
+                end
+            end
+        end
+    end
+end
 local function clearCooldowns()
     local now = os.clock()
-    if now - STATE.lastCd < 0.2 then return end
+    if now - STATE.lastCd < 0.1 then return end
     STATE.lastCd = now
-    LP:SetAttribute("CooldownShifted", 0)
-    if LP:GetAttribute("CannonReadyAt") then LP:SetAttribute("CannonReadyAt", 0) end
-    if LP:GetAttribute("TurretReadyAt") then LP:SetAttribute("TurretReadyAt", 0) end
+    if now - lastCdScan > 3 then
+        lastCdScan = now
+        pcall(scanCooldownTables)
+    end
+    for t in pairs(cdTables) do
+        for k in pairs(t) do t[k] = 0 end
+    end
+    -- server-time ready gates: keep them behind GetServerTimeNow()
+    for _, a in ipairs({ "CannonReadyAt", "TurretReadyAt", "SukunaOpenReady", "SukunaDomainReady" }) do
+        if LP:GetAttribute(a) then LP:SetAttribute(a, 0) end
+    end
     local ch = LP.Character
     if ch then
         for _, a in ipairs({ "FistBusy", "FistAt", "WeaponBusy", "DashReadyAt" }) do
