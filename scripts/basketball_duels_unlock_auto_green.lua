@@ -2076,13 +2076,12 @@ local function botTargetHeld(simState)
 	return nil
 end
 
-local patchedBots = {}
-local function patchBotInput(obj)
-	if type(obj) ~= "table" or patchedBots[obj] or type(obj.input) ~= "function" then return end
-	patchedBots[obj] = true
-	local origInput = obj.input
-	obj.input = function(self, simState, ...)
-		local res = origInput(self, simState, ...)
+-- Bot.new uses setmetatable({}, Bot), so input lives on the class, not the
+-- instance. Patch Bot.input itself to cover every current and future bot.
+if type(Bot) == "table" and type(Bot.input) == "function" then
+	local origBotInput = Bot.input
+	Bot.input = function(self, simState, ...)
+		local res = origBotInput(self, simState, ...)
 		if type(res) == "table" and STATE.Running and CFG.AutoGreen then
 			local held = botTargetHeld(simState)
 			if held then
@@ -2092,24 +2091,6 @@ local function patchBotInput(obj)
 			end
 		end
 		return res
-	end
-end
-
-if type(getgc) == "function" then
-	pcall(function()
-		for _, o in ipairs(getgc(true)) do
-			if type(o) == "table" and type(o.input) == "function" and (o.releasing ~= nil or o.idx ~= nil) then
-				patchBotInput(o)
-			end
-		end
-	end)
-end
-if type(Bot) == "table" and type(Bot.new) == "function" then
-	local origBotNew = Bot.new
-	Bot.new = function(...)
-		local obj = origBotNew(...)
-		patchBotInput(obj)
-		return obj
 	end
 end
 
