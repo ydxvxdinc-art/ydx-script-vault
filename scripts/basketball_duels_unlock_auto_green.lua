@@ -1972,28 +1972,34 @@ Input.poll = function(...)
 end
 
 -- =========================================================================
--- DESIGN-ENGINEERED UI ([RightShift] Toggle | [B] Auto Play)
+-- =========================================================================
+-- ARENA TELEMETRY UI  [RightShift] toggle | [B] auto play
+-- Direction: cold graphite scoreboard, lime decision accents, condensed numerals.
+-- One strong idea: the panel reads like a sideline Playbook, not a settings app.
+-- All callbacks, CFG writes and state writes are preserved from the prior UI.
 -- =========================================================================
 local TweenService = game:GetService("TweenService")
+
 local UI_C = {
-	Ink = Color3.fromRGB(19, 17, 15),
-	Surface = Color3.fromRGB(26, 23, 20),
-	Hover = Color3.fromRGB(34, 30, 26),
-	Track = Color3.fromRGB(14, 12, 11),
-	Line = Color3.fromRGB(46, 40, 34),
-	BorderHi = Color3.fromRGB(68, 59, 50),
-	Chalk = Color3.fromRGB(243, 237, 226),
-	Ash = Color3.fromRGB(178, 168, 154),
-	Copper = Color3.fromRGB(232, 122, 46),
-	Gold = Color3.fromRGB(242, 184, 75),
-	Zone = Color3.fromRGB(242, 184, 75),
-	KnobOff = Color3.fromRGB(84, 76, 67),
-	DangerBg = Color3.fromRGB(40, 24, 23),
-	DangerText = Color3.fromRGB(238, 116, 108),
-	DangerLine = Color3.fromRGB(92, 46, 43),
+	Ink       = Color3.fromRGB(11, 15, 18),
+	Surface   = Color3.fromRGB(18, 24, 28),
+	Hover     = Color3.fromRGB(26, 34, 39),
+	Track     = Color3.fromRGB(8, 11, 13),
+	Line      = Color3.fromRGB(42, 54, 61),
+	BorderHi  = Color3.fromRGB(74, 92, 102),
+	Chalk     = Color3.fromRGB(238, 246, 244),
+	Ash       = Color3.fromRGB(164, 181, 188),
+	Copper    = Color3.fromRGB(255, 138, 61),
+	Gold      = Color3.fromRGB(182, 255, 60),
+	Zone      = Color3.fromRGB(182, 255, 60),
+	KnobOff   = Color3.fromRGB(90, 104, 111),
+	DangerBg  = Color3.fromRGB(40, 23, 25),
+	DangerText= Color3.fromRGB(255, 118, 116),
+	DangerLine= Color3.fromRGB(108, 52, 55),
 }
-local TWEEN_FAST = TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local TWEEN_UI = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local TWEEN_FAST = TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local TWEEN_UI   = TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 local function addStroke(inst, color, thickness)
 	local st = Instance.new("UIStroke", inst)
@@ -2021,20 +2027,14 @@ local function attachPress(btn)
 	end))
 end
 
+-- Mount target: executor hidden UI, CoreGui, then PlayerGui.
 local guiCandidates = {}
 if gethui then
 	local okG, h = pcall(gethui)
-	if okG and typeof(h) == "Instance" then
-		table.insert(guiCandidates, h)
-	end
+	if okG and typeof(h) == "Instance" then table.insert(guiCandidates, h) end
 end
-pcall(function()
-	if CoreGui then table.insert(guiCandidates, CoreGui) end
-end)
-if PlayerGui then
-	table.insert(guiCandidates, PlayerGui)
-end
-
+pcall(function() if CoreGui then table.insert(guiCandidates, CoreGui) end end)
+if PlayerGui then table.insert(guiCandidates, PlayerGui) end
 for _, parent in ipairs(guiCandidates) do
 	pcall(function()
 		local old = parent:FindFirstChild("YdxBballDuelsUI")
@@ -2047,23 +2047,17 @@ SG.Name = "YdxBballDuelsUI"
 SG.ResetOnSpawn = false
 SG.IgnoreGuiInset = true
 SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
 local parented = false
 for _, parent in ipairs(guiCandidates) do
 	local okP = pcall(function() SG.Parent = parent end)
-	if okP and SG.Parent == parent then
-		parented = true
-		break
-	end
+	if okP and SG.Parent == parent then parented = true break end
 end
-if not parented and PlayerGui then
-	SG.Parent = PlayerGui
-end
+if not parented and PlayerGui then SG.Parent = PlayerGui end
 
--- Concentric Outer Shell (12px) -> Content padding (10px) -> Cards (8px) -> Controls (6px / 4px)
+-- Playbook shell: 10px concentric padding, 1px hairline border, clipped corners.
 local Main = Instance.new("Frame")
 Main.Name = "Main"
-Main.Size = UDim2.fromOffset(352, 0)
+Main.Size = UDim2.fromOffset(360, 0)
 Main.AutomaticSize = Enum.AutomaticSize.Y
 Main.AnchorPoint = Vector2.new(0, 0.5)
 Main.Position = UDim2.new(0, 22, 0.5, 0)
@@ -2071,75 +2065,82 @@ Main.BackgroundColor3 = UI_C.Ink
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
 Main.Parent = SG
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
-
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
 local MainScale = Instance.new("UIScale", Main)
 MainScale.Scale = 0.96
-
-local MainStroke = addStroke(Main, UI_C.BorderHi, 1)
+addStroke(Main, UI_C.BorderHi, 1)
 
 local RootList = Instance.new("UIListLayout", Main)
 RootList.SortOrder = Enum.SortOrder.LayoutOrder
 RootList.Padding = UDim.new(0, 0)
 
--- Top Header Bar (transparent so outer rounded shell & stroke clip zero rectangular child edges)
+-- ---------------- Header / scoreboard strip ----------------
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 46)
+Header.Size = UDim2.new(1, 0, 0, 50)
 Header.BackgroundTransparency = 1
 Header.BorderSizePixel = 0
 Header.LayoutOrder = 1
 Header.Parent = Main
 
-local StatusDot = Instance.new("Frame")
-StatusDot.Size = UDim2.fromOffset(7, 7)
-StatusDot.Position = UDim2.fromOffset(14, 14)
+StatusDot = Instance.new("Frame")
+StatusDot.Size = UDim2.fromOffset(8, 8)
+StatusDot.Position = UDim2.fromOffset(14, 12)
 StatusDot.BackgroundColor3 = CFG.AutoPlay and UI_C.Gold or UI_C.Copper
 StatusDot.BorderSizePixel = 0
 StatusDot.Parent = Header
 Instance.new("UICorner", StatusDot).CornerRadius = UDim.new(1, 0)
 
-do
-	local TitleLbl = Instance.new("TextLabel")
-	TitleLbl.Size = UDim2.new(1, -138, 0, 18)
-	TitleLbl.Position = UDim2.fromOffset(28, 7)
-	TitleLbl.BackgroundTransparency = 1
-	TitleLbl.Font = Enum.Font.GothamBold
-	TitleLbl.TextSize = 13
-	TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
-	TitleLbl.TextColor3 = UI_C.Chalk
-	TitleLbl.Text = "Basketball Duels"
-	TitleLbl.Parent = Header
+local TitleLbl = Instance.new("TextLabel")
+TitleLbl.Size = UDim2.new(1, -150, 0, 18)
+TitleLbl.Position = UDim2.fromOffset(28, 7)
+TitleLbl.BackgroundTransparency = 1
+TitleLbl.Font = Enum.Font.Oswald
+TitleLbl.TextSize = 17
+TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+TitleLbl.TextColor3 = UI_C.Chalk
+TitleLbl.Text = "BASKETBALL DUELS"
+TitleLbl.Parent = Header
 
-	local KeyHint = Instance.new("TextLabel")
-	KeyHint.Size = UDim2.fromOffset(54, 24)
-	KeyHint.AnchorPoint = Vector2.new(0, 0.5)
-	KeyHint.Position = UDim2.new(1, -94, 0.5, 0)
-	KeyHint.BackgroundColor3 = UI_C.Surface
-	KeyHint.Font = Enum.Font.GothamMedium
-	KeyHint.TextSize = 10
-	KeyHint.TextColor3 = UI_C.Ash
-	KeyHint.Text = "RShift"
-	KeyHint.Parent = Header
-	Instance.new("UICorner", KeyHint).CornerRadius = UDim.new(0, 6)
-	addStroke(KeyHint, UI_C.Line, 1)
+local SubLbl = Instance.new("TextLabel")
+SubLbl.Size = UDim2.new(1, -150, 0, 13)
+SubLbl.Position = UDim2.fromOffset(28, 27)
+SubLbl.BackgroundTransparency = 1
+SubLbl.Font = Enum.Font.Gotham
+SubLbl.TextSize = 10
+SubLbl.TextXAlignment = Enum.TextXAlignment.Left
+SubLbl.TextColor3 = UI_C.Ash
+SubLbl.Text = "SIDELINE PLAYBOOK  /  YDX"
+SubLbl.Parent = Header
 
-	local HeaderRule = Instance.new("Frame")
-	HeaderRule.Size = UDim2.new(1, -20, 0, 1)
-	HeaderRule.Position = UDim2.new(0, 10, 1, -1)
-	HeaderRule.BackgroundColor3 = UI_C.Line
-	HeaderRule.BorderSizePixel = 0
-	HeaderRule.Parent = Header
-end
+local KeyHint = Instance.new("TextLabel")
+KeyHint.Size = UDim2.fromOffset(56, 22)
+KeyHint.AnchorPoint = Vector2.new(0, 0.5)
+KeyHint.Position = UDim2.new(1, -96, 0.5, 0)
+KeyHint.BackgroundColor3 = UI_C.Surface
+KeyHint.Font = Enum.Font.GothamMedium
+KeyHint.TextSize = 10
+KeyHint.TextColor3 = UI_C.Ash
+KeyHint.Text = "RShift"
+KeyHint.Parent = Header
+Instance.new("UICorner", KeyHint).CornerRadius = UDim.new(0, 5)
+addStroke(KeyHint, UI_C.Line, 1)
 
-local MiniStatLbl = Instance.new("TextLabel")
-MiniStatLbl.Size = UDim2.new(1, -138, 0, 13)
-MiniStatLbl.Position = UDim2.fromOffset(28, 25)
+local HeaderRule = Instance.new("Frame")
+HeaderRule.Size = UDim2.new(1, -20, 0, 1)
+HeaderRule.Position = UDim2.new(0, 10, 1, -1)
+HeaderRule.BackgroundColor3 = UI_C.Line
+HeaderRule.BorderSizePixel = 0
+HeaderRule.Parent = Header
+
+MiniStatLbl = Instance.new("TextLabel")
+MiniStatLbl.Size = UDim2.new(1, -150, 0, 12)
+MiniStatLbl.Position = UDim2.fromOffset(28, 39)
 MiniStatLbl.BackgroundTransparency = 1
 MiniStatLbl.Font = Enum.Font.Gotham
-MiniStatLbl.TextSize = 10
+MiniStatLbl.TextSize = 9
 MiniStatLbl.TextXAlignment = Enum.TextXAlignment.Left
 MiniStatLbl.TextColor3 = UI_C.Ash
-MiniStatLbl.Text = "Green ativo  /  Bot OFF"
+MiniStatLbl.Text = "Green ON  /  Bot OFF"
 MiniStatLbl.Parent = Header
 
 local MinBtn = Instance.new("TextButton")
@@ -2153,11 +2154,11 @@ MinBtn.TextSize = 14
 MinBtn.TextColor3 = UI_C.Chalk
 MinBtn.Text = "-"
 MinBtn.Parent = Header
-Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 5)
 addStroke(MinBtn, UI_C.Line, 1)
 attachPress(MinBtn)
 
--- Drag logic
+-- Drag by header
 do
 	local dragging, dragStart, startPos = false, nil, nil
 	trackConn(Header.InputBegan:Connect(function(inp)
@@ -2180,124 +2181,120 @@ do
 	end))
 end
 
--- Content Wrapper (10px inset for concentric alignment)
+-- ---------------- Content ----------------
 local Content = Instance.new("Frame")
 Content.Size = UDim2.new(1, 0, 0, 0)
 Content.AutomaticSize = Enum.AutomaticSize.Y
 Content.BackgroundTransparency = 1
 Content.LayoutOrder = 2
 Content.Parent = Main
-
 do
-	local ContentPad = Instance.new("UIPadding", Content)
-	ContentPad.PaddingLeft = UDim.new(0, 10)
-	ContentPad.PaddingRight = UDim.new(0, 10)
-	ContentPad.PaddingTop = UDim.new(0, 10)
-	ContentPad.PaddingBottom = UDim.new(0, 10)
-
-	local ContentList = Instance.new("UIListLayout", Content)
-	ContentList.SortOrder = Enum.SortOrder.LayoutOrder
-	ContentList.Padding = UDim.new(0, 10)
+	local pad = Instance.new("UIPadding", Content)
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.PaddingTop = UDim.new(0, 10)
+	pad.PaddingBottom = UDim.new(0, 10)
+	local list = Instance.new("UIListLayout", Content)
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Padding = UDim.new(0, 10)
 end
 
--- HERO ELEMENT: Live Shot-Clock Telemetry Card (Radius 8 concentric inside Shell 12)
+-- HERO: Shot telemetry card with green-window band
 local ShotStatusLbl, GreensCountLbl, PctLbl, MeterFill, TargetTick
 do
-	local HeroCard = Instance.new("Frame")
-	HeroCard.Size = UDim2.new(1, 0, 0, 78)
-	HeroCard.BackgroundColor3 = UI_C.Surface
-	HeroCard.BorderSizePixel = 0
-	HeroCard.LayoutOrder = 1
-	HeroCard.Parent = Content
-	Instance.new("UICorner", HeroCard).CornerRadius = UDim.new(0, 8)
-	addStroke(HeroCard, UI_C.Line, 1)
+	local Hero = Instance.new("Frame")
+	Hero.Size = UDim2.new(1, 0, 0, 86)
+	Hero.BackgroundColor3 = UI_C.Surface
+	Hero.BorderSizePixel = 0
+	Hero.LayoutOrder = 1
+	Hero.Parent = Content
+	Instance.new("UICorner", Hero).CornerRadius = UDim.new(0, 8)
+	addStroke(Hero, UI_C.Line, 1)
 
-	local HeroPad = Instance.new("UIPadding", HeroCard)
+	local HeroPad = Instance.new("UIPadding", Hero)
 	HeroPad.PaddingLeft = UDim.new(0, 12)
 	HeroPad.PaddingRight = UDim.new(0, 12)
 	HeroPad.PaddingTop = UDim.new(0, 10)
 	HeroPad.PaddingBottom = UDim.new(0, 10)
 
 	ShotStatusLbl = Instance.new("TextLabel")
-	ShotStatusLbl.Size = UDim2.new(1, -124, 0, 17)
-	ShotStatusLbl.Position = UDim2.fromOffset(0, 0)
+	ShotStatusLbl.Size = UDim2.new(1, -128, 0, 18)
 	ShotStatusLbl.BackgroundTransparency = 1
-	ShotStatusLbl.Font = Enum.Font.GothamBold
-	ShotStatusLbl.TextSize = 12
+	ShotStatusLbl.Font = Enum.Font.Oswald
+	ShotStatusLbl.TextSize = 17
 	ShotStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
 	ShotStatusLbl.TextColor3 = UI_C.Chalk
-	ShotStatusLbl.Text = "Ready"
-	ShotStatusLbl.Parent = HeroCard
+	ShotStatusLbl.Text = "READY"
+	ShotStatusLbl.Parent = Hero
 
 	GreensCountLbl = Instance.new("TextLabel")
-	GreensCountLbl.Size = UDim2.new(1, -124, 0, 14)
-	GreensCountLbl.Position = UDim2.fromOffset(0, 19)
+	GreensCountLbl.Size = UDim2.new(1, -128, 0, 14)
+	GreensCountLbl.Position = UDim2.fromOffset(0, 20)
 	GreensCountLbl.BackgroundTransparency = 1
 	GreensCountLbl.Font = Enum.Font.Gotham
 	GreensCountLbl.TextSize = 10
 	GreensCountLbl.TextXAlignment = Enum.TextXAlignment.Left
 	GreensCountLbl.TextColor3 = UI_C.Ash
-	GreensCountLbl.Text = "Greens na sessao: 0"
-	GreensCountLbl.Parent = HeroCard
+	GreensCountLbl.Text = "GREENS THIS SESSION  0"
+	GreensCountLbl.Parent = Hero
 
-	local StepCluster = Instance.new("Frame")
-	StepCluster.Size = UDim2.fromOffset(116, 30)
-	StepCluster.Position = UDim2.new(1, -116, 0, 1)
-	StepCluster.BackgroundTransparency = 1
-	StepCluster.Parent = HeroCard
+	local Cluster = Instance.new("Frame")
+	Cluster.Size = UDim2.fromOffset(120, 34)
+	Cluster.Position = UDim2.new(1, -120, 0, 0)
+	Cluster.BackgroundTransparency = 1
+	Cluster.Parent = Hero
 
-	local MinusBtn = Instance.new("TextButton")
-	MinusBtn.Size = UDim2.fromOffset(24, 24)
-	MinusBtn.Position = UDim2.fromOffset(0, 3)
-	MinusBtn.BackgroundColor3 = UI_C.Track
-	MinusBtn.AutoButtonColor = false
-	MinusBtn.Font = Enum.Font.GothamBold
-	MinusBtn.TextSize = 14
-	MinusBtn.TextColor3 = UI_C.Chalk
-	MinusBtn.Text = "-"
-	MinusBtn.Parent = StepCluster
-	Instance.new("UICorner", MinusBtn).CornerRadius = UDim.new(0, 4)
-	addStroke(MinusBtn, UI_C.Line, 1)
-	attachPress(MinusBtn)
+	local Minus = Instance.new("TextButton")
+	Minus.Size = UDim2.fromOffset(24, 24)
+	Minus.Position = UDim2.fromOffset(0, 5)
+	Minus.BackgroundColor3 = UI_C.Track
+	Minus.AutoButtonColor = false
+	Minus.Font = Enum.Font.GothamBold
+	Minus.TextSize = 14
+	Minus.TextColor3 = UI_C.Chalk
+	Minus.Text = "-"
+	Minus.Parent = Cluster
+	Instance.new("UICorner", Minus).CornerRadius = UDim.new(0, 4)
+	addStroke(Minus, UI_C.Line, 1)
+	attachPress(Minus)
 
 	PctLbl = Instance.new("TextLabel")
-	PctLbl.Size = UDim2.fromOffset(58, 30)
+	PctLbl.Size = UDim2.fromOffset(62, 34)
 	PctLbl.Position = UDim2.fromOffset(29, -1)
 	PctLbl.BackgroundTransparency = 1
 	PctLbl.Font = Enum.Font.Oswald
-	PctLbl.TextSize = 21
+	PctLbl.TextSize = 24
 	PctLbl.TextColor3 = UI_C.Gold
 	PctLbl.Text = tostring(CFG.GreenPct) .. "%"
-	PctLbl.Parent = StepCluster
+	PctLbl.Parent = Cluster
 
-	local PlusBtn = Instance.new("TextButton")
-	PlusBtn.Size = UDim2.fromOffset(24, 24)
-	PlusBtn.Position = UDim2.fromOffset(92, 3)
-	PlusBtn.BackgroundColor3 = UI_C.Track
-	PlusBtn.AutoButtonColor = false
-	PlusBtn.Font = Enum.Font.GothamBold
-	PlusBtn.TextSize = 14
-	PlusBtn.TextColor3 = UI_C.Chalk
-	PlusBtn.Text = "+"
-	PlusBtn.Parent = StepCluster
-	Instance.new("UICorner", PlusBtn).CornerRadius = UDim.new(0, 4)
-	addStroke(PlusBtn, UI_C.Line, 1)
-	attachPress(PlusBtn)
+	local Plus = Instance.new("TextButton")
+	Plus.Size = UDim2.fromOffset(24, 24)
+	Plus.Position = UDim2.fromOffset(96, 5)
+	Plus.BackgroundColor3 = UI_C.Track
+	Plus.AutoButtonColor = false
+	Plus.Font = Enum.Font.GothamBold
+	Plus.TextSize = 14
+	Plus.TextColor3 = UI_C.Chalk
+	Plus.Text = "+"
+	Plus.Parent = Cluster
+	Instance.new("UICorner", Plus).CornerRadius = UDim.new(0, 4)
+	addStroke(Plus, UI_C.Line, 1)
+	attachPress(Plus)
 
 	local MeterTrack = Instance.new("Frame")
-	MeterTrack.Size = UDim2.new(1, 0, 0, 8)
+	MeterTrack.Size = UDim2.new(1, 0, 0, 9)
 	MeterTrack.Position = UDim2.new(0, 0, 1, -10)
 	MeterTrack.BackgroundColor3 = UI_C.Track
 	MeterTrack.BorderSizePixel = 0
-	MeterTrack.Parent = HeroCard
+	MeterTrack.Parent = Hero
 	Instance.new("UICorner", MeterTrack).CornerRadius = UDim.new(1, 0)
 
-	-- Green window band (74%-86%) gives a persistent target cue beyond color alone.
 	local GreenZone = Instance.new("Frame")
 	GreenZone.Size = UDim2.new(0.12, 0, 1, 0)
 	GreenZone.Position = UDim2.new(0.74, 0, 0, 0)
 	GreenZone.BackgroundColor3 = UI_C.Zone
-	GreenZone.BackgroundTransparency = 0.78
+	GreenZone.BackgroundTransparency = 0.82
 	GreenZone.BorderSizePixel = 0
 	GreenZone.ZIndex = 1
 	GreenZone.Parent = MeterTrack
@@ -2312,7 +2309,7 @@ do
 	Instance.new("UICorner", MeterFill).CornerRadius = UDim.new(1, 0)
 
 	TargetTick = Instance.new("Frame")
-	TargetTick.Size = UDim2.fromOffset(3, 14)
+	TargetTick.Size = UDim2.fromOffset(3, 15)
 	TargetTick.AnchorPoint = Vector2.new(0.5, 0.5)
 	TargetTick.Position = UDim2.new((CFG.GreenPct or 80) / 100, 0, 0.5, 0)
 	TargetTick.BackgroundColor3 = UI_C.Gold
@@ -2321,13 +2318,13 @@ do
 	TargetTick.Parent = MeterTrack
 	Instance.new("UICorner", TargetTick).CornerRadius = UDim.new(1, 0)
 
-	MinusBtn.Activated:Connect(function()
+	Minus.Activated:Connect(function()
 		CFG.GreenPct = math.clamp(CFG.GreenPct - 1, 74, 86)
 		PctLbl.Text = tostring(CFG.GreenPct) .. "%"
 		TweenService:Create(TargetTick, TWEEN_FAST, { Position = UDim2.new(CFG.GreenPct / 100, 0, 0.5, 0) }):Play()
 		savePreset()
 	end)
-	PlusBtn.Activated:Connect(function()
+	Plus.Activated:Connect(function()
 		CFG.GreenPct = math.clamp(CFG.GreenPct + 1, 74, 86)
 		PctLbl.Text = tostring(CFG.GreenPct) .. "%"
 		TweenService:Create(TargetTick, TWEEN_FAST, { Position = UDim2.new(CFG.GreenPct / 100, 0, 0.5, 0) }):Play()
@@ -2335,14 +2332,13 @@ do
 	end)
 end
 
--- Concentric Segmented Tab Rail (Track 8px - Pad 3px = Pill 5px)
-local TAB_ORDER = { "Quadra", "Armario", "Sistema" }
-local Tabs = {}
-local Pages = {}
-local ActiveTab = "Quadra"
+-- Segmented tab rail
+local TAB_ORDER = { "QUADRA", "ARMARIO", "SISTEMA" }
+local Tabs, Pages = {}, {}
+local ActiveTab = "QUADRA"
 
 local TabRail = Instance.new("Frame")
-TabRail.Size = UDim2.new(1, 0, 0, 32)
+TabRail.Size = UDim2.new(1, 0, 0, 34)
 TabRail.BackgroundColor3 = UI_C.Track
 TabRail.BorderSizePixel = 0
 TabRail.LayoutOrder = 2
@@ -2393,11 +2389,8 @@ local function selectTab(name, instant)
 		page.Visible = (pName == name)
 	end
 	local targetPos = UDim2.new((idx - 1) / #TAB_ORDER, 3, 0, 3)
-	if instant then
-		TabPill.Position = targetPos
-	else
-		TweenService:Create(TabPill, TWEEN_UI, { Position = targetPos }):Play()
-	end
+	if instant then TabPill.Position = targetPos
+	else TweenService:Create(TabPill, TWEEN_UI, { Position = targetPos }):Play() end
 end
 
 for idx, name in ipairs(TAB_ORDER) do
@@ -2415,43 +2408,42 @@ for idx, name in ipairs(TAB_ORDER) do
 	attachPress(btn)
 	btn.Activated:Connect(function() selectTab(name, false) end)
 end
-selectTab("Quadra", true)
+selectTab("QUADRA", true)
 
--- Clean Hairline Section & Switch Builders
+-- Section labels + switches
 local function makeSection(parent, text, order)
 	local wrap = Instance.new("Frame")
 	wrap.Size = UDim2.new(1, 0, 0, 22)
 	wrap.BackgroundTransparency = 1
 	wrap.LayoutOrder = order
 	wrap.Parent = parent
-
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.new(1, -4, 1, 0)
 	lbl.Position = UDim2.fromOffset(2, 2)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 11
+	lbl.TextSize = 10
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextColor3 = UI_C.Copper
-	lbl.Text = text
+	lbl.TextColor3 = UI_C.Lime
 	lbl.Parent = wrap
+	lbl.Text = text
 end
 
 local ToggleSetters = {}
 
 local function makeToggle(parent, key, label, sub, initial, order, showRule, onToggle)
 	local Row = Instance.new("TextButton")
-	Row.Size = UDim2.new(1, 0, 0, 48)
+	Row.Size = UDim2.new(1, 0, 0, 50)
 	Row.BackgroundColor3 = UI_C.Ink
 	Row.AutoButtonColor = false
 	Row.Text = ""
 	Row.LayoutOrder = order
 	Row.Parent = parent
-	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 6)
+	Instance.new("UICorner", Row).CornerRadius = UDim.new(0, 7)
 
 	local L = Instance.new("TextLabel")
-	L.Size = UDim2.new(1, -64, 0, 17)
-	L.Position = UDim2.fromOffset(6, 7)
+	L.Size = UDim2.new(1, -62, 0, 18)
+	L.Position = UDim2.fromOffset(7, 7)
 	L.BackgroundTransparency = 1
 	L.Font = Enum.Font.GothamBold
 	L.TextSize = 12
@@ -2461,8 +2453,8 @@ local function makeToggle(parent, key, label, sub, initial, order, showRule, onT
 	L.Parent = Row
 
 	local S = Instance.new("TextLabel")
-	S.Size = UDim2.new(1, -64, 0, 13)
-	S.Position = UDim2.fromOffset(6, 25)
+	S.Size = UDim2.new(1, -62, 0, 14)
+	S.Position = UDim2.fromOffset(7, 26)
 	S.BackgroundTransparency = 1
 	S.Font = Enum.Font.Gotham
 	S.TextSize = 10
@@ -2473,7 +2465,7 @@ local function makeToggle(parent, key, label, sub, initial, order, showRule, onT
 
 	local Track = Instance.new("Frame")
 	Track.Size = UDim2.fromOffset(40, 20)
-	Track.Position = UDim2.new(1, -44, 0.5, -10)
+	Track.Position = UDim2.new(1, -46, 0.5, -10)
 	Track.BorderSizePixel = 0
 	Track.Parent = Row
 	Instance.new("UICorner", Track).CornerRadius = UDim.new(1, 0)
@@ -2496,7 +2488,7 @@ local function makeToggle(parent, key, label, sub, initial, order, showRule, onT
 
 	local val = initial
 	local function paint(instant)
-		local targetColor = val and UI_C.Copper or UI_C.KnobOff
+		local targetColor = val and UI_C.Lime or UI_C.KnobOff
 		local targetPos = val and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
 		if instant then
 			Track.BackgroundColor3 = targetColor
@@ -2516,24 +2508,21 @@ local function makeToggle(parent, key, label, sub, initial, order, showRule, onT
 	if key then ToggleSetters[key] = setVal end
 	GENV.__YDX_BBALL_SET = ToggleSetters
 
-	Row.MouseEnter:Connect(function()
+	trackConn(Row.MouseEnter:Connect(function()
 		TweenService:Create(Row, TWEEN_FAST, { BackgroundColor3 = UI_C.Hover }):Play()
-	end)
-	Row.MouseLeave:Connect(function()
+	end))
+	trackConn(Row.MouseLeave:Connect(function()
 		TweenService:Create(Row, TWEEN_FAST, { BackgroundColor3 = UI_C.Ink }):Play()
-	end)
-	Row.Activated:Connect(function()
-		setVal(not val)
-	end)
+	end))
+	Row.Activated:Connect(function() setVal(not val) end)
 end
 
 local function makeActionBtn(parent, text, fillColor, textColor, strokeColor, order, onClick)
 	local Wrap = Instance.new("Frame")
-	Wrap.Size = UDim2.new(1, 0, 0, 44)
+	Wrap.Size = UDim2.new(1, 0, 0, 46)
 	Wrap.BackgroundTransparency = 1
 	Wrap.LayoutOrder = order
 	Wrap.Parent = parent
-
 	local Btn = Instance.new("TextButton")
 	Btn.Size = UDim2.new(1, 0, 0, 34)
 	Btn.Position = UDim2.fromOffset(0, 6)
@@ -2544,56 +2533,49 @@ local function makeActionBtn(parent, text, fillColor, textColor, strokeColor, or
 	Btn.TextColor3 = textColor
 	Btn.Text = text
 	Btn.Parent = Wrap
-	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
-	if strokeColor then
-		addStroke(Btn, strokeColor, 1)
-	end
+	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 7)
+	if strokeColor then addStroke(Btn, strokeColor, 1) end
 	attachPress(Btn)
 	Btn.Activated:Connect(function() onClick(Btn) end)
 	return Btn
 end
 
--- === ABA 1: QUADRA ===
-local PGame = Pages.Quadra
-
-makeSection(PGame, "Arremesso e robo", 1)
-makeToggle(PGame, "AutoGreen", "Auto green no arremesso", "Solta no pico verde exato mesmo segurando", CFG.AutoGreen, 2, true, function(v)
+-- === QUADRA ===
+local PGame = Pages.QUADRA
+makeSection(PGame, "ARREMESSO E ROBO", 1)
+makeToggle(PGame, "AutoGreen", "Auto green no arremesso", "Solta no pico verde exato", CFG.AutoGreen, 2, true, function(v)
 	CFG.AutoGreen = v
-	STATE.LastShotStatus = v and "Ready" or "Auto Green OFF"
+	STATE.LastShotStatus = v and "READY" or "GREEN OFF"
 	if not v then STATE.ChargeRatio = 0 end
 	STATE.Dirty = true
 	savePreset()
 end)
-
-makeToggle(PGame, "AutoPlay", "Bot automatico em quadra [B]", "Ataque, defesa fechada, toco e roubo", CFG.AutoPlay, 3, true, function(v)
+makeToggle(PGame, "AutoPlay", "Bot automatico [B]", "Ataque, defesa, toco e roubo", CFG.AutoPlay, 3, true, function(v)
 	CFG.AutoPlay = v
 	BotMem.botHolding = false
 	StatusDot.BackgroundColor3 = v and UI_C.Gold or UI_C.Copper
-	STATE.BotAction = v and "Active" or "Standby"
+	STATE.BotAction = v and "ACTIVE" or "STANDBY"
 	STATE.Dirty = true
 	savePreset()
 end)
 
--- Bot Style Selector & Live Status Row
 local BotStatusLbl
 do
 	local StyleRow = Instance.new("Frame")
-	StyleRow.Size = UDim2.new(1, 0, 0, 44)
+	StyleRow.Size = UDim2.new(1, 0, 0, 46)
 	StyleRow.BackgroundTransparency = 1
 	StyleRow.LayoutOrder = 4
 	StyleRow.Parent = PGame
-
 	BotStatusLbl = Instance.new("TextLabel")
-	BotStatusLbl.Size = UDim2.new(1, -124, 1, 0)
+	BotStatusLbl.Size = UDim2.new(1, -122, 1, 0)
 	BotStatusLbl.Position = UDim2.fromOffset(6, 0)
 	BotStatusLbl.BackgroundTransparency = 1
 	BotStatusLbl.Font = Enum.Font.GothamMedium
 	BotStatusLbl.TextSize = 11
 	BotStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
 	BotStatusLbl.TextColor3 = UI_C.Gold
-	BotStatusLbl.Text = "Bot: Standby"
+	BotStatusLbl.Text = "BOT: STANDBY"
 	BotStatusLbl.Parent = StyleRow
-
 	local StyleBtn = Instance.new("TextButton")
 	StyleBtn.Size = UDim2.fromOffset(108, 26)
 	StyleBtn.Position = UDim2.new(1, -110, 0.5, -13)
@@ -2607,14 +2589,12 @@ do
 	Instance.new("UICorner", StyleBtn).CornerRadius = UDim.new(0, 6)
 	addStroke(StyleBtn, UI_C.BorderHi, 1)
 	attachPress(StyleBtn)
-
-	local StyleRule = Instance.new("Frame")
-	StyleRule.Size = UDim2.new(1, -8, 0, 1)
-	StyleRule.Position = UDim2.new(0, 4, 1, -1)
-	StyleRule.BackgroundColor3 = UI_C.Line
-	StyleRule.BorderSizePixel = 0
-	StyleRule.Parent = StyleRow
-
+	local Rule = Instance.new("Frame")
+	Rule.Size = UDim2.new(1, -8, 0, 1)
+	Rule.Position = UDim2.new(0, 4, 1, -1)
+	Rule.BackgroundColor3 = UI_C.Line
+	Rule.BorderSizePixel = 0
+	Rule.Parent = StyleRow
 	local STYLES_ORDER = { "SMART PRO", "3PT HUNTER", "SLASHER" }
 	StyleBtn.Activated:Connect(function()
 		local idx = table.find(STYLES_ORDER, CFG.BotStyle) or 1
@@ -2624,47 +2604,40 @@ do
 		savePreset()
 	end)
 end
-
-makeToggle(PGame, "BotSmartPass", "Passe inteligente em equipe", "Encontra colegas livres sem interceptacao", CFG.BotSmartPass, 5, true, function(v)
+makeToggle(PGame, "BotSmartPass", "Passe inteligente", "Encontra companheiros livres", CFG.BotSmartPass, 5, true, function(v)
 	CFG.BotSmartPass = v
 	savePreset()
 end)
-
-makeToggle(PGame, "BotAbilities", "Habilidades automaticas", "Ativa buffs no momento ideal da jogada", CFG.BotAbilities, 6, false, function(v)
+makeToggle(PGame, "BotAbilities", "Habilidades automaticas", "Ativa buffs no momento ideal", CFG.BotAbilities, 6, false, function(v)
 	CFG.BotAbilities = v
 	savePreset()
 end)
 
--- === ABA 2: ARMARIO ===
-local PUnlocks = Pages.Armario
-
-makeSection(PUnlocks, "Cosmeticos e passes", 1)
-makeToggle(PUnlocks, "UnlockCosmetics", "Liberar todos os cosmeticos", "61 bolas, 44 scoreFX e 18 animacoes", CFG.UnlockCosmetics, 2, true, function(v)
+-- === ARMARIO ===
+local PUnlocks = Pages.ARMARIO
+makeSection(PUnlocks, "COSMETICOS E PASSES", 1)
+makeToggle(PUnlocks, "UnlockCosmetics", "Liberar cosmeticos", "Bolas, scoreFX e animacoes", CFG.UnlockCosmetics, 2, true, function(v)
 	CFG.UnlockCosmetics = v
 	applyAllUnlocks()
 	enforceSavedCosmetics(true)
 	savePreset()
 end)
-
-makeToggle(PUnlocks, "UnlockPasses", "Liberar gamepasses do locker", "Instant Spin e Open All Packs ativos", CFG.UnlockPasses, 3, true, function(v)
+makeToggle(PUnlocks, "UnlockPasses", "Gamepasses do locker", "Instant Spin e Open All", CFG.UnlockPasses, 3, true, function(v)
 	CFG.UnlockPasses = v
 	applyAllUnlocks()
 	savePreset()
 end)
-
-makeToggle(PUnlocks, "AutoSkipSpin", "Pular espera da roleta", "Avanca a animacao de giro no armario", CFG.AutoSkipSpin, 4, false, function(v)
+makeToggle(PUnlocks, "AutoSkipSpin", "Pular espera da roleta", "Avanca a animacao de giro", CFG.AutoSkipSpin, 4, false, function(v)
 	CFG.AutoSkipSpin = v
 	savePreset()
 end)
-
 local SavedLbl
 do
-	local SavedWrap = Instance.new("Frame")
-	SavedWrap.Size = UDim2.new(1, 0, 0, 32)
-	SavedWrap.BackgroundTransparency = 1
-	SavedWrap.LayoutOrder = 5
-	SavedWrap.Parent = PUnlocks
-
+	local wrap = Instance.new("Frame")
+	wrap.Size = UDim2.new(1, 0, 0, 30)
+	wrap.BackgroundTransparency = 1
+	wrap.LayoutOrder = 5
+	wrap.Parent = PUnlocks
 	SavedLbl = Instance.new("TextLabel")
 	SavedLbl.Size = UDim2.new(1, -12, 1, 0)
 	SavedLbl.Position = UDim2.fromOffset(6, 0)
@@ -2674,78 +2647,63 @@ do
 	SavedLbl.TextXAlignment = Enum.TextXAlignment.Left
 	SavedLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	SavedLbl.TextColor3 = UI_C.Ash
-	SavedLbl.Text = "Preset salvo automaticamente ao equipar"
-	SavedLbl.Parent = SavedWrap
+	SavedLbl.Text = "PRESET SALVO AO EQUIPAR"
+	SavedLbl.Parent = wrap
 end
-
--- Unico botao primario preenchido nesta aba
-makeActionBtn(PUnlocks, "Abrir pacotes da mochila", UI_C.Copper, UI_C.Track, nil, 6, function(OpenBtn)
-	OpenBtn.Text = "Abrindo pacotes..."
+makeActionBtn(PUnlocks, "ABRIR PACOTES DA MOCHILA", UI_C.Lime, UI_C.Ink, nil, 6, function(OpenBtn)
+	OpenBtn.Text = "ABRINDO..."
 	task.spawn(function()
 		local r = Profile.call("openAll")
 		if r and r.ok then
-			OpenBtn.Text = "Abertos " .. tostring(#(r.results or {})) .. " pacote(s)!"
+			OpenBtn.Text = "ABERTOS " .. tostring(#(r.results or {})) .. "!"
 		else
-			OpenBtn.Text = tostring((r and r.msg) or "Sem pacotes na mochila")
+			OpenBtn.Text = tostring((r and r.msg) or "SEM PACOTES")
 		end
 		task.wait(1.6)
-		if OpenBtn and OpenBtn.Parent then
-			OpenBtn.Text = "Abrir pacotes da mochila"
-		end
+		if OpenBtn and OpenBtn.Parent then OpenBtn.Text = "ABRIR PACOTES DA MOCHILA" end
 	end)
 end)
 
--- === ABA 3: SISTEMA ===
-local PSettings = Pages.Sistema
-
-makeSection(PSettings, "Controles e manutencao", 1)
-
+-- === SISTEMA ===
+local PSettings = Pages.SISTEMA
+makeSection(PSettings, "CONTROLES E MANUTENCAO", 1)
 do
-	local InfoWrap = Instance.new("Frame")
-	InfoWrap.Size = UDim2.new(1, 0, 0, 44)
-	InfoWrap.BackgroundTransparency = 1
-	InfoWrap.LayoutOrder = 2
-	InfoWrap.Parent = PSettings
-
-	local InfoTxt = Instance.new("TextLabel")
-	InfoTxt.Size = UDim2.new(1, -12, 1, 0)
-	InfoTxt.Position = UDim2.fromOffset(6, 0)
-	InfoTxt.BackgroundTransparency = 1
-	InfoTxt.Font = Enum.Font.Gotham
-	InfoTxt.TextSize = 11
-	InfoTxt.TextWrapped = true
-	InfoTxt.TextXAlignment = Enum.TextXAlignment.Left
-	InfoTxt.TextColor3 = UI_C.Ash
-	InfoTxt.Text = "RightShift oculta o menu. Tecla B liga ou desliga o bot.\nCosmeticos aplicam localmente no locker e nas partidas."
-	InfoTxt.Parent = InfoWrap
+	local wrap = Instance.new("Frame")
+	wrap.Size = UDim2.new(1, 0, 0, 48)
+	wrap.BackgroundTransparency = 1
+	wrap.LayoutOrder = 2
+	wrap.Parent = PSettings
+	local txt = Instance.new("TextLabel")
+	txt.Size = UDim2.new(1, -12, 1, 0)
+	txt.Position = UDim2.fromOffset(6, 0)
+	txt.BackgroundTransparency = 1
+	txt.Font = Enum.Font.Gotham
+	txt.TextSize = 11
+	txt.TextWrapped = true
+	txt.TextXAlignment = Enum.TextXAlignment.Left
+	txt.TextColor3 = UI_C.Ash
+	txt.Text = "RShift mostra ou oculta o painel. B liga ou desliga o bot.\nCosmeticos aplicam no locker e nas partidas."
+	txt.Parent = wrap
 end
-
-makeActionBtn(PSettings, "Zerar contador de greens", UI_C.Surface, UI_C.Chalk, UI_C.Line, 3, function()
+makeActionBtn(PSettings, "ZERAR CONTADOR DE GREENS", UI_C.Surface, UI_C.Chalk, UI_C.Line, 3, function()
 	STATE.GreensHit = 0
 	STATE.ShotsTaken = 0
-	STATE.LastShotStatus = "Counter Reset"
+	STATE.LastShotStatus = "COUNTER RESET"
 	STATE.ChargeRatio = 0
 	STATE.Dirty = true
 end)
-
--- Perigo contido (contorno sutil ao inves de bloco vermelho solido)
-makeActionBtn(PSettings, "Descarregar script e restaurar", UI_C.DangerBg, UI_C.DangerText, UI_C.DangerLine, 4, function()
-	if GENV.__YDX_BBALL_CLEANUP then
-		pcall(GENV.__YDX_BBALL_CLEANUP)
-	end
+makeActionBtn(PSettings, "DESCARREGAR E RESTAURAR", UI_C.DangerBg, UI_C.DangerText, UI_C.DangerLine, 4, function()
+	if GENV.__YDX_BBALL_CLEANUP then pcall(GENV.__YDX_BBALL_CLEANUP) end
 end)
 
--- Entrada suave inicial (emil-design-eng: scale 0.96 -> 1)
 TweenService:Create(MainScale, TWEEN_UI, { Scale = 1 }):Play()
 
--- Minimize Toggle
 MinBtn.Activated:Connect(function()
 	CFG.Minimized = not CFG.Minimized
 	Content.Visible = not CFG.Minimized
 	MinBtn.Text = CFG.Minimized and "+" or "-"
 end)
-
--- Safe Elevated Heartbeat UI Sync + Match Cosmetic Watchdog
+-- Safe elevated heartbeat: cosmetic watchdog + throttled UI text sync
 local LastCosmWatch = 0
 trackConn(RunService.Heartbeat:Connect(function()
 	if not STATE.Running then return end
@@ -2761,7 +2719,7 @@ trackConn(RunService.Heartbeat:Connect(function()
 			ShotStatusLbl.Text = tostring(STATE.LastShotStatus)
 		end
 		if GreensCountLbl and GreensCountLbl.Parent then
-			GreensCountLbl.Text = string.format("Greens na sessao: %d", STATE.GreensHit)
+			GreensCountLbl.Text = string.format("GREENS THIS SESSION  %d", STATE.GreensHit)
 		end
 		if MeterFill and MeterFill.Parent then
 			local ratio = math.clamp(STATE.ChargeRatio or 0, 0, 1)
@@ -2769,16 +2727,16 @@ trackConn(RunService.Heartbeat:Connect(function()
 			MeterFill.BackgroundColor3 = STATE.LastShotStatus:find("GREEN") and UI_C.Gold or UI_C.Copper
 		end
 		if BotStatusLbl and BotStatusLbl.Parent then
-			BotStatusLbl.Text = "Bot: " .. tostring(STATE.BotAction)
+			BotStatusLbl.Text = "BOT: " .. tostring(STATE.BotAction)
 		end
 		if MiniStatLbl and MiniStatLbl.Parent then
-			MiniStatLbl.Text = string.format("Green %s  /  Bot %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
+			MiniStatLbl.Text = string.format("GREEN %s  /  BOT %s", CFG.AutoGreen and "ON" or "OFF", CFG.AutoPlay and CFG.BotStyle or "OFF")
 		end
 		if StatusDot and StatusDot.Parent then
 			StatusDot.BackgroundColor3 = CFG.AutoPlay and UI_C.Gold or UI_C.Copper
 		end
 		if SavedLbl and SavedLbl.Parent then
-			SavedLbl.Text = string.format("Preset: Ball=%s  FX=%s  Anim=%s",
+			SavedLbl.Text = string.format("PRESET  BALL=%s  FX=%s  ANIM=%s",
 				tostring(LocalEquipped.ball or "Default"),
 				tostring(LocalEquipped.scorefx or "Default"),
 				tostring(LocalEquipped.anim or "Default"))
@@ -2786,7 +2744,7 @@ trackConn(RunService.Heartbeat:Connect(function()
 	end)
 end))
 
--- Keybinds: [RightShift] Show/Hide GUI, [B] Quick Toggle Auto Play Bot
+-- Keybinds: [RightShift] show/hide UI, [B] quick toggle bot
 trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
 	if gp then return end
 	if inp.KeyCode == Enum.KeyCode.RightShift then
