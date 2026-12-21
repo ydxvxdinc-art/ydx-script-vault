@@ -227,7 +227,7 @@ end))
 -- GUI via ydxhooklib
 local libSrc = GENV.__YDX_HOOKLIB_SRC
 if type(libSrc) ~= "string" or #libSrc < 1000 then
-    pcall(function() libSrc = game:HttpGet("https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua?cb=ugc") end)
+    pcall(function() libSrc = game:HttpGet("https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/scripts/ydxhooklib.lua?cb=ugc2") end)
 end
 if type(libSrc) == "string" and #libSrc >= 1000 then
     GENV.__YDX_HOOKLIB_SRC = libSrc

@@ -102,13 +102,13 @@
         -- Keep every Drawing above other executors' Drawing objects (ESP labels,
         -- money/hit feed). Low ZIndex let those labels render through the UI.
         zindexOrder = {
-            ['indicator'] = 10000000;
-            ['window'] = 10100000;
-            ['dropdown'] = 10300000;
-            ['colorpicker'] = 10200000;
-            ['watermark'] = 10400000;
-            ['notification'] = 10500000;
-            ['cursor'] = 10600000;
+            ['indicator'] = 1000;
+            ['window'] = 1100;
+            ['dropdown'] = 1300;
+            ['colorpicker'] = 1200;
+            ['watermark'] = 1400;
+            ['notification'] = 1500;
+            ['cursor'] = 1600;
         },
         stats = {
             ['fps'] = 0;
