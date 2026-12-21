@@ -3,6 +3,7 @@
   "updated": "2026-12-21",
   "scripts": {
     "volleyball-unlock": "2026.12.21b",
-    "volleyball-hitbox": "2026.12.21e"
+    "volleyball-hitbox": "2026.12.21e",
+    "basketball-duels": "2026.12.21a"
   }
 }

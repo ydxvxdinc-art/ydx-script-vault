@@ -1983,9 +1983,10 @@ local UI_C = {
 	Line = Color3.fromRGB(46, 40, 34),
 	BorderHi = Color3.fromRGB(68, 59, 50),
 	Chalk = Color3.fromRGB(243, 237, 226),
-	Ash = Color3.fromRGB(158, 148, 134),
+	Ash = Color3.fromRGB(178, 168, 154),
 	Copper = Color3.fromRGB(232, 122, 46),
 	Gold = Color3.fromRGB(242, 184, 75),
+	Zone = Color3.fromRGB(242, 184, 75),
 	KnobOff = Color3.fromRGB(84, 76, 67),
 	DangerBg = Color3.fromRGB(40, 24, 23),
 	DangerText = Color3.fromRGB(238, 116, 108),
@@ -2044,6 +2045,7 @@ end
 local SG = Instance.new("ScreenGui")
 SG.Name = "YdxBballDuelsUI"
 SG.ResetOnSpawn = false
+SG.IgnoreGuiInset = true
 SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local parented = false
@@ -2063,7 +2065,8 @@ local Main = Instance.new("Frame")
 Main.Name = "Main"
 Main.Size = UDim2.fromOffset(352, 0)
 Main.AutomaticSize = Enum.AutomaticSize.Y
-Main.Position = UDim2.new(0, 22, 0.5, -210)
+Main.AnchorPoint = Vector2.new(0, 0.5)
+Main.Position = UDim2.new(0, 22, 0.5, 0)
 Main.BackgroundColor3 = UI_C.Ink
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
@@ -2289,10 +2292,22 @@ do
 	MeterTrack.Parent = HeroCard
 	Instance.new("UICorner", MeterTrack).CornerRadius = UDim.new(1, 0)
 
+	-- Green window band (74%-86%) gives a persistent target cue beyond color alone.
+	local GreenZone = Instance.new("Frame")
+	GreenZone.Size = UDim2.new(0.12, 0, 1, 0)
+	GreenZone.Position = UDim2.new(0.74, 0, 0, 0)
+	GreenZone.BackgroundColor3 = UI_C.Zone
+	GreenZone.BackgroundTransparency = 0.78
+	GreenZone.BorderSizePixel = 0
+	GreenZone.ZIndex = 1
+	GreenZone.Parent = MeterTrack
+	Instance.new("UICorner", GreenZone).CornerRadius = UDim.new(1, 0)
+
 	MeterFill = Instance.new("Frame")
 	MeterFill.Size = UDim2.new(0, 0, 1, 0)
 	MeterFill.BackgroundColor3 = UI_C.Copper
 	MeterFill.BorderSizePixel = 0
+	MeterFill.ZIndex = 2
 	MeterFill.Parent = MeterTrack
 	Instance.new("UICorner", MeterFill).CornerRadius = UDim.new(1, 0)
 
@@ -2587,7 +2602,7 @@ do
 	StyleBtn.Font = Enum.Font.GothamBold
 	StyleBtn.TextSize = 10
 	StyleBtn.TextColor3 = UI_C.Chalk
-	StyleBtn.Text = CFG.BotStyle
+	StyleBtn.Text = CFG.BotStyle .. " >"
 	StyleBtn.Parent = StyleRow
 	Instance.new("UICorner", StyleBtn).CornerRadius = UDim.new(0, 6)
 	addStroke(StyleBtn, UI_C.BorderHi, 1)
@@ -2604,7 +2619,7 @@ do
 	StyleBtn.Activated:Connect(function()
 		local idx = table.find(STYLES_ORDER, CFG.BotStyle) or 1
 		CFG.BotStyle = STYLES_ORDER[(idx % #STYLES_ORDER) + 1]
-		StyleBtn.Text = CFG.BotStyle
+		StyleBtn.Text = CFG.BotStyle .. " >"
 		STATE.Dirty = true
 		savePreset()
 	end)
