@@ -152,14 +152,25 @@ local function unlockTick()
                 task.wait(0.08)
             end
         end
-        -- shop items: ShopAction("Buy", id), ("BuyWeapon", id)
+        -- Shop items: ONLY free/in-game-currency items. NEVER touch anything
+        -- with Robux / ProductId / PassId — those open real purchase prompts.
         local okS, ShopConfig = pcall(function()
             return require(RS.Shared:WaitForChild("ShopConfig"))
         end)
+        local function isRobuxItem(item)
+            if type(item) ~= "table" then return false end
+            if type(item.Robux) == "number" and item.Robux > 0 then return true end
+            if type(item.ProductId) == "number" and item.ProductId ~= 0 then return true end
+            if type(item.PassId) == "number" and item.PassId ~= 0 then return true end
+            if type(item.Id) == "string" and item.Id:find("Unlock") then return true end
+            return false
+        end
         if okS and type(ShopConfig) == "table" then
-            for id in pairs(type(ShopConfig.ById) == "table" and ShopConfig.ById or {}) do
-                callF("ShopAction", "Buy", id)
-                task.wait(0.08)
+            for id, item in pairs(type(ShopConfig.ById) == "table" and ShopConfig.ById or {}) do
+                if not isRobuxItem(item) then
+                    callF("ShopAction", "Buy", id)
+                    task.wait(0.08)
+                end
             end
         end
         local okW, WeaponConfig = pcall(function()
