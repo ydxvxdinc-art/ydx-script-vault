@@ -532,6 +532,9 @@ local PendingExactHeld = nil
 local PendingExactAt = 0
 local BotQueuedHoldEnd = false
 local LastFlashCountAt = 0
+-- Input.touchUp stamps holdEnd with the real wall-clock hold, which lands ~6ms
+-- after the green window. Compensate the injected held value, not the UI label.
+local RELEASE_COMP = 0.014
 
 -- Smart Bot memory
 local BotMem = {
@@ -1990,6 +1993,7 @@ FX.meter = function(pState, simState, isLocal)
 
 	local m = t / fill
 	local targetRatio = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86)
+	local aimRatio = targetRatio - RELEASE_COMP
 	local delta = math.max(0, m - LastM)
 	LastM = m
 
@@ -2002,10 +2006,10 @@ FX.meter = function(pState, simState, isLocal)
 	end
 
 	local lead = math.clamp(delta * 0.55, 0.008, 0.022)
-	if m >= (targetRatio - lead) then
+	if m >= (aimRatio - lead) then
 		ShotAutoReleased = true
 		LastAutoReleaseAt = os.clock()
-		local exactHeld = math.max(trueG.ground or 0, targetRatio * fill)
+		local exactHeld = math.max(trueG.ground or 0, aimRatio * fill)
 		PendingExactHeld = exactHeld
 		PendingExactAt = os.clock()
 
@@ -2090,7 +2094,7 @@ Input.poll = function(...)
 	-- Enforce exact TrueGather green duration on ANY holdEnd when Auto Green is ON
 	if STATE.Running and CFG.AutoGreen then
 		local trueG = getTrueGather(LiveOwn)
-		local targetRatio = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86)
+		local targetRatio = math.clamp((CFG.GreenPct or 80) / 100, 0.74, 0.86) - RELEASE_COMP
 		for _, act in ipairs(res.actions) do
 			if act.t == "holdEnd" then
 				local exactHeld = nil
