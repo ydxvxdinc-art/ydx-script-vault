@@ -892,7 +892,8 @@ end
 --   * Charge: boosted upward -> `curCharge + (1 - curCharge) * pct` (never below your natural charge, and reaches 1.0 + overdrive at 100%)
 --   * SpecialCharge: boosted upward -> `math.max(curSpecCharge, pct)`
 --   * Serve Power (Toss & Serve hit): boosted upward -> `curServePower + (1.1 - curServePower) * pct` (guarantees max/rainbow serve at 100%!)
---   * MoveDirection & TiltDirection: preserves your natural aim direction and ADDS extra forward drive (`1 + pct * 3.5` scale) on top!
+-- Direction/tilt is NEVER touched: the game's own tilt meter (Kijo airborne
+-- tilt, Sanju fixed tilt) decides the angle. This slider is force-only.
 local function computeBoostedCharge(curCharge, pct)
     local c = tonumber(curCharge) or 1.0
     if pct <= 0 then
@@ -912,52 +913,6 @@ local function computeBoostedServePower(curPower, pct)
         targetMax = 1.1
     end
     return math.max(p, p + (targetMax - p) * pct)
-end
-
-local function computeControlledDirections(moveName, pct, origMoveDir, origTiltDir, lookVec)
-    if pct <= 0 then
-        return origMoveDir or Vector3.new(0, 0, 0), origTiltDir or Vector3.new(0, 1, 0)
-    end
-
-    local char = LocalPlayer.Character
-    local pivot = char and char:GetPivot()
-    local forwardWorld = (typeof(lookVec) == "Vector3" and lookVec.Magnitude > 0.001 and lookVec)
-        or (pivot and pivot.LookVector)
-        or Vector3.new(0, 0, -1)
-    local flatForward = Vector3.new(forwardWorld.X, 0, forwardWorld.Z)
-    if flatForward.Magnitude > 0.001 then
-        flatForward = flatForward.Unit
-    else
-        flatForward = Vector3.new(0, 0, -1)
-    end
-
-    -- 1. MoveDirection is in Character ObjectSpace (where (0, 0, -1) is forward).
-    --    Never reduce the user's natural MoveDirection; instead ADD extra forward drive proportional to pct (up to 4.0x at 100%!).
-    local boostScale = 1.0 + (pct * 3.0) -- 1.0x at 0%, 2.5x at 50%, 4.0x at 100%
-    local newMoveDir
-    if typeof(origMoveDir) == "Vector3" and origMoveDir.Magnitude > 0.05 then
-        local baseMag = math.max(origMoveDir.Magnitude, 1.0)
-        newMoveDir = origMoveDir.Unit * (baseMag * boostScale)
-    else
-        -- If standing/jumping without pressing WASD, inject pure forward momentum proportional to slider boost
-        newMoveDir = Vector3.new(0, 0, -1) * (pct * 3.5)
-    end
-
-    -- 2. TiltDirection is in WorldSpace with Y = 1 (Handlers.Values.TiltDirection = Humanoid.MoveDirection + Vector3.new(0, 1, 0)).
-    --    On the server, TiltDot = LookVector:Dot(TiltDirection * Vector3(1,0,1)) directly multiplies Spike, Block, and JumpSet power!
-    --    Never reduce or invert your tilt; amplify your chosen tilt direction (or inject forward tilt if neutral) up to 4.0x magnitude!
-    local flatTilt = (typeof(origTiltDir) == "Vector3") and Vector3.new(origTiltDir.X, 0, origTiltDir.Z) or Vector3.new(0, 0, 0)
-    local tiltScale = 1.0 + (pct * 3.0) -- 1.0x at 0%, 4.0x at 100%
-    local newFlatTilt
-    if flatTilt.Magnitude > 0.05 then
-        local baseTiltMag = math.max(flatTilt.Magnitude, 1.0)
-        newFlatTilt = flatTilt.Unit * (baseTiltMag * tiltScale)
-    else
-        newFlatTilt = flatForward * (pct * 3.5)
-    end
-    local newTiltDir = Vector3.new(newFlatTilt.X, 1, newFlatTilt.Z)
-
-    return newMoveDir, newTiltDir
 end
 
 local OrigHooks = {
@@ -1331,20 +1286,9 @@ if OrchestratorMod and type(OrigHooks.OrchestratorBuildContext) == "function" th
                     ctx.Power = computeBoostedServePower(ctx.Power, pct)
                 end
 
-                local newMoveDir, newTiltDir = computeControlledDirections(
-                    ctx.Move,
-                    pct,
-                    ctx.MoveDirection,
-                    HandlersMod and HandlersMod.Values and HandlersMod.Values.TiltDirection,
-                    nil
-                )
-                ctx.MoveDirection = newMoveDir
-                if HandlersMod and HandlersMod.Values then
-                    HandlersMod.Values.TiltDirection = newTiltDir
-                end
-                if BallServiceMod and type(BallServiceMod.UpdateTilt) == "function" then
-                    pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, newTiltDir)
-                end
+                -- Spike Power only boosts FORCE (charge/power/perfect-timing).
+                -- MoveDirection/TiltDirection are left untouched: Kijo/Sanju
+                -- keep their own natural tilt degree and tilt-meter behaviour.
 
                 if ctx.Move == "Spike" then
                     ctx.CustomClient = type(ctx.CustomClient) == "table" and table.clone(ctx.CustomClient) or {}
@@ -1394,22 +1338,9 @@ if BallServiceMod and type(OrigHooks.BallServiceInteract) == "function" then
                 local curSpec = tonumber(payload.SpecialCharge) or 0
                 payload.SpecialCharge = math.clamp(math.max(curSpec, curSpec + (1.0 - curSpec) * pct), 0, 1)
 
-                local newMoveDir, newTiltDir = computeControlledDirections(
-                    payload.Move,
-                    pct,
-                    payload.MoveDirection,
-                    payload.TiltDirection,
-                    payload.LookVector
-                )
-                payload.MoveDirection = newMoveDir
-                payload.TiltDirection = newTiltDir
-
-                if HandlersMod and HandlersMod.Values then
-                    HandlersMod.Values.TiltDirection = newTiltDir
-                end
-                if BallServiceMod and type(BallServiceMod.UpdateTilt) == "function" then
-                    pcall(withNormalIdentity, BallServiceMod.UpdateTilt, BallServiceMod, newTiltDir)
-                end
+                -- Force only: never rewrite MoveDirection/TiltDirection here.
+                -- The game's own tilt meter (Kijo airborne tilt / Sanju fixed
+                -- tilt) decides the angle; this slider only raises hit power.
 
                 if payload.Move == "Spike" then
                     payload.CustomClient = type(payload.CustomClient) == "table" and table.clone(payload.CustomClient) or {}
