@@ -5064,17 +5064,22 @@ local function restoreSuppressedHud()
 end
 
 local function suppressOverlappingHud()
-    if type(library) ~= "table" or library.open ~= true then
-        restoreSuppressedHud()
-        return
-    end
+    if type(library) ~= "table" then return end
     local x1, y1, x2, y2 = getMenuRect()
     if not x1 then return end
+    local roots = {}
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if not pg then return end
+    if pg then table.insert(roots, pg) end
+    -- Some game HUD lives in CoreGui (nametags, point numbers), not PlayerGui.
+    if CoreGui then table.insert(roots, CoreGui) end
     local function walk(inst)
         for _, child in ipairs(inst:GetChildren()) do
-            if (child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("ImageLabel")) and child.Visible then
+            local nm = child.Name
+            if nm ~= "yDxHookInputShield" and nm ~= "YDX_VBL_HitboxGui"
+                and nm ~= "YDX_VBL_Visuals" and not nm:find("YDX_")
+                and (child:IsA("TextLabel") or child:IsA("TextButton")
+                     or child:IsA("ImageLabel") or child:IsA("BillboardGui"))
+                and child.Visible then
                 local okP, ap = pcall(function() return child.AbsolutePosition end)
                 local okS, as = pcall(function() return child.AbsoluteSize end)
                 if okP and okS and ap and as and as.X <= 400 and as.Y <= 220 then
@@ -5089,13 +5094,15 @@ local function suppressOverlappingHud()
             walk(child)
         end
     end
-    pcall(function() walk(pg) end)
+    for _, root in ipairs(roots) do
+        pcall(function() walk(root) end)
+    end
 end
 
 task.spawn(function()
     while _G.__YDX_VBL_HitboxToken == scriptRunToken do
         pcall(suppressOverlappingHud)
-        task.wait(0.4)
+        task.wait(0.25)
     end
     restoreSuppressedHud()
 end)
