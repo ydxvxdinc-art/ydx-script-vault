@@ -4974,7 +4974,7 @@ end)()
 -- ============================================================================
 ;(function()
     local LOCAL_VERSION = "2026.12.21a"
-    local CHECK_URL = "https://ydxvxdinc-art.github.io/ydx-script-vault/version.json"
+    local CHECK_URL = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/version.json"
     local parentGui = nil
     pcall(function() if type(gethui) == "function" then parentGui = gethui() end end)
     if not parentGui then
