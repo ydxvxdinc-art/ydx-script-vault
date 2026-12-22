@@ -232,11 +232,36 @@ local function unlockTick()
             return require(RS.Shared:WaitForChild("WeaponConfig"))
         end)
         if okW and type(WeaponConfig) == "table" then
-            for id in pairs(type(WeaponConfig.ById) == "table" and WeaponConfig.ById or {}) do
+            for id, style in pairs(type(WeaponConfig.ById) == "table" and WeaponConfig.ById or {}) do
+                -- Ownership in this game is the WeaponLevel_<Id> attribute.
+                -- Skip Robux/limited entries (roll gates them), unlock the rest.
+                local limited = type(style) == "table" and style.Limited == true
+                local robux = type(style) == "table" and (style.Robux or style.ProductId or style.PassId)
+                if not limited and not robux then
+                    pcall(function() LP:SetAttribute("WeaponLevel_" .. id, 1) end)
+                    pcall(function() LP:SetAttribute("Copies_" .. id, 1) end)
+                end
                 callF("ShopAction", "BuyWeapon", id)
-                task.wait(0.08)
+                task.wait(0.05)
+            end
+            -- rollable styles and their evolution copies
+            for id, style in pairs(type(WeaponConfig.ById) == "table" and WeaponConfig.ById or {}) do
+                if type(style) == "table" and (WeaponConfig.Rollable == nil or WeaponConfig.Rollable(style)) then
+                    pcall(function() LP:SetAttribute("WeaponLevel_" .. id, 1) end)
+                    if type(style.Evolutions) == "table" then
+                        for evId in pairs(style.Evolutions) do
+                            pcall(function() LP:SetAttribute("WeaponLevel_" .. evId, 1) end)
+                        end
+                    end
+                end
             end
         end
+        -- Gear / stone cosmetics (magnet, Helmet, Gauntlet, Engine) via attributes.
+        for _, slot in ipairs({ "Helmet", "Gauntlet", "Engine", "Power" }) do
+            pcall(function() LP:SetAttribute("Gear_" .. slot, 8) end)
+        end
+        pcall(function() LP:SetAttribute("Stone", "Blaze") end)
+        pcall(function() LP:SetAttribute("Stones", '["Power","Blaze","Echo"]') end)
         -- rebirth as many times as the server allows
         for _ = 1, 50 do
             local res = callF("RebirthAction", "Rebirth")
