@@ -4979,7 +4979,7 @@ end)()
 -- UPDATE NOTIFIER - silent version check, toast when a newer build is live
 -- ============================================================================
 ;(function()
-    local LOCAL_VERSION = "2026.12.21a"
+    local LOCAL_VERSION = "2026.12.21b"
     local CHECK_URL = "https://raw.githubusercontent.com/ydxvxdinc-art/ydx-script-vault/main/version.json"
     local parentGui = nil
     pcall(function() if type(gethui) == "function" then parentGui = gethui() end end)
