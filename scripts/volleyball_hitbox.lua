@@ -2855,6 +2855,8 @@ BallVisSection:AddToggle({
     state = Config.CustomNameEverywhere,
     callback = function(bool)
         Config.CustomNameEverywhere = bool
+        if not bool then restoreGuiTexts() end
+        if bool then task.spawn(replaceNameInGuiTexts) end
         if not isInitializingUI then saveHitboxConfig() end
     end
 })
@@ -3066,7 +3068,7 @@ end)
 -- 6B. Misc Tab: Spin Until (Auto Style Roller + Auto Slot Lock), Power Boosters & Load Unlock All
 -- ============================================================================
 ;(function()
-local SpinSection = MiscTab:AddSection("Spin Until (Auto Roll)", 1)
+local SpinSection = MiscTab:AddSection("Auto Roll", 1)
 local UtilSection = MiscTab:AddSection("Scripts & Utilities", 1)
 local PowerSection = MiscTab:AddSection("Power Multipliers", 2)
 
@@ -3515,6 +3517,172 @@ spinUntilToggle = SpinSection:AddToggle({
     end
 })
 
+-- Ability roll (spin abilities too)
+local AbilityServiceRF = nil
+local AbilityControllerRef = nil
+local AbilityContentMod = nil
+pcall(function()
+    local knitServices = ReplicatedStorage:FindFirstChild("Packages") and ReplicatedStorage.Packages:FindFirstChild("_Index")
+    if knitServices then
+        for _, child in ipairs(knitServices:GetChildren()) do
+            if child.Name:find("knit") and child:FindFirstChild("knit") then
+                local services = child.knit:FindFirstChild("Services")
+                local abSvc = services and services:FindFirstChild("AbilityService")
+                if abSvc and abSvc:FindFirstChild("RF") then AbilityServiceRF = abSvc.RF break end
+            end
+        end
+    end
+end)
+pcall(function() withNormalIdentity(function()
+    local KnitPkg = ReplicatedStorage:FindFirstChild("Packages") and ReplicatedStorage.Packages:FindFirstChild("Knit")
+    if KnitPkg then local Knit = require(KnitPkg) AbilityControllerRef = Knit.GetController("AbilityController") end
+end) end)
+pcall(function() withNormalIdentity(function()
+    local contentFolder = ReplicatedStorage:FindFirstChild("Content")
+    if contentFolder and contentFolder:FindFirstChild("Ability") then AbilityContentMod = require(contentFolder.Ability) end
+end) end)
+
+local abilityDropdownLabels, labelToAbilityIds, abilityIdToDisplay = {}, {}, {}
+do
+    local rarityNames = { [-2]="Evo",[-1]="Ultra",[0]="Secret",[1]="Godly",[2]="Legendary",[3]="Mythic",[4]="Rare",[5]="Common" }
+    if RarityConfigMod and type(RarityConfigMod.Data) == "table" then
+        for rId, rData in pairs(RarityConfigMod.Data) do if type(rData)=="table" and type(rData.Name)=="string" then rarityNames[rId]=rData.Name end end
+    end
+    local byDisplay = {}
+    local function reg(id, display, rarity)
+        if type(id) ~= "string" or id == "" then return end
+        display = (type(display) == "string" and display ~= "") and display or id
+        rarity = tonumber(rarity) or 5
+        local e = byDisplay[display]
+        if not e then e = {display=display, rarity=rarity, rName=rarityNames[rarity] or "Ability", ids={}} byDisplay[display]=e
+        elseif rarity < e.rarity then e.rarity = rarity e.rName = rarityNames[rarity] or e.rName end
+        e.ids[id]=true e.ids[display]=true
+    end
+    if AbilityContentMod and type(AbilityContentMod.GetActive) == "function" then
+        pcall(function() withNormalIdentity(function()
+            for _, s in ipairs(AbilityContentMod:GetActive()) do if type(s)=="table" then reg(s.Id, s.DisplayName, s.Rarity) end end
+        end) end)
+    end
+    local abFolder = ReplicatedStorage:FindFirstChild("Content") and ReplicatedStorage.Content:FindFirstChild("Ability")
+    if abFolder then
+        for _, m in ipairs(abFolder:GetChildren()) do
+            if m:IsA("ModuleScript") then
+                pcall(function() withNormalIdentity(function()
+                    local s = require(m)
+                    if type(s)=="table" then reg(s.Id or m.Name, s.DisplayName or m.Name, s.Rarity) end
+                end) end)
+            end
+        end
+    end
+    local sorted = {}
+    for _, e in pairs(byDisplay) do table.insert(sorted,e) end
+    table.sort(sorted, function(a,b) if a.rarity~=b.rarity then return a.rarity<b.rarity end return a.display<b.display end)
+    for _, e in ipairs(sorted) do
+        local label = string.format("[%s] %s", tostring(e.rName), tostring(e.display))
+        table.insert(abilityDropdownLabels, label)
+        labelToAbilityIds[label] = e.ids
+        for idKey in pairs(e.ids) do abilityIdToDisplay[idKey] = label end
+    end
+end
+
+local AbSpinConfig = { Active=false, Targets={}, UseLucky=true, UseNormal=true, Delay=0.25 }
+local abSpinLoopToken = 0
+local function getCurrentAbilityAndSlot()
+    local slotIdx = tonumber(LocalPlayer:GetAttribute("Game_AbilitySlot")) or 1
+    local abId = LocalPlayer:GetAttribute("Gameplay_Ability")
+    local isLocked = false
+    pcall(function()
+        if AbilityControllerRef then
+            if type(AbilityControllerRef.CurrentAbilitySlot) == "function" then slotIdx = tonumber(AbilityControllerRef.CurrentAbilitySlot()) or slotIdx end
+            if type(AbilityControllerRef.Abilities) == "function" then local t = AbilityControllerRef.Abilities() if type(t)=="table" and t[slotIdx] then abId = t[slotIdx] end end
+            if type(AbilityControllerRef.LockedSlots) == "function" then local locks = AbilityControllerRef.LockedSlots() if type(locks)=="table" then isLocked = locks[slotIdx] == true end end
+        end
+    end)
+    return slotIdx, abId, isLocked
+end
+local function isAbilityInTargets(abId)
+    if type(abId)~="string" or abId=="" then return false,nil end
+    local selected = (library and library.flags and library.flags.vbl_spin_ab_targets) or AbSpinConfig.Targets
+    if type(selected)~="table" then return false,nil end
+    for _, label in ipairs(selected) do local map = labelToAbilityIds[label] if (map and map[abId]) or label == abId then return true,label end end
+    return false,nil
+end
+local function lockActiveAbilitySlot(slotIdx)
+    if not AbilityServiceRF then return end
+    local rf = AbilityServiceRF:FindFirstChild("ToggleLockSlot")
+    if not rf then return end
+    local _,_,locked = getCurrentAbilityAndSlot()
+    if locked then return end
+    pcall(function() withNormalIdentity(function() rf:InvokeServer(slotIdx) end) end)
+end
+local function getAvailableAbilitySpinCounts()
+    local lucky, normal = nil,nil
+    pcall(function()
+        if AbilityControllerRef then
+            if type(AbilityControllerRef.LuckySpins) == "function" then lucky = tonumber(AbilityControllerRef.LuckySpins()) end
+            if type(AbilityControllerRef.Spins) == "function" then normal = tonumber(AbilityControllerRef.Spins()) end
+        end
+    end)
+    return lucky, normal
+end
+
+SpinSection:AddList({ text="Target Abilities", flag="vbl_spin_ab_targets", multi=true, values=abilityDropdownLabels, selected={}, callback=function(val) if type(val)=="table" then AbSpinConfig.Targets=val end end })
+SpinSection:AddToggle({ text="Use Lucky (Ability)", flag="vbl_spin_ab_lucky", state=AbSpinConfig.UseLucky, callback=function(bool) AbSpinConfig.UseLucky=bool end })
+SpinSection:AddToggle({ text="Use Normal (Ability)", flag="vbl_spin_ab_normal", state=AbSpinConfig.UseNormal, callback=function(bool) AbSpinConfig.UseNormal=bool end })
+SpinSection:AddSlider({ text="Ability Spin Delay", flag="vbl_spin_ab_delay", suffix="s", min=0.1, max=1.0, increment=0.05, value=AbSpinConfig.Delay, callback=function(val) AbSpinConfig.Delay=math.clamp(tonumber(val) or 0.25,0.1,1.0) end })
+
+local abSpinUntilToggle = nil
+abSpinUntilToggle = SpinSection:AddToggle({
+    text="Spin Until Target Ability",
+    flag="vbl_spin_ab_active",
+    state=false,
+    callback=function(bool)
+        AbSpinConfig.Active = bool
+        abSpinLoopToken = abSpinLoopToken + 1
+        local myToken = abSpinLoopToken
+        if not bool then return end
+        local selected = (library and library.flags and library.flags.vbl_spin_ab_targets) or AbSpinConfig.Targets
+        local hasTarget=false
+        if type(selected)=="table" then for _,v in ipairs(selected) do if v~="none" and v~="" then hasTarget=true break end end end
+        if not hasTarget then library:SendNotification("Ability Spin: Select at least 1 Target Ability!",4,Color3.fromRGB(255,80,80)) task.defer(function() if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end end) return end
+        if not AbSpinConfig.UseLucky and not AbSpinConfig.UseNormal then library:SendNotification("Ability Spin: Enable Lucky or Normal!",4,Color3.fromRGB(255,80,80)) task.defer(function() if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end end) return end
+        if not (AbilityServiceRF and AbilityServiceRF:FindFirstChild("Roll")) then library:SendNotification("Ability Spin: AbilityService Roll not available!",4,Color3.fromRGB(255,80,80)) task.defer(function() if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end end) return end
+        task.spawn(function()
+            local rollRF = AbilityServiceRF:FindFirstChild("Roll")
+            while AbSpinConfig.Active and abSpinLoopToken==myToken and _G.__YDX_VBL_HitboxToken==scriptRunToken do
+                local slotIdx, curId, isLocked = getCurrentAbilityAndSlot()
+                local matched, matchedLabel = isAbilityInTargets(curId)
+                if matched then lockActiveAbilitySlot(slotIdx) library:SendNotification("Rolled Target Ability: "..tostring(matchedLabel).." [Slot "..tostring(slotIdx).." Locked!]",6,Color3.fromRGB(65,255,130)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break end
+                if isLocked then library:SendNotification("Ability slot "..tostring(slotIdx).." is locked! Unlock it to spin.",4,Color3.fromRGB(255,180,50)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break end
+                local luckyCount, normalCount = getAvailableAbilitySpinCounts()
+                local useLucky=false
+                if AbSpinConfig.UseLucky and AbSpinConfig.UseNormal then
+                    if luckyCount==nil or luckyCount>0 then useLucky=true elseif normalCount==nil or normalCount>0 then useLucky=false else library:SendNotification("Ability Spin: Out of Lucky & Normal Spins!",5,Color3.fromRGB(255,80,80)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break end
+                elseif AbSpinConfig.UseLucky then
+                    if luckyCount~=nil and luckyCount<=0 then library:SendNotification("Ability Spin: Out of Lucky Spins!",5,Color3.fromRGB(255,80,80)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break end
+                    useLucky=true
+                else
+                    if normalCount~=nil and normalCount<=0 then library:SendNotification("Ability Spin: Out of Normal Spins!",5,Color3.fromRGB(255,80,80)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break end
+                    useLucky=false
+                end
+                local okCall, rollSuccess, rollArray = pcall(function() return withNormalIdentity(function() return rollRF:InvokeServer(useLucky) end) end)
+                if okCall and not rollSuccess and useLucky and AbSpinConfig.UseNormal then
+                    okCall, rollSuccess, rollArray = pcall(function() return withNormalIdentity(function() return rollRF:InvokeServer(false) end) end)
+                end
+                if not okCall or not rollSuccess then library:SendNotification("Ability Spin stopped: "..tostring(rollArray or "No spins remaining"),5,Color3.fromRGB(255,180,50)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break end
+                local rolledId = (type(rollArray)=="table" and #rollArray>0 and rollArray[#rollArray]) or nil
+                if rolledId then
+                    pcall(function() if AbilityControllerRef then if type(AbilityControllerRef.SpinArray)=="function" then AbilityControllerRef.SpinArray(rollArray) end if type(AbilityControllerRef.SpinIndex)=="function" then AbilityControllerRef.SpinIndex(#rollArray) end end end)
+                    local hitTarget, hitLabel = isAbilityInTargets(rolledId)
+                    if hitTarget then lockActiveAbilitySlot(slotIdx) library:SendNotification("Got Target Ability: "..tostring(hitLabel).." [Slot "..tostring(slotIdx).." Locked!]",6,Color3.fromRGB(65,255,130)) if abSpinUntilToggle and abSpinUntilToggle.state then abSpinUntilToggle:SetState(false) end break
+                    else local disp = abilityIdToDisplay[rolledId] or tostring(rolledId) library:SendNotification("Rolled Ability: "..disp,1.5) end
+                end
+                task.wait(math.clamp(tonumber(AbSpinConfig.Delay) or 0.25,0.1,1.0))
+            end
+        end)
+    end
+})
+
 UtilSection:AddButton({
     text = "Load Unlock All",
     confirm = false,
@@ -3872,6 +4040,7 @@ end
 -- directly as local GuiObjects and never pass through chat/remotes, so rewrite
 -- their Text in place. Originals are cached so the Visual toggle can restore.
 local guiOriginalText = {}
+local guiTextConn = setmetatable({}, { __mode = "k" })
 
 local function restoreGuiTexts()
     for inst, txt in pairs(guiOriginalText) do
@@ -3882,8 +4051,7 @@ local function restoreGuiTexts()
     table.clear(guiOriginalText)
 end
 
-local function replaceNameInGuiTexts()
-    if not Config.CustomNameEverywhere then return end
+local function buildCustomNameMap()
     local customFor = {}
     for _, plr in ipairs(Players:GetPlayers()) do
         local custom = getCustomNameForPlayer(plr)
@@ -3895,32 +4063,61 @@ local function replaceNameInGuiTexts()
             end
         end
     end
+    return customFor
+end
+
+local function replaceTextInst(inst, customFor)
+    if not (inst and inst.Parent) then return end
+    if not (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then return end
+    local cur = inst.Text
+    if type(cur) ~= "string" or cur == "" then return end
+    local out = cur
+    local changed = false
+    for real, custom in pairs(customFor) do
+        if real ~= "" and real ~= custom and out:find(real, 1, true) then
+            local pattern = real:gsub("[%(%)%.%%%+%-%*%?%[%]%^%$]", "%%%0")
+            out = out:gsub(pattern, custom)
+            changed = true
+        end
+    end
+    if changed and out ~= cur then
+        if guiOriginalText[inst] == nil then guiOriginalText[inst] = cur end
+        inst.Text = out
+    elseif changed == false and guiOriginalText[inst] == nil then
+        -- keep no entry when no replacement needed
+    end
+end
+
+local function hookGuiTextInst(inst)
+    if guiTextConn[inst] then return end
+    if not (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then return end
+    guiTextConn[inst] = true
+    local conn
+    conn = inst:GetPropertyChangedSignal("Text"):Connect(function()
+        if _G.__YDX_VBL_HitboxToken ~= scriptRunToken then
+            if conn then conn:Disconnect() end
+            return
+        end
+        if not Config.CustomNameEverywhere then return end
+        local customFor = buildCustomNameMap()
+        if next(customFor) == nil then return end
+        replaceTextInst(inst, customFor)
+    end)
+    table.insert(Connections, conn)
+end
+
+local function replaceNameInGuiTexts()
+    if not Config.CustomNameEverywhere then return end
+    local customFor = buildCustomNameMap()
     if next(customFor) == nil then return end
 
-    -- PlayerGui only: CoreGui holds Roblox's entire UI tree and walking it was
-    -- the main FPS killer. The game's banners/feeds live in PlayerGui.
-    local roots = {}
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg then table.insert(roots, pg) end
+    if not pg then return end
 
     local function walk(inst)
         if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
-            local cur = inst.Text
-            if type(cur) == "string" and cur ~= "" then
-                if guiOriginalText[inst] == nil then
-                    guiOriginalText[inst] = cur
-                end
-                local out = cur
-                for real, custom in pairs(customFor) do
-                    if real ~= "" and real ~= custom and out:find(real, 1, true) then
-                        local pattern = real:gsub("[%(%)%.%%%+%-%*%?%[%]%^%$]", "%%%0")
-                        out = out:gsub(pattern, custom)
-                    end
-                end
-                if out ~= cur then
-                    inst.Text = out
-                end
-            end
+            hookGuiTextInst(inst)
+            replaceTextInst(inst, customFor)
         end
         for _, child in ipairs(inst:GetChildren()) do
             if child.Name ~= "YDX_VBL_HitboxGui" and child.Name ~= "yDxHook" then
@@ -3928,18 +4125,38 @@ local function replaceNameInGuiTexts()
             end
         end
     end
-    for _, root in ipairs(roots) do
-        pcall(function() walk(root) end)
-    end
+    pcall(function() walk(pg) end)
 end
 
--- Slow, independent banner rewriter: 1Hz instead of every spoof tick.
+-- Fast, event-driven banner/chat-label rewriter (no heavy full scan every frame).
 task.spawn(function()
-    task.wait(0.5)
+    task.wait(0.2)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local function onDesc(desc)
+        if not (desc and desc.Parent) then return end
+        if desc.Name == "YDX_VBL_HitboxGui" or desc.Name == "yDxHook" then return end
+        if desc:IsA("TextLabel") or desc:IsA("TextButton") or desc:IsA("TextBox") then
+            hookGuiTextInst(desc)
+            if Config.CustomNameEverywhere then
+                local customFor = buildCustomNameMap()
+                if next(customFor) ~= nil then replaceTextInst(desc, customFor) end
+            end
+        end
+    end
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do onDesc(d) end
+        table.insert(Connections, pg.DescendantAdded:Connect(onDesc))
+    end
+    LocalPlayer.ChildAdded:Connect(function(ch)
+        if ch:IsA("PlayerGui") then
+            for _, d in ipairs(ch:GetDescendants()) do onDesc(d) end
+            table.insert(Connections, ch.DescendantAdded:Connect(onDesc))
+        end
+    end)
     replaceNameInGuiTexts()
     while _G.__YDX_VBL_HitboxToken == scriptRunToken do
-        task.wait(1.0)
-        if _G.__YDX_VBL_HitboxToken == scriptRunToken then
+        task.wait(0.25)
+        if _G.__YDX_VBL_HitboxToken == scriptRunToken and Config.CustomNameEverywhere then
             replaceNameInGuiTexts()
         end
     end
@@ -3959,23 +4176,26 @@ local function replaceNamesInTable(t, seen, depth)
     end
 end
 
--- TextChatService: rewrite display names in outgoing/incoming chat messages
+-- TextChatService: rewrite display names in chat messages (incoming)
 pcall(function()
     local TCS = game:GetService("TextChatService")
-    if TCS and type(TCS.OnIncomingMessage) ~= "nil" then
-        local orig = TCS.OnIncomingMessage
-        TCS.OnIncomingMessage = function(message)
-            local ok, res = pcall(function()
-                if type(message) == "table" then
-                    if type(message.Text) == "string" then message.Text = replaceNameInString(message.Text) end
-                    if type(message.PrefixText) == "string" then message.PrefixText = replaceNameInString(message.PrefixText) end
-                end
-                return message
-            end)
-            if ok and res then return res end
-            if type(orig) == "function" then return orig(message) end
-            return message
-        end
+    if not TCS then return end
+    TCS.OnIncomingMessage = function(message)
+        local props = Instance.new("TextChatMessageProperties")
+        if not Config.CustomNameEverywhere then return props end
+        pcall(function()
+            local txt = message and message.Text
+            local prefix = message and message.PrefixText
+            if type(txt) == "string" and txt ~= "" then
+                local nt = replaceNameInString(txt)
+                if nt ~= txt then props.Text = nt end
+            end
+            if type(prefix) == "string" and prefix ~= "" then
+                local np = replaceNameInString(prefix)
+                if np ~= prefix then props.PrefixText = np end
+            end
+        end)
+        return props
     end
 end)
 
@@ -4679,6 +4899,17 @@ table.insert(Connections, Players.PlayerAdded:Connect(function(p)
         end
     end)
 end))
+
+-- Keep custom name/visual applied instantly (no nick flicker) without heavy scans.
+task.spawn(function()
+    while _G.__YDX_VBL_HitboxToken == scriptRunToken do
+        task.wait(0.35)
+        if _G.__YDX_VBL_HitboxToken ~= scriptRunToken then break end
+        if Config.CustomNameEnabled or Config.CustomLevelEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomNameEverywhere then
+            pcall(applyVisualProfileSpoof, false)
+        end
+    end
+end)
 
 task.spawn(function()
     task.wait(0.4)
