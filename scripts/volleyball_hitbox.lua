@@ -2834,7 +2834,7 @@ BallVisSection:AddToggle({
 })
 
 BallVisSection:AddToggle({
-    text = "Ball Landing Ring (where it falls)",
+    text = "Ball Landing Ring",
     flag = "vbl_ball_landing_ring",
     state = Config.BallLandingRingEnabled,
     callback = function(bool)
