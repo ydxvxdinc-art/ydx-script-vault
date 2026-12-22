@@ -293,28 +293,54 @@ end))
 -- ============================================================================
 -- ============================================================================
 -- ============================================================================
--- FLIGHT DECK - control suite for Destroy Planets for Powers!
--- Not a tab list: a vertical module dock + contextual detail panel + radar.
--- Palette: deep space navy, amber command, cyan telemetry.
--- Every STATE/CFG write, remote call and cleanup path is preserved.
+-- ============================================================================
+-- ORBITAL CONSOLE - control deck for Destroy Planets for Powers!
+-- Direction: deep-space console, amber command accents, cyan telemetry,
+-- layered surfaces with hairline borders. No flat giant buttons.
+-- All STATE/CFG writes, remote calls and cleanup paths are preserved.
 -- ============================================================================
 local TweenService = game:GetService("TweenService")
 
-local P = {
-    Void    = Color3.fromRGB(7, 10, 17),
-    Hull    = Color3.fromRGB(14, 20, 33),
-    Deck    = Color3.fromRGB(21, 29, 46),
-    Slot    = Color3.fromRGB(28, 38, 58),
-    Edge    = Color3.fromRGB(58, 78, 108),
-    Ink     = Color3.fromRGB(235, 242, 252),
-    Mute    = Color3.fromRGB(148, 166, 194),
-    Amber   = Color3.fromRGB(255, 186, 62),
-    Cyan    = Color3.fromRGB(64, 220, 240),
-    Lime    = Color3.fromRGB(96, 240, 152),
-    Coral   = Color3.fromRGB(255, 104, 108),
+local K = {
+    Void    = Color3.fromRGB(8, 12, 20),
+    Hull    = Color3.fromRGB(14, 21, 33),
+    Panel   = Color3.fromRGB(19, 28, 43),
+    Raised  = Color3.fromRGB(26, 37, 55),
+    Hair    = Color3.fromRGB(43, 60, 84),
+    Edge    = Color3.fromRGB(66, 90, 122),
+    Ink     = Color3.fromRGB(237, 244, 255),
+    Mute    = Color3.fromRGB(147, 167, 196),
+    Amber   = Color3.fromRGB(255, 176, 58),
+    Cyan    = Color3.fromRGB(79, 227, 255),
+    Mint    = Color3.fromRGB(91, 229, 154),
 }
 local T_FAST = TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local T_UI   = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+local function corner(inst, r)
+    local c = Instance.new("UICorner", inst)
+    c.CornerRadius = UDim.new(0, r or 6)
+    return c
+end
+local function stroke(inst, color, t)
+    local s = Instance.new("UIStroke", inst)
+    s.Color = color
+    s.Thickness = t or 1
+    return s
+end
+local function label(parent, text, font, size, color, pos, sz, align)
+    local l = Instance.new("TextLabel")
+    l.Text = text
+    l.Font = font
+    l.TextSize = size
+    l.TextColor3 = color
+    l.BackgroundTransparency = 1
+    l.TextXAlignment = align or Enum.TextXAlignment.Left
+    l.Position = pos
+    l.Size = sz
+    l.Parent = parent
+    return l
+end
 
 local guiParent = nil
 pcall(function() if type(gethui) == "function" then guiParent = gethui() end end)
@@ -335,321 +361,372 @@ sg.Parent = guiParent
 
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(470, 342)
+main.Size = UDim2.fromOffset(460, 372)
 main.AnchorPoint = Vector2.new(0, 0.5)
 main.Position = UDim2.new(0, 22, 0.5, 0)
-main.BackgroundColor3 = P.Void
+main.BackgroundColor3 = K.Void
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
 main.Parent = sg
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
-local mainStroke = Instance.new("UIStroke", main)
-mainStroke.Color = P.Edge
-mainStroke.Thickness = 1
+corner(main, 12)
+stroke(main, K.Edge, 1)
 local mainScale = Instance.new("UIScale", main)
 mainScale.Scale = 0.96
 
--- ===== Left dock: module tiles =====
-local dock = Instance.new("Frame")
-dock.Name = "Dock"
-dock.Size = UDim2.new(0, 72, 1, 0)
-dock.BackgroundColor3 = P.Hull
-dock.BorderSizePixel = 0
-dock.Parent = main
+-- ===== HEADER =====
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 62)
+head.BackgroundColor3 = K.Hull
+head.BorderSizePixel = 0
+head.Parent = main
 
-local brand = Instance.new("TextLabel")
-brand.Size = UDim2.new(1, 0, 0, 46)
-brand.BackgroundTransparency = 1
-brand.Font = Enum.Font.Oswald
-brand.TextSize = 22
-brand.TextColor3 = P.Amber
-brand.Text = "Y/"
-brand.Parent = dock
-local brandRule = Instance.new("Frame")
-brandRule.Size = UDim2.new(1, -20, 0, 1)
-brandRule.Position = UDim2.new(0, 10, 0, 46)
-brandRule.BackgroundColor3 = P.Edge
-brandRule.BorderSizePixel = 0
-brandRule.Parent = dock
+local accent = Instance.new("Frame")
+accent.Size = UDim2.fromOffset(3, 32)
+accent.Position = UDim2.fromOffset(14, 15)
+accent.BackgroundColor3 = K.Amber
+accent.BorderSizePixel = 0
+accent.Parent = head
 
--- module definitions
+label(head, "Y/", Enum.Font.Oswald, 20, K.Amber, UDim2.fromOffset(24, 8), UDim2.fromOffset(26, 20))
+label(head, "DESTROY PLANETS", Enum.Font.Oswald, 17, K.Ink, UDim2.fromOffset(56, 8), UDim2.new(1, -110, 0, 20))
+label(head, "FOR POWERS! / CONTROL DECK", Enum.Font.Gotham, 9, K.Mute, UDim2.fromOffset(57, 32), UDim2.new(1, -110, 0, 12))
+
+local led = Instance.new("Frame")
+led.Size = UDim2.fromOffset(8, 8)
+led.Position = UDim2.new(1, -48, 0, 18)
+led.BackgroundColor3 = K.Mute
+led.BorderSizePixel = 0
+led.Parent = head
+corner(led, 8)
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(24, 24)
+minBtn.Position = UDim2.new(1, -32, 0, 12)
+minBtn.BackgroundColor3 = K.Panel
+minBtn.AutoButtonColor = false
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 13
+minBtn.TextColor3 = K.Ink
+minBtn.Text = "-"
+minBtn.Parent = head
+corner(minBtn, 5)
+stroke(minBtn, K.Hair, 1)
+
+local hrule = Instance.new("Frame")
+hrule.Size = UDim2.new(1, -20, 0, 1)
+hrule.Position = UDim2.new(0, 10, 1, -1)
+hrule.BackgroundColor3 = K.Hair
+hrule.BorderSizePixel = 0
+hrule.Parent = head
+
+-- ===== BODY =====
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 1, -62)
+body.Position = UDim2.fromOffset(0, 62)
+body.BackgroundTransparency = 1
+body.Parent = main
+
+-- Left rail
+local rail = Instance.new("Frame")
+rail.Size = UDim2.new(0, 82, 1, 0)
+rail.BackgroundColor3 = K.Void
+rail.BorderSizePixel = 0
+rail.Parent = body
+label(rail, "MODULES", Enum.Font.GothamBold, 8, K.Mute, UDim2.fromOffset(12, 12), UDim2.fromOffset(60, 12))
+
 local MODULES = {
     { key = "autoTrain",  glyph = "TR", name = "AUTO TRAIN",  desc = "Repete TrainRep no ritmo do servidor para subir Power sem clicar." },
-    { key = "auto2x",     glyph = "2X", name = "AUTO 2x",     desc = "Resgata automaticamente a oferta de boost 2x do treino." },
+    { key = "auto2x",     glyph = "2X", name = "AUTO 2X",     desc = "Resgata automaticamente a oferta de boost 2x do treino." },
     { key = "noCooldown", glyph = "CD", name = "NO COOLDOWN", desc = "Zera as tabelas privadas de cooldown e os locks de habilidade." },
     { key = "unlockAll",  glyph = "UN", name = "UNLOCK ALL",  desc = "Compra upgrades, itens e armas com moeda do jogo. Nunca toca em Robux." },
     { key = "autoRoll",   glyph = "RL", name = "AUTO ROLL",   desc = "Gira armas repetidamente respeitando o atraso configurado." },
     { key = "autoClaims", glyph = "CL", name = "AUTO CLAIMS", desc = "Coleta conquistas, recompensas, infinito, doces e titulos." },
 }
 local ORDER = { "autoTrain", "auto2x", "noCooldown", "unlockAll", "autoRoll", "autoClaims" }
-local moduleButtons = {}
-local moduleDots = {}
+local UI = { tiles = {}, funnel = {} }
 local selected = "autoTrain"
-
-local tilesFrame = Instance.new("Frame")
-tilesFrame.Size = UDim2.new(1, 0, 0, #MODULES * 44)
-tilesFrame.Position = UDim2.fromOffset(0, 52)
-tilesFrame.BackgroundTransparency = 1
-tilesFrame.Parent = dock
 
 for i, m in ipairs(MODULES) do
     local tile = Instance.new("TextButton")
-    tile.Size = UDim2.new(1, -12, 0, 38)
-    tile.Position = UDim2.fromOffset(6, (i - 1) * 44)
-    tile.BackgroundColor3 = P.Slot
+    tile.Size = UDim2.new(1, -16, 0, 38)
+    tile.Position = UDim2.fromOffset(8, 30 + (i - 1) * 42)
+    tile.BackgroundColor3 = K.Panel
     tile.AutoButtonColor = false
     tile.Text = ""
-    tile.Parent = tilesFrame
-    Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 6)
-    local ts = Instance.new("UIStroke", tile)
-    ts.Color = P.Edge
-    ts.Thickness = 1
+    tile.Parent = rail
+    corner(tile, 6)
+    local ts = stroke(tile, K.Hair, 1)
 
-    local glyph = Instance.new("TextLabel")
-    glyph.Size = UDim2.new(1, -22, 1, 0)
-    glyph.Position = UDim2.fromOffset(4, 0)
-    glyph.BackgroundTransparency = 1
-    glyph.Font = Enum.Font.GothamBold
-    glyph.TextSize = 12
-    glyph.TextXAlignment = Enum.TextXAlignment.Center
-    glyph.TextColor3 = P.Mute
-    glyph.Text = m.glyph
-    glyph.Parent = tile
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.fromOffset(3, 20)
+    bar.Position = UDim2.fromOffset(0, 9)
+    bar.BackgroundColor3 = K.Amber
+    bar.BorderSizePixel = 0
+    bar.Visible = false
+    bar.Parent = tile
+
+    label(tile, m.glyph, Enum.Font.Oswald, 14, K.Mute, UDim2.fromOffset(8, 0), UDim2.new(1, -26, 1, 0))
 
     local dot = Instance.new("Frame")
     dot.Size = UDim2.fromOffset(6, 6)
-    dot.Position = UDim2.new(1, -13, 0.5, -3)
-    dot.BackgroundColor3 = P.Edge
+    dot.Position = UDim2.new(1, -14, 0.5, -3)
+    dot.BackgroundColor3 = K.Hair
     dot.BorderSizePixel = 0
     dot.Parent = tile
-    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+    corner(dot, 6)
 
-    moduleButtons[m.key] = { tile = tile, glyph = glyph, stroke = ts }
-    moduleDots[m.key] = dot
-    tile.Activated:Connect(function() selectModule(m.key) end)
+    UI.tiles[m.key] = { tile = tile, stroke = ts, bar = bar, dot = dot }
 end
 
--- ===== Right detail panel =====
-local panel = Instance.new("Frame")
-panel.Name = "Detail"
-panel.Size = UDim2.new(1, -72, 1, 0)
-panel.Position = UDim2.fromOffset(72, 0)
-panel.BackgroundTransparency = 1
-panel.Parent = main
+-- Detail column
+local detail = Instance.new("Frame")
+detail.Size = UDim2.new(1, -82, 1, 0)
+detail.Position = UDim2.fromOffset(82, 0)
+detail.BackgroundTransparency = 1
+detail.Parent = body
+local pad = Instance.new("UIPadding", detail)
+pad.PaddingLeft = UDim.new(0, 16)
+pad.PaddingRight = UDim.new(0, 16)
+pad.PaddingTop = UDim.new(0, 14)
+pad.PaddingBottom = UDim.new(0, 12)
 
-local detailHeader = Instance.new("Frame")
-detailHeader.Size = UDim2.new(1, -24, 0, 60)
-detailHeader.Position = UDim2.fromOffset(12, 12)
-detailHeader.BackgroundTransparency = 1
-detailHeader.Parent = panel
+label(detail, "MODULE / 06", Enum.Font.GothamBold, 9, K.Amber, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 12))
+local titleLbl = label(detail, "AUTO TRAIN", Enum.Font.Oswald, 24, K.Ink, UDim2.fromOffset(0, 14), UDim2.new(1, 0, 0, 28))
+local descLbl = label(detail, "", Enum.Font.Gotham, 11, K.Mute, UDim2.fromOffset(0, 44), UDim2.new(1, 0, 0, 30))
+descLbl.TextWrapped = true
 
-local detailTitle = Instance.new("TextLabel")
-detailTitle.Size = UDim2.new(1, -96, 0, 24)
-detailTitle.BackgroundTransparency = 1
-detailTitle.Font = Enum.Font.Oswald
-detailTitle.TextSize = 22
-detailTitle.TextXAlignment = Enum.TextXAlignment.Left
-detailTitle.TextColor3 = P.Ink
-detailTitle.Text = "AUTO TRAIN"
-detailTitle.Parent = detailHeader
+-- Power card with a real switch
+local power = Instance.new("Frame")
+power.Size = UDim2.new(1, 0, 0, 58)
+power.Position = UDim2.fromOffset(0, 84)
+power.BackgroundColor3 = K.Panel
+power.BorderSizePixel = 0
+power.Parent = detail
+corner(power, 8)
+stroke(power, K.Hair, 1)
+label(power, "MODULE STATE", Enum.Font.GothamBold, 9, K.Mute, UDim2.fromOffset(12, 9), UDim2.fromOffset(140, 12))
+local stateLbl = label(power, "OFFLINE", Enum.Font.GothamBold, 11, K.Mute, UDim2.fromOffset(12, 26), UDim2.fromOffset(140, 16))
+local track = Instance.new("Frame")
+track.Size = UDim2.fromOffset(46, 24)
+track.Position = UDim2.new(1, -58, 0.5, -12)
+track.BackgroundColor3 = K.Raised
+track.BorderSizePixel = 0
+track.Parent = power
+corner(track, 12)
+local knob = Instance.new("Frame")
+knob.Size = UDim2.fromOffset(18, 18)
+knob.Position = UDim2.fromOffset(3, 3)
+knob.BackgroundColor3 = K.Ink
+knob.BorderSizePixel = 0
+knob.Parent = track
+corner(knob, 9)
+local powerBtn = Instance.new("TextButton")
+powerBtn.Size = UDim2.new(1, 0, 1, 0)
+powerBtn.BackgroundTransparency = 1
+powerBtn.Text = ""
+powerBtn.Parent = power
 
-local detailGlyph = Instance.new("TextLabel")
-detailGlyph.Size = UDim2.fromOffset(72, 44)
-detailGlyph.Position = UDim2.new(1, -72, 0, 4)
-detailGlyph.BackgroundColor3 = P.Slot
-detailGlyph.Font = Enum.Font.Oswald
-detailGlyph.TextSize = 26
-detailGlyph.TextColor3 = P.Amber
-detailGlyph.Text = "TR"
-detailGlyph.Parent = detailHeader
-Instance.new("UICorner", detailGlyph).CornerRadius = UDim.new(0, 6)
+-- Telemetry stats row
+local statsFrame = Instance.new("Frame")
+statsFrame.Size = UDim2.new(1, 0, 0, 46)
+statsFrame.Position = UDim2.fromOffset(0, 150)
+statsFrame.BackgroundTransparency = 1
+statsFrame.Parent = detail
+local statDefs = {
+    { key = "active", cap = "ACTIVE MODULES" },
+    { key = "status", cap = "SYSTEM STATUS" },
+    { key = "delay",  cap = "ROLL DELAY" },
+}
+for i, s in ipairs(statDefs) do
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1 / 3, -4, 1, 0)
+    card.Position = UDim2.new((i - 1) / 3, 0, 0, 0)
+    card.BackgroundColor3 = K.Panel
+    card.BorderSizePixel = 0
+    card.Parent = statsFrame
+    corner(card, 6)
+    stroke(card, K.Hair, 1)
+    local val = label(card, "0/6", Enum.Font.Oswald, 16, K.Cyan, UDim2.fromOffset(8, 5), UDim2.new(1, -12, 0, 20))
+    label(card, s.cap, Enum.Font.Gotham, 7, K.Mute, UDim2.fromOffset(8, 27), UDim2.new(1, -12, 0, 12))
+    UI.funnel[s.key] = val
+end
 
-local detailDesc = Instance.new("TextLabel")
-detailDesc.Size = UDim2.new(1, -24, 0, 40)
-detailDesc.Position = UDim2.fromOffset(12, 62)
-detailDesc.BackgroundTransparency = 1
-detailDesc.Font = Enum.Font.Gotham
-detailDesc.TextSize = 11
-detailDesc.TextWrapped = true
-detailDesc.TextXAlignment = Enum.TextXAlignment.Left
-detailDesc.TextColor3 = P.Mute
-detailDesc.Text = ""
-detailDesc.Parent = panel
+-- Radar card
+local radarCard = Instance.new("Frame")
+radarCard.Size = UDim2.new(1, 0, 0, 76)
+radarCard.Position = UDim2.fromOffset(0, 204)
+radarCard.BackgroundColor3 = K.Panel
+radarCard.BorderSizePixel = 0
+radarCard.Parent = detail
+corner(radarCard, 8)
+stroke(radarCard, K.Hair, 1)
 
--- Big power action
-local action = Instance.new("TextButton")
-action.Size = UDim2.new(1, -24, 0, 48)
-action.Position = UDim2.fromOffset(12, 112)
-action.BackgroundColor3 = P.Slot
-action.AutoButtonColor = false
-action.Font = Enum.Font.GothamBold
-action.TextSize = 14
-action.TextColor3 = P.Ink
-action.Text = "ENABLE"
-action.Parent = panel
-Instance.new("UICorner", action).CornerRadius = UDim.new(0, 7)
-local actionStroke = Instance.new("UIStroke", action)
-actionStroke.Color = P.Edge
-actionStroke.Thickness = 1
+local radar = Instance.new("Frame")
+radar.Size = UDim2.fromOffset(60, 60)
+radar.Position = UDim2.fromOffset(8, 8)
+radar.BackgroundColor3 = K.Void
+radar.BorderSizePixel = 0
+radar.Parent = radarCard
+corner(radar, 60)
+stroke(radar, K.Cyan, 1)
+local ring = Instance.new("Frame")
+ring.Size = UDim2.fromOffset(34, 34)
+ring.Position = UDim2.fromOffset(13, 13)
+ring.BackgroundTransparency = 1
+ring.BorderSizePixel = 0
+ring.Parent = radar
+corner(ring, 34)
+stroke(ring, K.Hair, 1)
+local core = Instance.new("Frame")
+core.Size = UDim2.fromOffset(5, 5)
+core.Position = UDim2.fromOffset(28, 28)
+core.BackgroundColor3 = K.Amber
+core.BorderSizePixel = 0
+core.Parent = radar
+corner(core, 5)
+local sweep = Instance.new("Frame")
+sweep.Size = UDim2.fromOffset(2, 26)
+sweep.AnchorPoint = Vector2.new(0.5, 1)
+sweep.Position = UDim2.fromOffset(30, 30)
+sweep.BackgroundColor3 = K.Cyan
+sweep.BorderSizePixel = 0
+sweep.Parent = radar
+for _, p in ipairs({ UDim2.fromOffset(18, 20), UDim2.fromOffset(42, 38), UDim2.fromOffset(26, 44) }) do
+    local blip = Instance.new("Frame")
+    blip.Size = UDim2.fromOffset(3, 3)
+    blip.Position = p
+    blip.BackgroundColor3 = K.Mint
+    blip.BorderSizePixel = 0
+    blip.Parent = radar
+    corner(blip, 3)
+end
+label(radarCard, "SCAN ONLINE", Enum.Font.GothamBold, 9, K.Cyan, UDim2.fromOffset(78, 12), UDim2.new(1, -84, 0, 12))
+label(radarCard, "Modules are driven by real client remotes.", Enum.Font.Gotham, 9, K.Mute, UDim2.fromOffset(78, 28), UDim2.new(1, -84, 0, 14))
+label(radarCard, "Robux / ProductId items are never touched.", Enum.Font.Gotham, 9, K.Mute, UDim2.fromOffset(78, 42), UDim2.new(1, -84, 0, 14))
 
-action.Activated:Connect(function()
+local statusLbl = label(detail, "STATUS: IDLE", Enum.Font.Gotham, 9, K.Cyan, UDim2.fromOffset(0, 288), UDim2.new(1, 0, 0, 12))
+
+-- Delay controls (visible only on AUTO ROLL)
+local delayBox = Instance.new("Frame")
+delayBox.Size = UDim2.new(1, 0, 0, 44)
+delayBox.Position = UDim2.fromOffset(0, 250)
+delayBox.BackgroundColor3 = K.Hull
+delayBox.BorderSizePixel = 0
+delayBox.Parent = detail
+corner(delayBox, 6)
+stroke(delayBox, K.Hair, 1)
+local delayLbl = label(delayBox, "ROLL DELAY: 0.5s", Enum.Font.Gotham, 10, K.Ink, UDim2.fromOffset(10, 5), UDim2.new(1, -20, 0, 14))
+local delayTrack = Instance.new("Frame")
+delayTrack.Size = UDim2.new(1, -20, 0, 6)
+delayTrack.Position = UDim2.fromOffset(10, 30)
+delayTrack.BackgroundColor3 = K.Void
+delayTrack.BorderSizePixel = 0
+delayTrack.Parent = delayBox
+corner(delayTrack, 6)
+local delayFill = Instance.new("Frame")
+delayFill.BackgroundColor3 = K.Cyan
+delayFill.BorderSizePixel = 0
+delayFill.Parent = delayTrack
+corner(delayFill, 6)
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.fromOffset(20, 20)
+minusBtn.Position = UDim2.fromOffset(10, 22)
+minusBtn.BackgroundColor3 = K.Raised
+minusBtn.AutoButtonColor = false
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 11
+minusBtn.TextColor3 = K.Ink
+minusBtn.Text = "-"
+minusBtn.Parent = delayBox
+corner(minusBtn, 4)
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.fromOffset(20, 20)
+plusBtn.Position = UDim2.new(1, -30, 0, 22)
+plusBtn.BackgroundColor3 = K.Raised
+plusBtn.AutoButtonColor = false
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 11
+plusBtn.TextColor3 = K.Ink
+plusBtn.Text = "+"
+plusBtn.Parent = delayBox
+corner(plusBtn, 4)
+
+-- ===== state / helpers =====
+local function refreshTiles()
+    for _, k in ipairs(ORDER) do
+        local t = UI.tiles[k]
+        if t then
+            local on = STATE[k]
+            t.dot.BackgroundColor3 = on and K.Mint or K.Hair
+            t.bar.Visible = (k == selected)
+            t.stroke.Color = (k == selected) and K.Amber or K.Hair
+            t.tile.BackgroundColor3 = (k == selected) and K.Raised or K.Panel
+        end
+    end
+end
+
+local function refreshDetail()
     local m = nil
     for _, def in ipairs(MODULES) do if def.key == selected then m = def break end end
     if not m then return end
-    STATE[m.key] = not STATE[m.key]
-    save()
-    if m.key == "unlockAll" and STATE.unlockAll then unlockTick() end
-    if m.key == "autoRoll" then STATE.done.rollFail = false end
+    titleLbl.Text = m.name
+    descLbl.Text = m.desc
+    local on = STATE[m.key]
+    stateLbl.Text = on and "ACTIVE" or "OFFLINE"
+    stateLbl.TextColor3 = on and K.Mint or K.Mute
+    track.BackgroundColor3 = on and K.Mint or K.Raised
+    knob.Position = on and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3)
+    knob.BackgroundColor3 = on and K.Void or K.Ink
+    delayBox.Visible = (selected == "autoRoll")
+    delayLbl.Text = string.format("ROLL DELAY: %.1fs", STATE.rollDelay)
+    delayFill.Size = UDim2.new(math.clamp((STATE.rollDelay - 0.1) / 4.9, 0, 1), 0, 1, 0)
+    refreshTiles()
+end
+
+local function selectModule(key)
+    selected = key
     refreshDetail()
-    refreshDots()
+end
+
+for _, m in ipairs(MODULES) do
+    UI.tiles[m.key].tile.Activated:Connect(function() selectModule(m.key) end)
+end
+
+powerBtn.Activated:Connect(function()
+    STATE[selected] = not STATE[selected]
+    save()
+    if selected == "unlockAll" and STATE.unlockAll then unlockTick() end
+    if selected == "autoRoll" then STATE.done.rollFail = false end
+    refreshDetail()
 end)
 
--- Roll-delay strip (only visible when autoRoll selected)
-local delayBox = Instance.new("Frame")
-delayBox.Size = UDim2.new(1, -24, 0, 54)
-delayBox.Position = UDim2.fromOffset(12, 170)
-delayBox.BackgroundColor3 = P.Hull
-delayBox.BorderSizePixel = 0
-delayBox.Parent = panel
-Instance.new("UICorner", delayBox).CornerRadius = UDim.new(0, 7)
-local delayStroke = Instance.new("UIStroke", delayBox)
-delayStroke.Color = P.Edge
-delayStroke.Thickness = 1
-
-local delayLbl = Instance.new("TextLabel")
-delayLbl.Size = UDim2.new(1, -20, 0, 16)
-delayLbl.Position = UDim2.fromOffset(10, 5)
-delayLbl.BackgroundTransparency = 1
-delayLbl.Font = Enum.Font.Gotham
-delayLbl.TextSize = 11
-delayLbl.TextColor3 = P.Ink
-delayLbl.Text = "ROLL DELAY: 0.5s"
-delayLbl.Parent = delayBox
-
-local delayTrack = Instance.new("Frame")
-delayTrack.Size = UDim2.new(1, -20, 0, 8)
-delayTrack.Position = UDim2.fromOffset(10, 34)
-delayTrack.BackgroundColor3 = P.Void
-delayTrack.BorderSizePixel = 0
-delayTrack.Parent = delayBox
-Instance.new("UICorner", delayTrack).CornerRadius = UDim.new(1, 0)
-local delayFill = Instance.new("Frame")
-delayFill.BackgroundColor3 = P.Cyan
-delayFill.BorderSizePixel = 0
-delayFill.Parent = delayTrack
-Instance.new("UICorner", delayFill).CornerRadius = UDim.new(1, 0)
-
-local minusBtn = Instance.new("TextButton")
-minusBtn.Size = UDim2.fromOffset(22, 22)
-minusBtn.Position = UDim2.fromOffset(10, 26)
-minusBtn.BackgroundColor3 = P.Slot
-minusBtn.AutoButtonColor = false
-minusBtn.Font = Enum.Font.GothamBold
-minusBtn.TextSize = 12
-minusBtn.TextColor3 = P.Ink
-minusBtn.Text = "-"
-minusBtn.Parent = delayBox
 minusBtn.Activated:Connect(function()
     STATE.rollDelay = math.clamp(math.floor((STATE.rollDelay - 0.1) * 10) / 10, 0.1, 5)
     save(); refreshDetail()
 end)
-
-local plusBtn = Instance.new("TextButton")
-plusBtn.Size = UDim2.fromOffset(22, 22)
-plusBtn.Position = UDim2.new(1, -32, 0, 26)
-plusBtn.BackgroundColor3 = P.Slot
-plusBtn.AutoButtonColor = false
-plusBtn.Font = Enum.Font.GothamBold
-plusBtn.TextSize = 12
-plusBtn.TextColor3 = P.Ink
-plusBtn.Text = "+"
-plusBtn.Parent = delayBox
 plusBtn.Activated:Connect(function()
     STATE.rollDelay = math.clamp(math.floor((STATE.rollDelay + 0.1) * 10) / 10, 0.1, 5)
     save(); refreshDetail()
 end)
 
--- Radar + status strip at bottom of panel
-local radar = Instance.new("Frame")
-radar.Size = UDim2.fromOffset(54, 54)
-radar.Position = UDim2.new(1, -66, 1, -66)
-radar.BackgroundColor3 = P.Void
-radar.BorderSizePixel = 0
-radar.Parent = panel
-Instance.new("UICorner", radar).CornerRadius = UDim.new(1, 0)
-local radarStroke = Instance.new("UIStroke", radar)
-radarStroke.Color = P.Cyan
-radarStroke.Thickness = 1
-local sweep = Instance.new("Frame")
-sweep.Size = UDim2.fromOffset(2, 22)
-sweep.Position = UDim2.new(0.5, -1, 0, 4)
-sweep.BackgroundColor3 = P.Cyan
-sweep.BorderSizePixel = 0
-sweep.Parent = radar
-sweep.AnchorPoint = Vector2.new(0.5, 1)
+minBtn.Activated:Connect(function()
+    body.Visible = not body.Visible
+    minBtn.Text = body.Visible and "-" or "+"
+end)
 
-local statusLbl = Instance.new("TextLabel")
-statusLbl.Name = "Status"
-statusLbl.Size = UDim2.new(1, -96, 0, 16)
-statusLbl.Position = UDim2.fromOffset(12, 312)
-statusLbl.BackgroundTransparency = 1
-statusLbl.Font = Enum.Font.Gotham
-statusLbl.TextSize = 10
-statusLbl.TextXAlignment = Enum.TextXAlignment.Left
-statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
-statusLbl.TextColor3 = P.Cyan
-statusLbl.Text = "STATUS: IDLE"
-statusLbl.Parent = panel
-
--- ===== helpers =====
-function selectModule(key)
-    selected = key
-    refreshDetail()
-    refreshDots()
-end
-
-function refreshDots()
-    for _, k in ipairs(ORDER) do
-        local dot = moduleDots[k]
-        if dot then dot.BackgroundColor3 = STATE[k] and P.Lime or P.Edge end
-        local b = moduleButtons[k]
-        if b then
-            b.glyph.TextColor3 = (k == selected) and P.Amber or (STATE[k] and P.Ink or P.Mute)
-            b.stroke.Color = (k == selected) and P.Amber or P.Edge
-        end
-    end
-end
-
-function refreshDetail()
-    local m = nil
-    for _, def in ipairs(MODULES) do if def.key == selected then m = def break end end
-    if not m then return end
-    detailTitle.Text = m.name
-    detailGlyph.Text = m.glyph
-    detailDesc.Text = m.desc
-    local on = STATE[m.key]
-    action.Text = on and "DISABLE" or "ENABLE"
-    action.BackgroundColor3 = on and P.Lime or P.Slot
-    action.TextColor3 = on and P.Void or P.Ink
-    actionStroke.Color = on and P.Lime or P.Edge
-    delayBox.Visible = (selected == "autoRoll")
-    delayLbl.Text = string.format("ROLL DELAY: %.1fs", STATE.rollDelay)
-    delayFill.Size = UDim2.new(math.clamp((STATE.rollDelay - 0.1) / 4.9, 0, 1), 0, 1, 0)
-end
-
-refreshDots()
 refreshDetail()
 
--- Drag by brand
+-- Drag by header
 local dragging, dragStart, posStart = false, nil, nil
-brand.InputBegan:Connect(function(input)
+head.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true
         dragStart = UIS:GetMouseLocation()
         posStart = main.Position
     end
 end)
-brand.InputEnded:Connect(function(input)
+head.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         dragging = false
     end
@@ -660,8 +737,15 @@ table.insert(STATE.conns, RunService.RenderStepped:Connect(function()
         local d = UIS:GetMouseLocation() - dragStart
         main.Position = posStart + UDim2.new(0, d.X, 0, d.Y)
     end
+    sweep.Rotation = (sweep.Rotation + 2.2) % 360
     statusLbl.Text = "STATUS: " .. string.upper(tostring(STATE.status))
-    sweep.Rotation = (sweep.Rotation + 2.4) % 360
+    local active = 0
+    for _, k in ipairs(ORDER) do if STATE[k] then active = active + 1 end end
+    UI.funnel.active.Text = active .. "/6"
+    UI.funnel.delay.Text = string.format("%.1fs", STATE.rollDelay)
+    local st = tostring(STATE.status)
+    UI.funnel.status.Text = (#st > 9) and st:sub(1, 9) or st
+    led.BackgroundColor3 = active > 0 and K.Mint or K.Mute
 end))
 
 TweenService:Create(mainScale, T_UI, { Scale = 1 }):Play()
