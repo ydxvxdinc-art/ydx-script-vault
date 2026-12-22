@@ -735,9 +735,9 @@
                      ]
     },
     {
-        "id":  "ugc-suite",
-        "title":  "UGC Game Suite - Auto Train 2x / No Cooldown / Unlock All / Auto Roll",
-        "game":  "UGC (77455314188256)",
+        "id":  "dpf-suite",
+        "title":  "Destroy Planets for Powers! - Auto Train 2x / No Cooldown / Unlock All / Auto Roll",
+        "game":  "Destroy Planets for Powers! (77455314188256)",
         "placeIds":  [
                          77455314188256
                      ],

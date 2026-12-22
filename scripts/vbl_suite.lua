@@ -1,10 +1,10 @@
 -- ============================================================================
--- yDx // UGC GAME SUITE (place 77455314188256)
+-- yDx // DESTROY PLANETS FOR POWERS! SUITE (place 77455314188256)
 -- Auto-train 2x / no-cooldown / unlock-all / auto-roll / traits / claims
 -- Every action is a remote call exactly like the real client sends.
 -- ============================================================================
 local GENV = (getgenv and getgenv()) or _G
-if type(GENV.__YDX_UGC_CLEANUP) == "function" then pcall(GENV.__YDX_UGC_CLEANUP) end
+if type(GENV.__YDX_DPF_CLEANUP) == "function" then pcall(GENV.__YDX_DPF_CLEANUP) end
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -39,7 +39,7 @@ local STATE = {
     status = "idle",
 }
 
-local CONFIG_SAVE = "ydx_ugc_suite_config.json"
+local CONFIG_SAVE = "ydx_dpf_suite_config.json"
 local function save()
     if type(writefile) ~= "function" then return end
     pcall(function()
@@ -292,29 +292,29 @@ end))
 
 -- ============================================================================
 -- ============================================================================
--- ORBITAL COMMAND DECK - native Roblox GUI for the UGC suite.
--- Direction: cold graphite console, amber command accents, cyan telemetry.
--- One strong idea: a ship's control deck, not a generic settings panel.
--- Every callback, CFG/STATE write and cleanup path is preserved.
+-- ============================================================================
+-- FLIGHT DECK - control suite for Destroy Planets for Powers!
+-- Not a tab list: a vertical module dock + contextual detail panel + radar.
+-- Palette: deep space navy, amber command, cyan telemetry.
+-- Every STATE/CFG write, remote call and cleanup path is preserved.
 -- ============================================================================
 local TweenService = game:GetService("TweenService")
-local C = {
-    Ink      = Color3.fromRGB(10, 14, 18),
-    Panel    = Color3.fromRGB(17, 23, 29),
-    Raised   = Color3.fromRGB(24, 32, 40),
-    Track    = Color3.fromRGB(7, 10, 13),
-    Line     = Color3.fromRGB(44, 58, 68),
-    Edge     = Color3.fromRGB(78, 98, 110),
-    Chalk    = Color3.fromRGB(236, 244, 247),
-    Ash      = Color3.fromRGB(166, 183, 192),
-    Amber    = Color3.fromRGB(245, 166, 35),
-    Cyan     = Color3.fromRGB(53, 214, 232),
-    Green    = Color3.fromRGB(64, 226, 138),
-    Red      = Color3.fromRGB(240, 96, 92),
-    KnobOff  = Color3.fromRGB(86, 100, 110),
+
+local P = {
+    Void    = Color3.fromRGB(7, 10, 17),
+    Hull    = Color3.fromRGB(14, 20, 33),
+    Deck    = Color3.fromRGB(21, 29, 46),
+    Slot    = Color3.fromRGB(28, 38, 58),
+    Edge    = Color3.fromRGB(58, 78, 108),
+    Ink     = Color3.fromRGB(235, 242, 252),
+    Mute    = Color3.fromRGB(148, 166, 194),
+    Amber   = Color3.fromRGB(255, 186, 62),
+    Cyan    = Color3.fromRGB(64, 220, 240),
+    Lime    = Color3.fromRGB(96, 240, 152),
+    Coral   = Color3.fromRGB(255, 104, 108),
 }
-local TWEEN_FAST = TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local TWEEN_UI   = TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local T_FAST = TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local T_UI   = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 local guiParent = nil
 pcall(function() if type(gethui) == "function" then guiParent = gethui() end end)
@@ -322,456 +322,334 @@ if not guiParent then guiParent = game:GetService("CoreGui") end
 if not guiParent then guiParent = LP:WaitForChild("PlayerGui", 5) end
 
 local sg = Instance.new("ScreenGui")
-sg.Name = "YDX_UGC_Suite"
+sg.Name = "YDX_DPF_Suite"
 sg.IgnoreGuiInset = true
 sg.ResetOnSpawn = false
 sg.DisplayOrder = 999999
 sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() if syn and syn.protect_gui then syn.protect_gui(sg) end end)
 for _, p in ipairs({ guiParent, game:GetService("CoreGui") }) do
-    pcall(function() local old = p:FindFirstChild("YDX_UGC_Suite"); if old then old:Destroy() end end)
+    pcall(function() local o = p:FindFirstChild("YDX_DPF_Suite"); if o then o:Destroy() end end)
 end
 sg.Parent = guiParent
 
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(348, 0)
-main.AutomaticSize = Enum.AutomaticSize.Y
+main.Size = UDim2.fromOffset(470, 342)
 main.AnchorPoint = Vector2.new(0, 0.5)
 main.Position = UDim2.new(0, 22, 0.5, 0)
-main.BackgroundColor3 = C.Ink
+main.BackgroundColor3 = P.Void
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
 main.Parent = sg
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
 local mainStroke = Instance.new("UIStroke", main)
-mainStroke.Color = C.Edge
+mainStroke.Color = P.Edge
 mainStroke.Thickness = 1
 local mainScale = Instance.new("UIScale", main)
 mainScale.Scale = 0.96
 
-local rootList = Instance.new("UIListLayout", main)
-rootList.SortOrder = Enum.SortOrder.LayoutOrder
-rootList.Padding = UDim.new(0, 0)
+-- ===== Left dock: module tiles =====
+local dock = Instance.new("Frame")
+dock.Name = "Dock"
+dock.Size = UDim2.new(0, 72, 1, 0)
+dock.BackgroundColor3 = P.Hull
+dock.BorderSizePixel = 0
+dock.Parent = main
 
--- ---------------- Header ----------------
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 68)
-header.BackgroundTransparency = 1
-header.BorderSizePixel = 0
-header.LayoutOrder = 1
-header.Parent = main
+local brand = Instance.new("TextLabel")
+brand.Size = UDim2.new(1, 0, 0, 46)
+brand.BackgroundTransparency = 1
+brand.Font = Enum.Font.Oswald
+brand.TextSize = 22
+brand.TextColor3 = P.Amber
+brand.Text = "Y/"
+brand.Parent = dock
+local brandRule = Instance.new("Frame")
+brandRule.Size = UDim2.new(1, -20, 0, 1)
+brandRule.Position = UDim2.new(0, 10, 0, 46)
+brandRule.BackgroundColor3 = P.Edge
+brandRule.BorderSizePixel = 0
+brandRule.Parent = dock
 
-local dot = Instance.new("Frame")
-dot.Size = UDim2.fromOffset(8, 8)
-dot.Position = UDim2.fromOffset(14, 13)
-dot.BackgroundColor3 = C.Amber
-dot.BorderSizePixel = 0
-dot.Parent = header
-Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+-- module definitions
+local MODULES = {
+    { key = "autoTrain",  glyph = "TR", name = "AUTO TRAIN",  desc = "Repete TrainRep no ritmo do servidor para subir Power sem clicar." },
+    { key = "auto2x",     glyph = "2X", name = "AUTO 2x",     desc = "Resgata automaticamente a oferta de boost 2x do treino." },
+    { key = "noCooldown", glyph = "CD", name = "NO COOLDOWN", desc = "Zera as tabelas privadas de cooldown e os locks de habilidade." },
+    { key = "unlockAll",  glyph = "UN", name = "UNLOCK ALL",  desc = "Compra upgrades, itens e armas com moeda do jogo. Nunca toca em Robux." },
+    { key = "autoRoll",   glyph = "RL", name = "AUTO ROLL",   desc = "Gira armas repetidamente respeitando o atraso configurado." },
+    { key = "autoClaims", glyph = "CL", name = "AUTO CLAIMS", desc = "Coleta conquistas, recompensas, infinito, doces e titulos." },
+}
+local ORDER = { "autoTrain", "auto2x", "noCooldown", "unlockAll", "autoRoll", "autoClaims" }
+local moduleButtons = {}
+local moduleDots = {}
+local selected = "autoTrain"
 
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -120, 0, 20)
-title.Position = UDim2.fromOffset(28, 6)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.Oswald
-title.TextSize = 18
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = C.Chalk
-title.Text = "UGC COMMAND DECK"
-title.Parent = header
+local tilesFrame = Instance.new("Frame")
+tilesFrame.Size = UDim2.new(1, 0, 0, #MODULES * 44)
+tilesFrame.Position = UDim2.fromOffset(0, 52)
+tilesFrame.BackgroundTransparency = 1
+tilesFrame.Parent = dock
 
-local sub = Instance.new("TextLabel")
-sub.Size = UDim2.new(1, -120, 0, 13)
-sub.Position = UDim2.fromOffset(28, 27)
-sub.BackgroundTransparency = 1
-sub.Font = Enum.Font.Gotham
-sub.TextSize = 10
-sub.TextXAlignment = Enum.TextXAlignment.Left
-sub.TextColor3 = C.Ash
-sub.Text = "YT. // AUTOMATION SUITE"
-sub.Parent = header
+for i, m in ipairs(MODULES) do
+    local tile = Instance.new("TextButton")
+    tile.Size = UDim2.new(1, -12, 0, 38)
+    tile.Position = UDim2.fromOffset(6, (i - 1) * 44)
+    tile.BackgroundColor3 = P.Slot
+    tile.AutoButtonColor = false
+    tile.Text = ""
+    tile.Parent = tilesFrame
+    Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 6)
+    local ts = Instance.new("UIStroke", tile)
+    ts.Color = P.Edge
+    ts.Thickness = 1
 
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.fromOffset(24, 24)
-toggleBtn.Position = UDim2.new(1, -34, 0, 8)
-toggleBtn.BackgroundColor3 = C.Panel
-toggleBtn.AutoButtonColor = false
-toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 13
-toggleBtn.TextColor3 = C.Chalk
-toggleBtn.Text = "-"
-toggleBtn.Parent = header
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 5)
+    local glyph = Instance.new("TextLabel")
+    glyph.Size = UDim2.new(1, -22, 1, 0)
+    glyph.Position = UDim2.fromOffset(4, 0)
+    glyph.BackgroundTransparency = 1
+    glyph.Font = Enum.Font.GothamBold
+    glyph.TextSize = 12
+    glyph.TextXAlignment = Enum.TextXAlignment.Center
+    glyph.TextColor3 = P.Mute
+    glyph.Text = m.glyph
+    glyph.Parent = tile
 
-local headerRule = Instance.new("Frame")
-headerRule.Size = UDim2.new(1, -20, 0, 1)
-headerRule.Position = UDim2.new(0, 10, 1, -1)
-headerRule.BackgroundColor3 = C.Line
-headerRule.BorderSizePixel = 0
-headerRule.Parent = header
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.fromOffset(6, 6)
+    dot.Position = UDim2.new(1, -13, 0.5, -3)
+    dot.BackgroundColor3 = P.Edge
+    dot.BorderSizePixel = 0
+    dot.Parent = tile
+    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
--- Live status strip
+    moduleButtons[m.key] = { tile = tile, glyph = glyph, stroke = ts }
+    moduleDots[m.key] = dot
+    tile.Activated:Connect(function() selectModule(m.key) end)
+end
+
+-- ===== Right detail panel =====
+local panel = Instance.new("Frame")
+panel.Name = "Detail"
+panel.Size = UDim2.new(1, -72, 1, 0)
+panel.Position = UDim2.fromOffset(72, 0)
+panel.BackgroundTransparency = 1
+panel.Parent = main
+
+local detailHeader = Instance.new("Frame")
+detailHeader.Size = UDim2.new(1, -24, 0, 60)
+detailHeader.Position = UDim2.fromOffset(12, 12)
+detailHeader.BackgroundTransparency = 1
+detailHeader.Parent = panel
+
+local detailTitle = Instance.new("TextLabel")
+detailTitle.Size = UDim2.new(1, -96, 0, 24)
+detailTitle.BackgroundTransparency = 1
+detailTitle.Font = Enum.Font.Oswald
+detailTitle.TextSize = 22
+detailTitle.TextXAlignment = Enum.TextXAlignment.Left
+detailTitle.TextColor3 = P.Ink
+detailTitle.Text = "AUTO TRAIN"
+detailTitle.Parent = detailHeader
+
+local detailGlyph = Instance.new("TextLabel")
+detailGlyph.Size = UDim2.fromOffset(72, 44)
+detailGlyph.Position = UDim2.new(1, -72, 0, 4)
+detailGlyph.BackgroundColor3 = P.Slot
+detailGlyph.Font = Enum.Font.Oswald
+detailGlyph.TextSize = 26
+detailGlyph.TextColor3 = P.Amber
+detailGlyph.Text = "TR"
+detailGlyph.Parent = detailHeader
+Instance.new("UICorner", detailGlyph).CornerRadius = UDim.new(0, 6)
+
+local detailDesc = Instance.new("TextLabel")
+detailDesc.Size = UDim2.new(1, -24, 0, 40)
+detailDesc.Position = UDim2.fromOffset(12, 62)
+detailDesc.BackgroundTransparency = 1
+detailDesc.Font = Enum.Font.Gotham
+detailDesc.TextSize = 11
+detailDesc.TextWrapped = true
+detailDesc.TextXAlignment = Enum.TextXAlignment.Left
+detailDesc.TextColor3 = P.Mute
+detailDesc.Text = ""
+detailDesc.Parent = panel
+
+-- Big power action
+local action = Instance.new("TextButton")
+action.Size = UDim2.new(1, -24, 0, 48)
+action.Position = UDim2.fromOffset(12, 112)
+action.BackgroundColor3 = P.Slot
+action.AutoButtonColor = false
+action.Font = Enum.Font.GothamBold
+action.TextSize = 14
+action.TextColor3 = P.Ink
+action.Text = "ENABLE"
+action.Parent = panel
+Instance.new("UICorner", action).CornerRadius = UDim.new(0, 7)
+local actionStroke = Instance.new("UIStroke", action)
+actionStroke.Color = P.Edge
+actionStroke.Thickness = 1
+
+action.Activated:Connect(function()
+    local m = nil
+    for _, def in ipairs(MODULES) do if def.key == selected then m = def break end end
+    if not m then return end
+    STATE[m.key] = not STATE[m.key]
+    save()
+    if m.key == "unlockAll" and STATE.unlockAll then unlockTick() end
+    if m.key == "autoRoll" then STATE.done.rollFail = false end
+    refreshDetail()
+    refreshDots()
+end)
+
+-- Roll-delay strip (only visible when autoRoll selected)
+local delayBox = Instance.new("Frame")
+delayBox.Size = UDim2.new(1, -24, 0, 54)
+delayBox.Position = UDim2.fromOffset(12, 170)
+delayBox.BackgroundColor3 = P.Hull
+delayBox.BorderSizePixel = 0
+delayBox.Parent = panel
+Instance.new("UICorner", delayBox).CornerRadius = UDim.new(0, 7)
+local delayStroke = Instance.new("UIStroke", delayBox)
+delayStroke.Color = P.Edge
+delayStroke.Thickness = 1
+
+local delayLbl = Instance.new("TextLabel")
+delayLbl.Size = UDim2.new(1, -20, 0, 16)
+delayLbl.Position = UDim2.fromOffset(10, 5)
+delayLbl.BackgroundTransparency = 1
+delayLbl.Font = Enum.Font.Gotham
+delayLbl.TextSize = 11
+delayLbl.TextColor3 = P.Ink
+delayLbl.Text = "ROLL DELAY: 0.5s"
+delayLbl.Parent = delayBox
+
+local delayTrack = Instance.new("Frame")
+delayTrack.Size = UDim2.new(1, -20, 0, 8)
+delayTrack.Position = UDim2.fromOffset(10, 34)
+delayTrack.BackgroundColor3 = P.Void
+delayTrack.BorderSizePixel = 0
+delayTrack.Parent = delayBox
+Instance.new("UICorner", delayTrack).CornerRadius = UDim.new(1, 0)
+local delayFill = Instance.new("Frame")
+delayFill.BackgroundColor3 = P.Cyan
+delayFill.BorderSizePixel = 0
+delayFill.Parent = delayTrack
+Instance.new("UICorner", delayFill).CornerRadius = UDim.new(1, 0)
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.fromOffset(22, 22)
+minusBtn.Position = UDim2.fromOffset(10, 26)
+minusBtn.BackgroundColor3 = P.Slot
+minusBtn.AutoButtonColor = false
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 12
+minusBtn.TextColor3 = P.Ink
+minusBtn.Text = "-"
+minusBtn.Parent = delayBox
+minusBtn.Activated:Connect(function()
+    STATE.rollDelay = math.clamp(math.floor((STATE.rollDelay - 0.1) * 10) / 10, 0.1, 5)
+    save(); refreshDetail()
+end)
+
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.fromOffset(22, 22)
+plusBtn.Position = UDim2.new(1, -32, 0, 26)
+plusBtn.BackgroundColor3 = P.Slot
+plusBtn.AutoButtonColor = false
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 12
+plusBtn.TextColor3 = P.Ink
+plusBtn.Text = "+"
+plusBtn.Parent = delayBox
+plusBtn.Activated:Connect(function()
+    STATE.rollDelay = math.clamp(math.floor((STATE.rollDelay + 0.1) * 10) / 10, 0.1, 5)
+    save(); refreshDetail()
+end)
+
+-- Radar + status strip at bottom of panel
+local radar = Instance.new("Frame")
+radar.Size = UDim2.fromOffset(54, 54)
+radar.Position = UDim2.new(1, -66, 1, -66)
+radar.BackgroundColor3 = P.Void
+radar.BorderSizePixel = 0
+radar.Parent = panel
+Instance.new("UICorner", radar).CornerRadius = UDim.new(1, 0)
+local radarStroke = Instance.new("UIStroke", radar)
+radarStroke.Color = P.Cyan
+radarStroke.Thickness = 1
+local sweep = Instance.new("Frame")
+sweep.Size = UDim2.fromOffset(2, 22)
+sweep.Position = UDim2.new(0.5, -1, 0, 4)
+sweep.BackgroundColor3 = P.Cyan
+sweep.BorderSizePixel = 0
+sweep.Parent = radar
+sweep.AnchorPoint = Vector2.new(0.5, 1)
+
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Name = "Status"
-statusLbl.Size = UDim2.new(1, -28, 0, 14)
-statusLbl.Position = UDim2.fromOffset(14, 44)
+statusLbl.Size = UDim2.new(1, -96, 0, 16)
+statusLbl.Position = UDim2.fromOffset(12, 312)
 statusLbl.BackgroundTransparency = 1
 statusLbl.Font = Enum.Font.Gotham
 statusLbl.TextSize = 10
 statusLbl.TextXAlignment = Enum.TextXAlignment.Left
 statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
-statusLbl.TextColor3 = C.Cyan
+statusLbl.TextColor3 = P.Cyan
 statusLbl.Text = "STATUS: IDLE"
-statusLbl.Parent = header
+statusLbl.Parent = panel
 
--- ---------------- Content ----------------
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, 0, 0, 0)
-content.AutomaticSize = Enum.AutomaticSize.Y
-content.BackgroundTransparency = 1
-content.LayoutOrder = 2
-content.Parent = main
-local contentPad = Instance.new("UIPadding", content)
-contentPad.PaddingLeft = UDim.new(0, 10)
-contentPad.PaddingRight = UDim.new(0, 10)
-contentPad.PaddingTop = UDim.new(0, 10)
-contentPad.PaddingBottom = UDim.new(0, 10)
-local contentList = Instance.new("UIListLayout", content)
-contentList.SortOrder = Enum.SortOrder.LayoutOrder
-contentList.Padding = UDim.new(0, 8)
-
--- Telemetry readout card
-local readout
-do
-    local card = Instance.new("Frame")
-    card.Size = UDim2.new(1, 0, 0, 58)
-    card.BackgroundColor3 = C.Panel
-    card.BorderSizePixel = 0
-    card.LayoutOrder = 1
-    card.Parent = content
-    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 7)
-    local cs = Instance.new("UIStroke", card)
-    cs.Color = C.Line
-    cs.Thickness = 1
-    local pad = Instance.new("UIPadding", card)
-    pad.PaddingLeft = UDim.new(0, 12)
-    pad.PaddingRight = UDim.new(0, 12)
-    pad.PaddingTop = UDim.new(0, 8)
-
-    local cap = Instance.new("TextLabel")
-    cap.Size = UDim2.new(1, 0, 0, 12)
-    cap.BackgroundTransparency = 1
-    cap.Font = Enum.Font.GothamBold
-    cap.TextSize = 9
-    cap.TextXAlignment = Enum.TextXAlignment.Left
-    cap.TextColor3 = C.Ash
-    cap.Text = "SYSTEM TELEMETRY"
-    cap.Parent = card
-
-    readout = Instance.new("TextLabel")
-    readout.Size = UDim2.new(1, 0, 0, 18)
-    readout.Position = UDim2.fromOffset(0, 14)
-    readout.BackgroundTransparency = 1
-    readout.Font = Enum.Font.Oswald
-    readout.TextSize = 16
-    readout.TextXAlignment = Enum.TextXAlignment.Left
-    readout.TextColor3 = C.Chalk
-    readout.Text = "ALL SYSTEMS STANDBY"
-    readout.Parent = card
-
-    local barTrack = Instance.new("Frame")
-    barTrack.Size = UDim2.new(1, 0, 0, 4)
-    barTrack.Position = UDim2.new(0, 0, 1, -10)
-    barTrack.BackgroundColor3 = C.Track
-    barTrack.BorderSizePixel = 0
-    barTrack.Parent = card
-    Instance.new("UICorner", barTrack).CornerRadius = UDim.new(1, 0)
-    local barFill = Instance.new("Frame")
-    barFill.Size = UDim2.new(0.12, 0, 1, 0)
-    barFill.BackgroundColor3 = C.Amber
-    barFill.BorderSizePixel = 0
-    barFill.Parent = barTrack
-    Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+-- ===== helpers =====
+function selectModule(key)
+    selected = key
+    refreshDetail()
+    refreshDots()
 end
 
--- Segmented tabs
-local TAB_ORDER = { "AUTO", "COMBAT", "SYS" }
-local Tabs = {}
-local Pages = {}
-local ActiveTab = "AUTO"
-
-local tabRail = Instance.new("Frame")
-tabRail.Size = UDim2.new(1, 0, 0, 30)
-tabRail.BackgroundColor3 = C.Track
-tabRail.BorderSizePixel = 0
-tabRail.LayoutOrder = 2
-tabRail.Parent = content
-Instance.new("UICorner", tabRail).CornerRadius = UDim.new(0, 6)
-local tabsStroke = Instance.new("UIStroke", tabRail)
-tabsStroke.Color = C.Line
-tabsStroke.Thickness = 1
-
-local pill = Instance.new("Frame")
-pill.Size = UDim2.new(1 / #TAB_ORDER, -6, 1, -6)
-pill.Position = UDim2.new(0, 3, 0, 3)
-pill.BackgroundColor3 = C.Raised
-pill.BorderSizePixel = 0
-pill.ZIndex = 1
-pill.Parent = tabRail
-Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 4)
-local pillStroke = Instance.new("UIStroke", pill)
-pillStroke.Color = C.Edge
-pillStroke.Thickness = 1
-
-local pagesContainer = Instance.new("Frame")
-pagesContainer.Size = UDim2.new(1, 0, 0, 0)
-pagesContainer.AutomaticSize = Enum.AutomaticSize.Y
-pagesContainer.BackgroundTransparency = 1
-pagesContainer.LayoutOrder = 3
-pagesContainer.Parent = content
-
-local function makePage(name)
-    local p = Instance.new("Frame")
-    p.Size = UDim2.new(1, 0, 0, 0)
-    p.AutomaticSize = Enum.AutomaticSize.Y
-    p.BackgroundTransparency = 1
-    p.Visible = (name == ActiveTab)
-    p.Parent = pagesContainer
-    local l = Instance.new("UIListLayout", p)
-    l.SortOrder = Enum.SortOrder.LayoutOrder
-    l.Padding = UDim.new(0, 6)
-    Pages[name] = p
-    return p
-end
-
-local function selectTab(name, instant)
-    ActiveTab = name
-    local idx = table.find(TAB_ORDER, name) or 1
-    for tName, btn in pairs(Tabs) do
-        local active = (tName == name)
-        btn.TextColor3 = active and C.Chalk or C.Ash
-        btn.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
-    end
-    for pName, page in pairs(Pages) do page.Visible = (pName == name) end
-    local target = UDim2.new((idx - 1) / #TAB_ORDER, 3, 0, 3)
-    if instant then pill.Position = target else
-        TweenService:Create(pill, TWEEN_UI, { Position = target }):Play()
+function refreshDots()
+    for _, k in ipairs(ORDER) do
+        local dot = moduleDots[k]
+        if dot then dot.BackgroundColor3 = STATE[k] and P.Lime or P.Edge end
+        local b = moduleButtons[k]
+        if b then
+            b.glyph.TextColor3 = (k == selected) and P.Amber or (STATE[k] and P.Ink or P.Mute)
+            b.stroke.Color = (k == selected) and P.Amber or P.Edge
+        end
     end
 end
 
-for idx, name in ipairs(TAB_ORDER) do
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1 / #TAB_ORDER, 0, 1, 0)
-    btn.Position = UDim2.new((idx - 1) / #TAB_ORDER, 0, 0, 0)
-    btn.BackgroundTransparency = 1
-    btn.AutoButtonColor = false
-    btn.ZIndex = 2
-    btn.TextSize = 10
-    btn.Text = name
-    btn.Parent = tabRail
-    Tabs[name] = btn
-    makePage(name)
-    btn.Activated:Connect(function() selectTab(name, false) end)
-end
-selectTab("AUTO", true)
-
-local function sectionLabel(parent, text, order)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 0, 18)
-    l.BackgroundTransparency = 1
-    l.Font = Enum.Font.GothamBold
-    l.TextSize = 10
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.TextColor3 = C.Amber
-    l.Text = text
-    l.LayoutOrder = order
-    l.Parent = parent
-    return l
+function refreshDetail()
+    local m = nil
+    for _, def in ipairs(MODULES) do if def.key == selected then m = def break end end
+    if not m then return end
+    detailTitle.Text = m.name
+    detailGlyph.Text = m.glyph
+    detailDesc.Text = m.desc
+    local on = STATE[m.key]
+    action.Text = on and "DISABLE" or "ENABLE"
+    action.BackgroundColor3 = on and P.Lime or P.Slot
+    action.TextColor3 = on and P.Void or P.Ink
+    actionStroke.Color = on and P.Lime or P.Edge
+    delayBox.Visible = (selected == "autoRoll")
+    delayLbl.Text = string.format("ROLL DELAY: %.1fs", STATE.rollDelay)
+    delayFill.Size = UDim2.new(math.clamp((STATE.rollDelay - 0.1) / 4.9, 0, 1), 0, 1, 0)
 end
 
-local toggleRefs = {}
-local function addToggle(parent, text, key, order, onChange)
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 38)
-    row.BackgroundColor3 = C.Panel
-    row.BorderSizePixel = 0
-    row.LayoutOrder = order
-    row.Parent = parent
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+refreshDots()
+refreshDetail()
 
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -56, 1, 0)
-    lbl.Position = UDim2.fromOffset(10, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextColor3 = C.Chalk
-    lbl.Text = text
-    lbl.Parent = row
-
-    local track = Instance.new("Frame")
-    track.Size = UDim2.fromOffset(38, 20)
-    track.Position = UDim2.new(1, -46, 0.5, -10)
-    track.BorderSizePixel = 0
-    track.Parent = row
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
-
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(14, 14)
-    knob.BorderSizePixel = 0
-    knob.BackgroundColor3 = C.Chalk
-    knob.Parent = track
-    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-
-    local function refresh()
-        local on = STATE[key]
-        track.BackgroundColor3 = on and C.Green or C.KnobOff
-        knob.Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
-    end
-    refresh()
-    toggleRefs[key] = refresh
-
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, 0, 1, 0)
-    btn.BackgroundTransparency = 1
-    btn.Text = ""
-    btn.Parent = row
-    btn.Activated:Connect(function()
-        STATE[key] = not STATE[key]
-        refresh()
-        save()
-        if onChange then onChange(STATE[key]) end
-    end)
-end
-
-local function addSlider(parent, text, key, minV, maxV, step, order)
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 44)
-    row.BackgroundColor3 = C.Panel
-    row.BorderSizePixel = 0
-    row.LayoutOrder = order
-    row.Parent = parent
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -20, 0, 16)
-    lbl.Position = UDim2.fromOffset(10, 3)
-    lbl.BackgroundTransparency = 1
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextColor3 = C.Chalk
-    lbl.Parent = row
-
-    local track = Instance.new("Frame")
-    track.Size = UDim2.new(1, -20, 0, 6)
-    track.Position = UDim2.fromOffset(10, 28)
-    track.BackgroundColor3 = C.Track
-    track.BorderSizePixel = 0
-    track.Parent = row
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
-    local fill = Instance.new("Frame")
-    fill.BackgroundColor3 = C.Cyan
-    fill.BorderSizePixel = 0
-    fill.Parent = track
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-    local function refresh()
-        local v = STATE[key]
-        lbl.Text = string.format("%s  /  %.1fs", text, v)
-        fill.Size = UDim2.new(math.clamp((v - minV) / (maxV - minV), 0, 1), 0, 1, 0)
-    end
-    refresh()
-
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, 0, 1, 0)
-    btn.BackgroundTransparency = 1
-    btn.Text = ""
-    btn.Parent = row
-    btn.MouseButton1Down:Connect(function()
-        local conn
-        conn = RunService.RenderStepped:Connect(function()
-            local ok, m = pcall(function() return UIS:GetMouseLocation().X end)
-            if not ok then return end
-            local rel = math.clamp((m - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-            local v = minV + rel * (maxV - minV)
-            v = math.floor(v / step + 0.5) * step
-            STATE[key] = math.clamp(v, minV, maxV)
-            refresh()
-        end)
-        local up
-        up = UIS.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                conn:Disconnect(); up:Disconnect(); save()
-            end
-        end)
-        table.insert(STATE.conns, conn); table.insert(STATE.conns, up)
-    end)
-end
-
--- AUTO page
-local pAuto = Pages.AUTO
-sectionLabel(pAuto, "TRAINING", 1)
-addToggle(pAuto, "Auto Train", "autoTrain", 2)
-addToggle(pAuto, "Auto 2x Claim", "auto2x", 3)
-sectionLabel(pAuto, "PROGRESSION", 4)
-addToggle(pAuto, "Unlock All (safe)", "unlockAll", 5, function(b) if b then unlockTick() end end)
-addToggle(pAuto, "Auto Claims", "autoClaims", 6)
-
--- COMBAT page
-local pCombat = Pages.COMBAT
-sectionLabel(pCombat, "COMBAT AUTOMATION", 1)
-addToggle(pCombat, "No Cooldown", "noCooldown", 2)
-addToggle(pCombat, "Auto Roll", "autoRoll", 3, function() STATE.done.rollFail = false end)
-addSlider(pCombat, "Roll Delay", "rollDelay", 0.1, 5, 0.1, 4)
-
--- SYS page
-local pSys = Pages.SYS
-sectionLabel(pSys, "SYSTEM", 1)
-do
-    local info = Instance.new("TextLabel")
-    info.Size = UDim2.new(1, 0, 0, 48)
-    info.BackgroundTransparency = 1
-    info.Font = Enum.Font.Gotham
-    info.TextSize = 10
-    info.TextWrapped = true
-    info.TextXAlignment = Enum.TextXAlignment.Left
-    info.TextColor3 = C.Ash
-    info.Text = "All actions replay the real client remotes.\nRobux / ProductId / PassId items are never touched."
-    info.LayoutOrder = 2
-    info.Parent = pSys
-end
-do
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, 0, 0, 30)
-    btn.BackgroundColor3 = C.Raised
-    btn.AutoButtonColor = false
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 10
-    btn.TextColor3 = C.Chalk
-    btn.Text = "RESET STATUS"
-    btn.LayoutOrder = 3
-    btn.Parent = pSys
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
-    btn.Activated:Connect(function()
-        STATE.status = "idle"
-        STATE.done.rollFail = false
-        STATE.Dirty = true
-    end)
-end
-
--- Draggable by header
+-- Drag by brand
 local dragging, dragStart, posStart = false, nil, nil
-title.InputBegan:Connect(function(input)
+brand.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true
         dragStart = UIS:GetMouseLocation()
         posStart = main.Position
     end
 end)
-title.InputEnded:Connect(function(input)
+brand.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         dragging = false
     end
@@ -783,26 +661,16 @@ table.insert(STATE.conns, RunService.RenderStepped:Connect(function()
         main.Position = posStart + UDim2.new(0, d.X, 0, d.Y)
     end
     statusLbl.Text = "STATUS: " .. string.upper(tostring(STATE.status))
-    local active = 0
-    for _, k in ipairs({ "autoTrain", "auto2x", "noCooldown", "unlockAll", "autoRoll", "autoClaims" }) do
-        if STATE[k] then active = active + 1 end
-    end
-    readout.Text = active .. " / 6 MODULES ACTIVE"
-    dot.BackgroundColor3 = active > 0 and C.Green or C.Amber
+    sweep.Rotation = (sweep.Rotation + 2.4) % 360
 end))
 
-toggleBtn.Activated:Connect(function()
-    content.Visible = not content.Visible
-    toggleBtn.Text = content.Visible and "-" or "+"
-end)
+TweenService:Create(mainScale, T_UI, { Scale = 1 }):Play()
 
-TweenService:Create(mainScale, TWEEN_UI, { Scale = 1 }):Play()
-
-GENV.__YDX_UGC_CLEANUP = function()
+GENV.__YDX_DPF_CLEANUP = function()
     STATE.alive = false
     for _, c in ipairs(STATE.conns) do pcall(function() c:Disconnect() end) end
     table.clear(STATE.conns)
     pcall(function() sg:Destroy() end)
 end
 
-print("[yDxHook | UGC Suite] Loaded. autoTrain=" .. tostring(STATE.autoTrain) .. " auto2x=" .. tostring(STATE.auto2x))
+print("[yDxHook | DPF Suite] Loaded. autoTrain=" .. tostring(STATE.autoTrain) .. " auto2x=" .. tostring(STATE.auto2x))
