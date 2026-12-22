@@ -389,6 +389,7 @@ main.Name = "Main"
 main.Size = UDim2.fromOffset(460, 372)
 main.AnchorPoint = Vector2.new(0, 0.5)
 main.Position = UDim2.new(0, 22, 0.5, 0)
+local MAIN_H = 372
 main.BackgroundColor3 = K.Void
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
@@ -404,6 +405,9 @@ head.Size = UDim2.new(1, 0, 0, 62)
 head.BackgroundColor3 = K.Hull
 head.BorderSizePixel = 0
 head.Parent = main
+-- Round only the top corners: bottom are squared off by the body below.
+local headTop = Instance.new("UICorner", head)
+headTop.CornerRadius = UDim.new(0, 12)
 
 local accent = Instance.new("Frame")
 accent.Size = UDim2.fromOffset(3, 32)
@@ -445,6 +449,14 @@ hrule.BorderSizePixel = 0
 hrule.Parent = head
 
 -- ===== BODY =====
+-- Patch that squares off the header's bottom corners (cover its UICorner).
+local headFoot = Instance.new("Frame")
+headFoot.Size = UDim2.new(1, 0, 0, 12)
+headFoot.Position = UDim2.fromOffset(0, 50)
+headFoot.BackgroundColor3 = K.Hull
+headFoot.BorderSizePixel = 0
+headFoot.Parent = main
+
 local body = Instance.new("Frame")
 body.Size = UDim2.new(1, 0, 1, -62)
 body.Position = UDim2.fromOffset(0, 62)
@@ -736,8 +748,22 @@ plusBtn.Activated:Connect(function()
 end)
 
 minBtn.Activated:Connect(function()
-    body.Visible = not body.Visible
-    minBtn.Text = body.Visible and "-" or "+"
+    local minimized = not body.Visible
+    if minimized then
+        -- restore
+        body.Visible = true
+        headFoot.Visible = true
+        main.Size = UDim2.fromOffset(460, MAIN_H)
+        main.Position = UDim2.new(0, 22, 0.5, 0)
+        minBtn.Text = "-"
+    else
+        -- minimize: collapse to the 62px header, keep the top edge anchored
+        body.Visible = false
+        headFoot.Visible = false
+        main.Size = UDim2.fromOffset(460, 62)
+        main.Position = UDim2.new(0, 22, 0.5, -(MAIN_H - 62) / 2)
+        minBtn.Text = "+"
+    end
 end)
 
 refreshDetail()
