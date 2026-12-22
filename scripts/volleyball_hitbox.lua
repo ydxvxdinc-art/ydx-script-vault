@@ -2850,7 +2850,7 @@ BallVisSection:AddToggle({
 })
 
 BallVisSection:AddToggle({
-    text = "Custom Name Everywhere (chat/banners/replays)",
+    text = "Custom Name Everywhere",
     flag = "vbl_custom_name_everywhere",
     state = Config.CustomNameEverywhere,
     callback = function(bool)
