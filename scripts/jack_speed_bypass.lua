@@ -54,6 +54,35 @@ local function isAntichetArg(a)
     return type(a) == "string" and a:lower():find("anticheat") ~= nil
 end
 
+-- Layer 2: intercept PivotTo on the character. The event filter handles the
+-- known ("Teleport", cf, "anticheat", true) shape; this catches any other path
+-- that repositions us while a speed-driven anticheat response is pending.
+STATE.pivotGuardUntil = 0
+local ncHooked = false
+local function installPivotGuard()
+    if ncHooked or type(getrawmetatable) ~= "function" or type(hookmetamethod) ~= "function" then return end
+    local mt = getrawmetatable(game)
+    if not mt then return end
+    local old = mt.__namecall
+    local ok = pcall(function()
+        setreadonly(mt, false)
+        mt.__namecall = function(self, ...)
+            local method = type(getnamecallmethod) == "function" and getnamecallmethod(self) or nil
+            if STATE.pivotGuardUntil > os.clock() and (method == "PivotTo" or method == "SetPrimaryPartCFrame") then
+                local ch = LP.Character
+                if self == ch or (ch and self == ch:FindFirstChild("HumanoidRootPart")) then
+                    STATE.blocked = STATE.blocked + 1
+                    STATE.Dirty = true
+                    return
+                end
+            end
+            return old(self, ...)
+        end
+        setreadonly(mt, true)
+    end)
+    if ok then ncHooked = true end
+end
+
 local hooked = false
 local function installFilter()
     if hooked or type(getconnections) ~= "function" then return end
@@ -81,6 +110,9 @@ local function installFilter()
             -- so the tag is the 3rd argument, not the 4th.
             if isAntichetArg(c) or isAntichetArg(d) or isAntichetArg(e) then
                 STATE.blocked = STATE.blocked + 1
+                -- Arm the PivotTo guard briefly: snapTo() also calls PivotTo
+                -- through the original handler in some builds.
+                STATE.pivotGuardUntil = os.clock() + 0.6
                 STATE.Dirty = true
                 return
             end
@@ -185,7 +217,7 @@ paintToggle()
 
 toggle.Activated:Connect(function()
     CFG.Enabled = not CFG.Enabled
-    if CFG.Enabled then installFilter() end
+    if CFG.Enabled then installFilter(); installPivotGuard() end
     paintToggle()
     save()
 end)
@@ -253,5 +285,8 @@ GENV.__YDX_SPD_CLEANUP = function()
     pcall(function() sg:Destroy() end)
 end
 
-if CFG.Enabled then installFilter() end
-print("[yDx | JackSpeed] loaded. anticheat teleport filter installed on first enable.")
+-- Install both layers on load regardless of toggle state so the next anticheat
+-- teleport is already filtered the moment speed is switched on.
+installFilter()
+installPivotGuard()
+print("[yDx | JackSpeed] loaded. anticheat teleport filter + PivotTo guard armed.")
