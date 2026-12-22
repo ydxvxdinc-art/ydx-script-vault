@@ -356,7 +356,7 @@ rootList.Padding = UDim.new(0, 0)
 
 -- ---------------- Header ----------------
 local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 56)
+header.Size = UDim2.new(1, 0, 0, 68)
 header.BackgroundTransparency = 1
 header.BorderSizePixel = 0
 header.LayoutOrder = 1
@@ -415,7 +415,7 @@ headerRule.Parent = header
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Name = "Status"
 statusLbl.Size = UDim2.new(1, -28, 0, 14)
-statusLbl.Position = UDim2.fromOffset(14, 43)
+statusLbl.Position = UDim2.fromOffset(14, 44)
 statusLbl.BackgroundTransparency = 1
 statusLbl.Font = Enum.Font.Gotham
 statusLbl.TextSize = 10
