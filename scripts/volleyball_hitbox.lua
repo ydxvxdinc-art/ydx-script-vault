@@ -2855,8 +2855,8 @@ BallVisSection:AddToggle({
     state = Config.CustomNameEverywhere,
     callback = function(bool)
         Config.CustomNameEverywhere = bool
-        if not bool then restoreGuiTexts() end
-        if bool then task.spawn(replaceNameInGuiTexts) end
+        if not bool and type(restoreGuiTexts) == "function" then restoreGuiTexts() end
+        if bool and type(replaceNameInGuiTexts) == "function" then task.spawn(replaceNameInGuiTexts) end
         if not isInitializingUI then saveHitboxConfig() end
     end
 })
