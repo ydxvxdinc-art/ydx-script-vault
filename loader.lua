@@ -27,6 +27,7 @@ local SCRIPTS_BY_ID = {
     ["country-highlight"]        = "scripts/country_highlight.lua",
     ["bladeball-unlock"]         = "scripts/bladeball_unlock_all.lua",
     ["flick-shot"]               = "scripts/flick_shot.lua",
+    ["jack-speed"]        = "scripts/jack_speed_bypass.lua",
     ["dpf-suite"]          = "scripts/vbl_suite.lua",
     ["volleyball-hitbox"]        = "scripts/volleyball_hitbox.lua",
     ["volleyball-skip-spin"]     = "scripts/volleyball_skip_spin.lua",
@@ -782,4 +783,5 @@ if not fn then
 end
 
 return fn()
+
 

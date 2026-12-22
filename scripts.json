@@ -754,5 +754,24 @@
                          "Unlock all upgrades/shop/weapons/rebirth",
                          "Auto roll + claims"
                      ]
+    },
+    {
+        "id":  "jack-speed",
+        "title":  "Jack - Speed Bypass (no anticheat rollback)",
+        "game":  "Jack (85583247889077)",
+        "placeIds":  [
+                         85583247889077
+                     ],
+        "category":  "BYPASS",
+        "file":  "scripts/jack_speed_bypass.lua",
+        "badge":  "SPEED",
+        "accent":  "#ffb03a",
+        "updated":  "2026-12-22",
+        "description":  "Filters server anticheat Teleport events and holds WalkSpeed above cap.",
+        "features":  [
+                         "Anticheat teleport filter",
+                         "WalkSpeed hold",
+                         "Adjustable via GUI"
+                     ]
     }
 ]
