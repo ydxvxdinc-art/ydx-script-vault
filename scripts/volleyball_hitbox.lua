@@ -4155,7 +4155,7 @@ task.spawn(function()
     end)
     replaceNameInGuiTexts()
     while _G.__YDX_VBL_HitboxToken == scriptRunToken do
-        task.wait(0.25)
+        task.wait(2.0)
         if _G.__YDX_VBL_HitboxToken == scriptRunToken and Config.CustomNameEverywhere then
             replaceNameInGuiTexts()
         end
@@ -4900,12 +4900,12 @@ table.insert(Connections, Players.PlayerAdded:Connect(function(p)
     end)
 end))
 
--- Keep custom name/visual applied instantly (no nick flicker) without heavy scans.
+-- Keep custom name/visual applied (light self-heal, no heavy per-frame scan).
 task.spawn(function()
     while _G.__YDX_VBL_HitboxToken == scriptRunToken do
-        task.wait(0.35)
+        task.wait(1.0)
         if _G.__YDX_VBL_HitboxToken ~= scriptRunToken then break end
-        if Config.CustomNameEnabled or Config.CustomLevelEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled or Config.CustomNameEverywhere then
+        if Config.CustomNameEnabled or Config.CustomLevelEnabled or Config.CustomStreakEnabled or Config.CustomRankEnabled then
             pcall(applyVisualProfileSpoof, false)
         end
     end
