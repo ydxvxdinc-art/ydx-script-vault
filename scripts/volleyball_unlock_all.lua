@@ -4995,52 +4995,147 @@ end)()
     end
     if not parentGui then return end
 
+    local TweenService = game:GetService("TweenService")
+    local UI_C = {
+        Ink   = Color3.fromRGB(10, 14, 24),
+        Panel = Color3.fromRGB(18, 25, 40),
+        Line  = Color3.fromRGB(52, 68, 96),
+        Chalk = Color3.fromRGB(238, 244, 255),
+        Mute  = Color3.fromRGB(158, 176, 204),
+        Amber = Color3.fromRGB(245, 176, 58),
+        Cyan  = Color3.fromRGB(79, 227, 255),
+    }
+    local T_IN  = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local T_OUT = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
     local function showUpdateToast(remoteVersion)
         local old = parentGui:FindFirstChild("YDX_UpdateToast")
         if old then pcall(function() old:Destroy() end) end
+
         local sg = Instance.new("ScreenGui")
         sg.Name = "YDX_UpdateToast"
         sg.IgnoreGuiInset = true
         sg.ResetOnSpawn = false
         sg.DisplayOrder = 9999999
+        sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
         sg.Parent = parentGui
+
         local card = Instance.new("Frame")
-        card.Size = UDim2.new(0, 360, 0, 56)
-        card.Position = UDim2.new(0.5, 0, 0, 8)
+        card.Size = UDim2.fromOffset(384, 84)
         card.AnchorPoint = Vector2.new(0.5, 0)
-        card.BackgroundColor3 = Color3.fromRGB(10, 14, 24)
+        card.Position = UDim2.new(0.5, 0, 0, 10)
+        card.BackgroundColor3 = UI_C.Ink
         card.BorderSizePixel = 0
+        card.ClipsDescendants = true
         card.Parent = sg
-        local accent = Instance.new("Frame")
-        accent.Size = UDim2.new(0, 4, 1, 0)
-        accent.BackgroundColor3 = Color3.fromRGB(234, 179, 8)
-        accent.Parent = card
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 8)
-        corner.Parent = card
+        local corner = Instance.new("UICorner", card)
+        corner.CornerRadius = UDim.new(0, 12)
+        local stroke = Instance.new("UIStroke", card)
+        stroke.Color = UI_C.Line
+        stroke.Thickness = 1
+        local scale = Instance.new("UIScale", card)
+        scale.Scale = 0.94
+
+        local pad = Instance.new("UIPadding", card)
+        pad.PaddingLeft = UDim.new(0, 14)
+        pad.PaddingRight = UDim.new(0, 12)
+        pad.PaddingTop = UDim.new(0, 12)
+        pad.PaddingBottom = UDim.new(0, 14)
+
+        -- Top row: signal dot + headline + dismiss
+        local top = Instance.new("Frame")
+        top.Size = UDim2.new(1, 0, 0, 22)
+        top.BackgroundTransparency = 1
+        top.Parent = card
+
+        local dot = Instance.new("Frame")
+        dot.Size = UDim2.fromOffset(8, 8)
+        dot.Position = UDim2.fromOffset(0, 7)
+        dot.BackgroundColor3 = UI_C.Amber
+        dot.BorderSizePixel = 0
+        dot.Parent = top
+        local dc = Instance.new("UICorner", dot)
+        dc.CornerRadius = UDim.new(1, 0)
+
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -18, 0, 22)
-        title.Position = UDim2.new(0, 14, 0, 8)
+        title.Size = UDim2.new(1, -34, 1, 0)
+        title.Position = UDim2.fromOffset(16, 0)
         title.BackgroundTransparency = 1
-        title.Text = "ATUALIZACAO DISPONIVEL"
-        title.TextColor3 = Color3.fromRGB(234, 179, 8)
-        title.Font = Enum.Font.GothamBold
-        title.TextSize = 15
+        title.Font = Enum.Font.Oswald
+        title.TextSize = 17
         title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Parent = card
+        title.TextColor3 = UI_C.Amber
+        title.Text = "ATUALIZACAO DISPONIVEL"
+        title.Parent = top
+
+        local close = Instance.new("TextButton")
+        close.Size = UDim2.fromOffset(20, 20)
+        close.Position = UDim2.new(1, -20, 0, 1)
+        close.BackgroundColor3 = UI_C.Panel
+        close.AutoButtonColor = false
+        close.Font = Enum.Font.GothamBold
+        close.TextSize = 13
+        close.TextColor3 = UI_C.Mute
+        close.Text = "x"
+        close.Parent = top
+        local cc = Instance.new("UICorner", close)
+        cc.CornerRadius = UDim.new(0, 5)
+        local cs = Instance.new("UIStroke", close)
+        cs.Color = UI_C.Line
+        cs.Thickness = 1
+
         local sub = Instance.new("TextLabel")
-        sub.Size = UDim2.new(1, -18, 0, 18)
-        sub.Position = UDim2.new(0, 14, 0, 30)
+        sub.Size = UDim2.new(1, -98, 0, 18)
+        sub.Position = UDim2.fromOffset(0, 28)
         sub.BackgroundTransparency = 1
-        sub.Text = "v" .. tostring(remoteVersion) .. "  |  execute de novo para atualizar"
-        sub.TextColor3 = Color3.fromRGB(200, 215, 240)
         sub.Font = Enum.Font.Gotham
-        sub.TextSize = 12
+        sub.TextSize = 11
         sub.TextXAlignment = Enum.TextXAlignment.Left
+        sub.TextTruncate = Enum.TextTruncate.AtEnd
+        sub.TextColor3 = UI_C.Mute
+        sub.Text = "Execute de novo para aplicar a atualizacao"
         sub.Parent = card
-        task.delay(12, function()
-            pcall(function() sg:Destroy() end)
-        end)
+
+        local badge = Instance.new("TextLabel")
+        badge.Size = UDim2.fromOffset(84, 22)
+        badge.Position = UDim2.new(1, -84, 0, 27)
+        badge.BackgroundColor3 = UI_C.Panel
+        badge.Font = Enum.Font.Oswald
+        badge.TextSize = 13
+        badge.TextColor3 = UI_C.Cyan
+        badge.Text = "v" .. tostring(remoteVersion)
+        badge.Parent = card
+        local bc = Instance.new("UICorner", badge)
+        bc.CornerRadius = UDim.new(0, 5)
+        local bs = Instance.new("UIStroke", badge)
+        bs.Color = UI_C.Line
+        bs.Thickness = 1
+
+        -- Countdown bar along the bottom edge, clipped by the card's corner
+        local track = Instance.new("Frame")
+        track.Size = UDim2.new(1, 0, 0, 3)
+        track.Position = UDim2.new(0, 0, 1, -3)
+        track.BackgroundColor3 = UI_C.Panel
+        track.BorderSizePixel = 0
+        track.Parent = card
+        local fill = Instance.new("Frame")
+        fill.Size = UDim2.new(1, 0, 1, 0)
+        fill.BackgroundColor3 = UI_C.Amber
+        fill.BorderSizePixel = 0
+        fill.Parent = track
+
+        local closed = false
+        local function dismiss()
+            if closed then return end
+            closed = true
+            TweenService:Create(card, T_OUT, { Size = UDim2.fromOffset(384, 0) }):Play()
+            task.delay(0.2, function() pcall(function() sg:Destroy() end) end)
+        end
+        close.Activated:Connect(dismiss)
+
+        TweenService:Create(scale, T_IN, { Scale = 1 }):Play()
+        TweenService:Create(fill, TweenInfo.new(12, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 1, 0) }):Play()
+        task.delay(12, dismiss)
     end
 
     local function check()
