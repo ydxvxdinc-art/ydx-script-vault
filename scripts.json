@@ -773,5 +773,24 @@
                          "WalkSpeed hold",
                          "Adjustable via GUI"
                      ]
+    },
+    {
+        "id":  "gold-to-legend-unlock",
+        "title":  "GoldToLegend - Client-Side Inventory Unlock All (Anti-Cheat Safe)",
+        "game":  "GoldToLegend (99001115434148)",
+        "placeIds":  [
+                         99001115434148
+                     ],
+        "category":  "UNLOCK ALL",
+        "file":  "scripts/gold_to_legend_unlock_all.lua",
+        "badge":  "CLIENT ONLY",
+        "accent":  "#f5b03a",
+        "updated":  "2026-12-23",
+        "description":  "Feeds local SyncShopInventory handlers with full GunData/EffectsData catalog; zero purchase/equip remotes fired.",
+        "features":  [
+                         "84 items unlocked locally",
+                         "Zero remote calls",
+                         "Auto reapply"
+                     ]
     }
 ]
