@@ -681,6 +681,9 @@ local CLOTH = {
     lastPoll = 0,
     uiHooked = {},
     toneHooked = {},
+    newList = nil,
+    newToneFrame = nil,
+    lastUiHook = 0,
     respHooked = false,
     faceTexCache = {},
     brickCache = {},
@@ -1226,14 +1229,18 @@ local function hookClothesResponse()
     end))
 end
 
-local function onClothItemClicked(frame)
+-- Shared pick handler for both clothes UIs (legacy CustomizarBoneco2 and the
+-- active Fluxo_Gui.Center.Custom_Outfit "CustomOutfitClient" screen).
+local function pickClothItem(cat, id)
     if not (STATE.alive and CFG.Enabled and CFG.UnlockClothes) then return end
     local mods = getClothMods()
-    if not mods then return end
-    local id = string.gsub(frame.Name, "^0_", "")
-    local cat = CLOTH.idToCat[id]
-    if not cat then return end
-    local opt = mods.Catalogo.PodeFicarVazio(cat)
+    if not cat or not id then return end
+    local opt
+    if mods and mods.Catalogo then
+        opt = mods.Catalogo.PodeFicarVazio(cat)
+    else
+        opt = not CLOTH.required[cat]
+    end
     local cur = CFG.Visual[cat]
     if cur == id and not opt then return end
     local newV = copyVisual(CFG.Visual)
@@ -1256,6 +1263,26 @@ local function onClothItemClicked(frame)
     end)
 end
 
+local function applyTonePick(toneId)
+    if not (STATE.alive and CFG.Enabled and CFG.UnlockClothes) then return end
+    if type(toneId) ~= "string" or toneId == "" then return end
+    if CFG.SkinTone == toneId then return end
+    CFG.SkinTone = toneId
+    save()
+    applyOutfit(true)
+    STATE.status = "tom de pele " .. toneId
+    STATE.Dirty = true
+    task.defer(function()
+        emitClothesResponse(true, "tom_de_pele", { skinTone = toneId }, nil)
+    end)
+end
+
+local function onClothItemClicked(frame)
+    local id = string.gsub(frame.Name, "^0_", "")
+    local cat = CLOTH.idToCat[id]
+    if cat then pickClothItem(cat, id) end
+end
+
 local function hookItemFrame(frame)
     if not frame or CLOTH.uiHooked[frame] then return end
     local btn = frame:FindFirstChild("Button")
@@ -1270,18 +1297,65 @@ local function hookToneButton(child)
     if not (child and child:IsA("GuiButton")) or CLOTH.toneHooked[child] then return end
     CLOTH.toneHooked[child] = true
     track(child.Activated:Connect(function()
-        if not (STATE.alive and CFG.Enabled and CFG.UnlockClothes) then return end
         local toneId = CLOTH.tones[child.LayoutOrder]
-        if not toneId then return end
-        CFG.SkinTone = toneId
-        save()
-        applyOutfit(true)
-        STATE.status = "tom de pele " .. toneId
-        STATE.Dirty = true
-        task.defer(function()
-            emitClothesResponse(true, "tom_de_pele", { skinTone = toneId }, nil)
-        end)
+        if toneId then pcall(applyTonePick, toneId) end
     end))
+end
+
+-- Fluxo_Gui.Center.Custom_Outfit (CustomOutfitClient): cards are GuiButtons
+-- parented to Canvas.Selection.ListItems with Name = item id and attribute
+-- CustomOutfitItem=true; tone buttons are named escuro/medio/moreno/claro under
+-- Canvas.Skintone.ScrollingFrame. Its own card handler drops unowned clicks
+-- (server rejects) so the local pick hook must live here too.
+local function hookNewCard(btn)
+    if not (btn and btn:IsA("GuiButton")) or CLOTH.uiHooked[btn] then return end
+    local id = btn.Name
+    local cat = CLOTH.idToCat[id]
+    if not cat then return end
+    CLOTH.uiHooked[btn] = true
+    track(btn.Activated:Connect(function()
+        pcall(pickClothItem, cat, id)
+    end))
+end
+
+local function hookNewToneButton(child)
+    if not (child and child:IsA("GuiButton")) or CLOTH.toneHooked[child] then return end
+    local toneId = child.Name
+    local known = false
+    for _, t in ipairs(CLOTH.tones) do
+        if t == toneId then known = true; break end
+    end
+    if not known then return end
+    CLOTH.toneHooked[child] = true
+    track(child.Activated:Connect(function()
+        pcall(applyTonePick, toneId)
+    end))
+end
+
+local function hookCustomOutfitUI()
+    getClothMods()
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    local fg = pg and pg:FindFirstChild("Fluxo_Gui")
+    local canvas = fg and getPath(fg, "Center.Custom_Outfit.Canvas")
+    if not canvas then return end
+    local li = getPath(canvas, "Selection.ListItems")
+    if li and (CLOTH.newList ~= li or not li.Parent) then
+        CLOTH.newList = li
+        for _, c in ipairs(li:GetChildren()) do
+            if c:IsA("GuiButton") then hookNewCard(c) end
+        end
+        track(li.ChildAdded:Connect(function(c)
+            if c:IsA("GuiButton") then hookNewCard(c) end
+        end))
+    end
+    local tsf = getPath(canvas, "Skintone.ScrollingFrame")
+    if tsf and (CLOTH.newToneFrame ~= tsf or not tsf.Parent) then
+        CLOTH.newToneFrame = tsf
+        for _, c in ipairs(tsf:GetChildren()) do hookNewToneButton(c) end
+        track(tsf.ChildAdded:Connect(function(c)
+            task.defer(function() hookNewToneButton(c) end)
+        end))
+    end
 end
 
 local function hookCustomizeUI(gui)
@@ -1318,8 +1392,20 @@ local function watchCustomizeUI()
     if not pg then return end
     local gui = pg:FindFirstChild("CustomizarBoneco2")
     if gui then hookCustomizeUI(gui) end
+    hookCustomOutfitUI()
     track(pg.ChildAdded:Connect(function(c)
-        if c.Name == "CustomizarBoneco2" then hookCustomizeUI(c) end
+        if c.Name == "CustomizarBoneco2" then
+            hookCustomizeUI(c)
+        elseif c.Name == "Fluxo_Gui" then
+            task.defer(function()
+                for _ = 1, 6 do
+                    if not STATE.alive then return end
+                    hookCustomOutfitUI()
+                    if CLOTH.newList and CLOTH.newToneFrame then break end
+                    task.wait(0.25)
+                end
+            end)
+        end
     end))
 end
 
@@ -1632,6 +1718,13 @@ track(RunService.RenderStepped:Connect(function()
         and now - CLOTH.lastPoll >= 0.35 then
         CLOTH.lastPoll = now
         pcall(applyOutfit, false)
+    end
+    if CFG.Enabled and CFG.UnlockClothes
+        and (not (CLOTH.newList and CLOTH.newList.Parent)
+            or not (CLOTH.newToneFrame and CLOTH.newToneFrame.Parent))
+        and now - CLOTH.lastUiHook >= 0.5 then
+        CLOTH.lastUiHook = now
+        pcall(hookCustomOutfitUI)
     end
     if GUNFIX.attempts < 10 and (not GUNFIX.templatesDone or GUNFIX.count == 0)
         and now - GUNFIX.lastTry >= 0.8 then

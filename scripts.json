@@ -795,7 +795,7 @@
         "description": "Unlocks all 84 weapon skins + 545 clothes locally, persists the chosen outfit + skin tone in lobby/match/respawn, converts not_owned into real local equip, applies weapon visual + custom shot sound, and fixes pistol/revolver previews that rendered pointing down.",
         "features": [
             "84 weapon items unlocked locally",
-            "545 clothes unlocked in CustomizarBoneco2 (free catalog + full inventory feed)",
+            "545 clothes unlocked in BOTH clothing UIs (legacy CustomizarBoneco2 + Fluxo_Gui Custom_Outfit)",
             "Outfit + skin tone saved to ydx_fluxo_config.json and re-applied on spawn/respawn/map change",
             "Equip fix with weapon visual",
             "Custom shot sound synced from skin config",
