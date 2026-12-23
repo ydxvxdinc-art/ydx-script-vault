@@ -420,6 +420,137 @@ local function installEquipFix()
     end
 end
 
+-- ---- Kill effect fix ---------------------------------------------------------
+-- EffectsKill is a local StringValue; the server never sees it, so it never sets
+-- GhostKillEffect / CrystalKillEffect on the victim Humanoid and never spawns
+-- the other FXOld death particles. Hook own kills via ShowKillInfo/UpdateFeed
+-- and trigger the same visuals locally.
+local function getEffectFolder(effectId)
+    local fx = RS:FindFirstChild("FXOld")
+    if not fx then return nil end
+    local toolName = effectId
+    local edMod = getPath(RS, "ZexisShared.Catalogs.EffectsData")
+    if edMod then
+        local ok, ed = pcall(require, edMod)
+        local def = ok and type(ed) == "table" and ed.Efeitos and ed.Efeitos[effectId]
+        if type(def) == "table" and type(def.ToolName) == "string" then toolName = def.ToolName end
+    end
+    local folder = fx:FindFirstChild(toolName) or fx:FindFirstChild(effectId)
+    if not folder then
+        local lower = string.lower(toolName)
+        for _, c in ipairs(fx:GetChildren()) do
+            if string.lower(c.Name) == lower then folder = c; break end
+        end
+    end
+    return folder
+end
+
+local function findVictimCharacter(victimUserId, victimName)
+    local uid = tonumber(victimUserId)
+    if uid and uid > 0 then
+        local p = Players:GetPlayerByUserId(uid)
+        if p and p.Character then return p.Character end
+    end
+    if type(victimName) == "string" and victimName ~= "" then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Name == victimName or p.DisplayName == victimName then
+                if p.Character then return p.Character end
+            end
+        end
+        local direct = workspace:FindFirstChild(victimName)
+        if direct and direct:FindFirstChildOfClass("Humanoid") then return direct end
+        for _, d in ipairs(workspace:GetChildren()) do
+            if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and d.Name == victimName then
+                return d
+            end
+        end
+    end
+    return nil
+end
+
+local function emitKillEffect(char, effectId)
+    if not (char and char.Parent) then return "no-char" end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return "no-humanoid" end
+    if effectId == "Ghost" or effectId == "Crystal" then
+        local attr = effectId == "Ghost" and "GhostKillEffect" or "CrystalKillEffect"
+        hum:SetAttribute(attr, true)
+        return "attr:" .. attr
+    end
+    local folder = getEffectFolder(effectId)
+    if not folder then return "no-fx" end
+    local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Head")
+    local pos = root and root.Position or char:GetPivot().Position
+    local holder = Instance.new("Part")
+    holder.Name = "YDX_KillFX"
+    holder.Anchored = true
+    holder.CanCollide = false
+    holder.CanTouch = false
+    holder.CanQuery = false
+    holder.Transparency = 1
+    holder.Size = Vector3.new(0.1, 0.1, 0.1)
+    holder.Position = pos
+    holder.Parent = workspace
+    local n = 0
+    for _, em in ipairs(folder:GetChildren()) do
+        if em:IsA("ParticleEmitter") then
+            local clone = em:Clone()
+            clone.Enabled = true
+            clone.Parent = holder
+            clone:Emit(clone:GetAttribute("EmitCount") or 10)
+            n = n + 1
+        end
+    end
+    if n == 0 then
+        holder:Destroy()
+        return "no-emitters"
+    end
+    task.delay(4, function() if holder.Parent then holder:Destroy() end end)
+    return "emit:" .. tostring(n)
+end
+
+local function installKillEffectFix()
+    local recent = {}
+    local function debugLog(line)
+        if not GENV.__YDX_FLUXO_DEBUG then return end
+        pcall(function()
+            local old = (isfile and isfile("gtl_killfx_log.txt") and readfile("gtl_killfx_log.txt")) or ""
+            writefile("gtl_killfx_log.txt", string.sub(old .. "\n" .. line, -4000))
+        end)
+    end
+    local function handleKill(victimUserId, victimName, src, extra)
+        local effectId = LP:FindFirstChild("EffectsKill") and LP.EffectsKill.Value or ""
+        if effectId == "" or effectId == "Sem efeitos" then return end
+        local char = findVictimCharacter(victimUserId, victimName)
+        if not char then
+            debugLog(string.format("[%s] no-char name=%s uid=%s fx=%s", src, tostring(victimName), tostring(victimUserId), effectId))
+            return
+        end
+        local key = tostring(char) .. "|" .. tostring(victimName or "")
+        local now = os.clock()
+        if recent[key] and now - recent[key] < 1.5 then return end
+        recent[key] = now
+        local res = emitKillEffect(char, effectId)
+        debugLog(string.format("[%s] victim=%s uid=%s fx=%s res=%s dead=%s extra=%s", src, tostring(char.Name), tostring(victimUserId), effectId, tostring(res), tostring(char:FindFirstChildOfClass("Humanoid") and char:FindFirstChildOfClass("Humanoid"):GetAttribute("Dead")), tostring(extra)))
+    end
+    local showKill = RS:FindFirstChild("ShowKillInfo")
+    if showKill then
+        track(showKill.OnClientEvent:Connect(function(payload)
+            if type(payload) ~= "table" then return end
+            handleKill(payload.VictimUserId, payload.VictimName, "ShowKillInfo", payload.KillType)
+        end))
+    end
+    local feed = RS:FindFirstChild("UpdateFeed")
+    if feed then
+        track(feed.OnClientEvent:Connect(function(killer, victim, gunType, killType)
+            if type(killer) ~= "string" or type(victim) ~= "string" then return end
+            if killer == LP.Name or killer == LP.DisplayName then
+                handleKill(nil, victim, "UpdateFeed", killType)
+            end
+        end))
+    end
+end
+
 -- ---- Native GUI -----------------------------------------------------------
 local C = {
     Ink=Color3.fromRGB(10,14,22), Panel=Color3.fromRGB(18,25,38),
@@ -571,6 +702,7 @@ track(LP.CharacterAdded:Connect(function(ch)
 end))
 
 installEquipFix()
+installKillEffectFix()
 task.defer(applyOnce)
 task.defer(applySavedPreset)
-print("[yDx | Fluxo PVP] unlock + equip + visual/sound/tracer fix armed.")
+print("[yDx | Fluxo PVP] unlock + equip + visual/sound/tracer/killfx armed.")
