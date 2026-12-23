@@ -18,7 +18,7 @@
 
 ---
 
-### A. `boxing_modules_dump.txt` — `ReplicatedStorage.Boxing` Modules Index
+### A. `boxing_modules_dump.txt` ? `ReplicatedStorage.Boxing` Modules Index
 
 | Module Path | Line Range | Key Contents, Functions & Attributes |
 | :--- | :--- | :--- |
@@ -58,7 +58,7 @@
 
 ---
 
-### B. `boxing_emote_prop_audit.txt` & `boxing_decompiled.txt` — `PlayerScripts` Index
+### B. `boxing_emote_prop_audit.txt` & `boxing_decompiled.txt` ? `PlayerScripts` Index
 
 | Script Path | File & Line Range | Key Logic & Bug Root Causes |
 | :--- | :--- | :--- |
@@ -76,14 +76,14 @@
 
 ---
 
-## 2. Quick Summary Table (See Full Game Sections 9–28 Below)
+## 2. Quick Summary Table (See Full Game Sections 9?28 Below)
 
 | Game / Script | Main Dump / Scan Files | Detailed Section & Notes |
 | :--- | :--- | :--- |
 | **Volleyball Legends** (`volleyball_unlock_all.lua`, `volleyball_hitbox.lua`) | `decompiled_UPDVolleyballLegends.lua`, `vbl_*.txt`, `vl_*.lua`, `decomp_*.lua` | See **Section 10**. Unlocks Balls, Score FX, Titles, Emotes + 3D Props/Sounds, Player Cards, Chat Bubbles, Jerseys, Win Cutscenes + P2P sync & Hitbox/Lead Feet suite. |
 | `[ BACKROOMS ] Sidespin \| 8 Ball Pool & Sinuca` (`sidespin_unlock_all.lua`) | `sinuca_full_dump.txt`, `sinuca_guide_dump.txt`, `sinuca_bot_dump.txt` | See **Section 11**. Unlocks 46 Cues, 14 Tables, 10 3D Scenes, Insignias + P2P Sync + Full-Table Aim Guide Lines. |
 | **Chess Duels** (`chessduels_unlock_all.lua`, `chess.lua`) | `chess_duels_dump.txt`, `new_game_scan.txt` | See **Section 12**. Unlocks 63 cosmetics, VIP + Depth-5 Analysis, 25 Medals + Chess AI solver (`Chess.Engine`). |
-| **`[💰]` Huss Valley** (`hussvalley_unlock_all.lua`) | `hussvalley_dump.txt`, `hussvalley_carry_mods.txt`, `knife_game_scan.txt` | See **Section 13**. Unlocks Knives, Special Rigs (Chains/Hoverboard/IceSkates), Kill FX, Emotes + 1:1 P2P Sync. |
+| **`[?]` Huss Valley** (`hussvalley_unlock_all.lua`) | `hussvalley_dump.txt`, `hussvalley_carry_mods.txt`, `knife_game_scan.txt` | See **Section 13**. Unlocks Knives, Special Rigs (Chains/Hoverboard/IceSkates), Kill FX, Emotes + 1:1 P2P Sync. |
 | **Prime Dash** (`primedash_unlock_all.lua`) | `primedash_decompiled.txt`, `primedash_probe*.txt` | See **Section 14**. Unlocks 36+ Skins (including Studio/Test), 12 Colors, Punches, Trails, Emotes, 38 Medals, 25 Titles, 27 Banners + P2P Sync. |
 | `[KEIS]` Jogo de Macaco (`keis_monkey_infinite_stamina.lua`) | `monkey_stamina_dump.txt` | See **Section 27**. |
 | **Pixel Shift** (`pixel_shift_unlock_all.lua`) | `pixelshift_dump.txt` | See **Section 29**. |
@@ -96,20 +96,20 @@
 ### Main Dump Files
 - **Original Full Dump**: `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\capes_spin_game_dump.txt` (141,883 lines)
 - **Updated Inventory / Kill FX / Win FX / Skin Dump**: `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\towers_upd_dump.txt` (62,881 lines)
-- **Private Full Script (Unlock All + 7 Custom GIF Capes + Vape V4 — User Only, Unlisted on Site)**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\towers_unlock_all.lua` and `c:\Users\ydxvxd\.gemini\antigravity\scratch\towers_vape_private.lua` (mirrored to unlisted `script_vault/scripts/towers_vape_private.lua`)
-- **Public Website Script (Unlock All + 7 Custom GIF Capes + P2P Sync ONLY — No Vape V4)**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\towers_unlock_all.lua` (2,253 lines)
+- **Private Full Script (Unlock All + 7 Custom GIF Capes + Vape V4 ? User Only, Unlisted on Site)**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\towers_unlock_all.lua` and `c:\Users\ydxvxd\.gemini\antigravity\scratch\towers_vape_private.lua` (mirrored to unlisted `script_vault/scripts/towers_vape_private.lua`)
+- **Public Website Script (Unlock All + 7 Custom GIF Capes + P2P Sync ONLY ? No Vape V4)**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\towers_unlock_all.lua` (2,253 lines)
 - **Sub-places**:
-  - `[🍀] Towers of Fortune | ID: 108114331578868`
+  - `[?] Towers of Fortune | ID: 108114331578868`
 
 ### Module Map & Line Numbers in `towers_upd_dump.txt` (and `capes_spin_game_dump.txt`)
 
 | Module Path | `towers_upd_dump.txt` | `capes_spin_game_dump.txt` | Description & Key Functions |
 | :--- | :--- | :--- | :--- |
-| `ReplicatedStorage.MC.Config` | `2` | `74000–76000` | Master game config: `BLOCK = 3`, `TPS = 20`, `REACH = 3.5`, `BUILD_REACH = 4.5`, `DEATH_EFFECTS` (`103`), `Effects.kill` (14 kill effects at `254`), `Effects.win` (13 win effects at `255`), `ownsEffect(profile, kind, id)` (`281`), `SEASONS` (`716`), `capeVisible` (`781`), `PASSES` (`coins2x`, `fastspin`, `wool` at `818`), `Classes` (`1001`), `CapeRarity` (`1177`), `Capes` (`1207`), `CapeOrder` (37 capes at `1369`), `CapeChests` (`1370`), `LIMITEDS` (`galaxy`, `hacker`, `portal` at `1398`), `Items` (`1800–2283`). |
+| `ReplicatedStorage.MC.Config` | `2` | `74000?76000` | Master game config: `BLOCK = 3`, `TPS = 20`, `REACH = 3.5`, `BUILD_REACH = 4.5`, `DEATH_EFFECTS` (`103`), `Effects.kill` (14 kill effects at `254`), `Effects.win` (13 win effects at `255`), `ownsEffect(profile, kind, id)` (`281`), `SEASONS` (`716`), `capeVisible` (`781`), `PASSES` (`coins2x`, `fastspin`, `wool` at `818`), `Classes` (`1001`), `CapeRarity` (`1177`), `Capes` (`1207`), `CapeOrder` (37 capes at `1369`), `CapeChests` (`1370`), `LIMITEDS` (`galaxy`, `hacker`, `portal` at `1398`), `Items` (`1800?2283`). |
 | `ReplicatedStorage.MC.Physics` | `2640` | `76200` | `attackStrength(ticks, speed)` (`2755`), `knockback(motion, onGround, power, dx, dz)` (`2780`). |
 | `ReplicatedStorage.MC.Collision` | `4403` | `78000` | Voxel collision registry: `watch(folder)` (`4520`), `cellSolid(x, y, z)` (`4610`), `fluidAt(x, y, z)`. Watches `workspace.Map` and `workspace.MCLocal`. |
-| `ReplicatedStorage.MC.Heads` | `4756` | — | Hair styles (`Styles`, `Order`), `HairColors`, `EyeColors`, `headDefaults`, `headLook`, `setHead` for the `SKIN` tab. |
-| `ReplicatedStorage.MC.Hair3D` | `5129` | — | 3D procedural hair models (`ORDER`) for the `SKIN` tab. |
+| `ReplicatedStorage.MC.Heads` | `4756` | ? | Hair styles (`Styles`, `Order`), `HairColors`, `EyeColors`, `headDefaults`, `headLook`, `setHead` for the `SKIN` tab. |
+| `ReplicatedStorage.MC.Hair3D` | `5129` | ? | 3D procedural hair models (`ORDER`) for the `SKIN` tab. |
 | `PlayerScripts.PoFClient` | `15489` | `99307` | Main client controller. Handles `MCRemotes` (`State`, `Profile`, `Boards`, `Chat`, `Fx`, `Action`, `Shop`, `Sync`), `fighters()` (`15837`), `targetCharacter()` (`15860`), `selectSlot(slot)` (`15989`), `attack()` (`16039`), `attackTarget(model)` (`16070`). |
 | `PlayerScripts.PoFClient.Settings` | `17284` | `101102` | Client settings (`fov`, `sensitivity`, `musicVolume`, `sfx`, `victoryFx`, `binds`). |
 | `PlayerScripts.PoFClient.Camera` | `17411` | `101230` | Custom scriptable camera (`MCCamera` at `RenderPriority.Camera.Value + 1`): `yaw`, `pitch`, `headYaw`, `headPitch`, `faceYaw`, `faceTarget`, `eye`, `look()`, `uiOpen`, `cursorFree`. |
@@ -121,13 +121,13 @@
 | `PlayerScripts.PoFClient.Ui` | `27000` | `110805` | Pixel UI framework (`Ui.modal`, `Ui.screen`, `Ui.button`, `Ui.panel`). |
 | `PlayerScripts.PoFClient.Hud` | `29599` | `113133` | In-round hotbar, health hearts, `killFeed` (`30443`), `bigBlock` banners, notifications. |
 | `PlayerScripts.PoFClient.LobbyUi` | `32399` | `115933` | Lobby HUD & modals: `setProfile` (`34975`), `openRoll` (`35224`), `fastspin` Skip Spin check (`profile.passes.fastspin == true`), `_inv` shared table (`invoke`, `listeners`, `toastErr` at `37597`), `openInventory` (`37609`), `openCapes` (`37613`), `H.invoke` & `H.profileListeners` (`39988`). |
-| `PlayerScripts.PoFClient.Inventory` | `43068` | — | 9-slot hotbar + armor slot inventory modal (`Inventory.open()`). Uses `MCRemotes.Action:FireServer("swap", slotA, slotB)`, `MCRemotes.Action:FireServer("equipSlot", slot)`, and `MCRemotes.Action:FireServer("dropSlot", slot, true)` — all 3 work directly without opening the inventory GUI. |
+| `PlayerScripts.PoFClient.Inventory` | `43068` | ? | 9-slot hotbar + armor slot inventory modal (`Inventory.open()`). Uses `MCRemotes.Action:FireServer("swap", slotA, slotB)`, `MCRemotes.Action:FireServer("equipSlot", slot)`, and `MCRemotes.Action:FireServer("dropSlot", slot, true)` ? all 3 work directly without opening the inventory GUI. |
 | `PlayerScripts.PoFClient.Shop` | `46701` | `129988` | Full shop modal with 3D showcase (`buildShowcase` at `47984`), Game Passes section (`51737`), Capes carousel & chests (`52070`). |
 | `PlayerScripts.PoFClient.Victory` | `52775` | `136061` | Post-round movement Victory Effects (`leaps`, `tide`, `blade`, `sandy`, `drake`, `storm`, `rift`, `comet`, `frost`, `chrono`). Reads `LocalPlayer:GetAttribute("WinFxPick")` or `LobbyUi.profile.winFx` (`56668`). |
-| `PlayerScripts.PoFClient.DeathFx` | `57751` | — | All 14 Kill Effects (`DeathFx.play(id, pos, victimModel)` at `59195`): `redstone`, `confetti`, `xp`, `petals`, `firework`, `tombstone`, `tnt`, `anvil`, `soul`, `frozen`, `lucky`, `lightning`, `ender`, `beacon`. |
-| `PlayerScripts.PoFClient.WinFx` | `59398` | — | Arena-wide Win Effects (`WinFx.play(id, winnerModel, opts)` at `59849`): `nightshift`, `anvilrain`, `clones`. |
-| `PlayerScripts.PoFClient.InventoryUi` | `59866` | — | New 4-tab Inventory modal (`CAPAS`, `KILL FX`, `WIN FX`, `SKIN`). Captures `local invoke = LobbyUi._inv.invoke` at module load (`59887`) and calls `invoke("equipCape", id)`, `invoke("equipFx", { kind = "kill" \| "win", id = id })`, `invoke("buyFx", { kind = ..., id = ... })`, and `invoke("setLook", tbl)`. |
-| `PlayerScripts.PoFClient.Preview` | `61711` | — | Full-screen 3D arena preview for Kill FX and Win FX (`Preview.open(kind, id, name, onBuy)` at `62465`). |
+| `PlayerScripts.PoFClient.DeathFx` | `57751` | ? | All 14 Kill Effects (`DeathFx.play(id, pos, victimModel)` at `59195`): `redstone`, `confetti`, `xp`, `petals`, `firework`, `tombstone`, `tnt`, `anvil`, `soul`, `frozen`, `lucky`, `lightning`, `ender`, `beacon`. |
+| `PlayerScripts.PoFClient.WinFx` | `59398` | ? | Arena-wide Win Effects (`WinFx.play(id, winnerModel, opts)` at `59849`): `nightshift`, `anvilrain`, `clones`. |
+| `PlayerScripts.PoFClient.InventoryUi` | `59866` | ? | New 4-tab Inventory modal (`CAPAS`, `KILL FX`, `WIN FX`, `SKIN`). Captures `local invoke = LobbyUi._inv.invoke` at module load (`59887`) and calls `invoke("equipCape", id)`, `invoke("equipFx", { kind = "kill" \| "win", id = id })`, `invoke("buyFx", { kind = ..., id = ... })`, and `invoke("setLook", tbl)`. |
+| `PlayerScripts.PoFClient.Preview` | `61711` | ? | Full-screen 3D arena preview for Kill FX and Win FX (`Preview.open(kind, id, name, onBuy)` at `62465`). |
 
 ### Key Mechanics & Unlock Architecture
 1. **Skip Spin (`fastspin`, Pass ID `2088242692`) & Custom Wool (`wool`)**:
@@ -142,25 +142,25 @@
      5. `neon_cash` (*"Neon Cash"*, Limited, 15 frames @ 14 FPS)
      6. `nuclear_core` (*"Nuclear Core"*, Mythic, 14 frames @ 14 FPS)
      7. `phantom_grave` (*"Grave Phantom"*, Mythic, 24 frames @ 14 FPS)
-   - `Config.ownsEffect(profile, kind, id)` (`281–305`) checks `profile.fxOwned[kind .. ":" .. id]` (and `"death:" .. id` for `"kill"`), falling back to `profile.effects[id] == true` only for `move == true` win effects.
-   - Populating `profile.fxOwned["kill:" .. id] = true`, `profile.fxOwned["death:" .. id] = true`, `profile.fxOwned["win:" .. id] = true`, and `profile.effects[id] = true` for all 14 Kill FX and 13 Win FX — plus hooking `Config.ownsEffect` to return `true` — unlocks `14/14 OWNED` in `KILL FX` and `13/13 OWNED` in `WIN FX`.
+   - `Config.ownsEffect(profile, kind, id)` (`281?305`) checks `profile.fxOwned[kind .. ":" .. id]` (and `"death:" .. id` for `"kill"`), falling back to `profile.effects[id] == true` only for `move == true` win effects.
+   - Populating `profile.fxOwned["kill:" .. id] = true`, `profile.fxOwned["death:" .. id] = true`, `profile.fxOwned["win:" .. id] = true`, and `profile.effects[id] = true` for all 14 Kill FX and 13 Win FX ? plus hooking `Config.ownsEffect` to return `true` ? unlocks `14/14 OWNED` in `KILL FX` and `13/13 OWNED` in `WIN FX`.
    - Hooking `LobbyUi.invoke`, `LobbyUi.H.invoke`, `LobbyUi._inv.invoke`, AND patching `invoke` upvalues inside `InventoryUi`, `LobbyUi`, and `Shop` intercepts `"equipCape"`, `"equipFx"`, `"buyFx"`, `"setLook"`, `"buyPass"`, and `"pickWool"`, updating `profile.cape`, `profile.killFx`, `profile.winFx`, and `LocalPlayer:SetAttribute("WinFxPick", id)`, firing both `LobbyUi.H.profileListeners` and `LobbyUi._inv.listeners`, and saving persistently to `towers_saved_preset.json`.
-   - In-game playback:监听 `MCRemotes.Fx.OnClientEvent` for `"death"` + `"killfeed"` (when `killer == LocalPlayer.DisplayName`) triggers `DeathFx.play(selectedKillFx, pos, victimChar)` on every kill, and `"roundEnd"` (when `winner == LocalPlayer.DisplayName`) triggers `WinFx.play(selectedWinFx, LocalPlayer.Character)` for arena win effects (`nightshift`, `anvilrain`, `clones`) while `Victory` reads `LocalPlayer:GetAttribute("WinFxPick")` for the 10 movement win effects.
+   - In-game playback:?? `MCRemotes.Fx.OnClientEvent` for `"death"` + `"killfeed"` (when `killer == LocalPlayer.DisplayName`) triggers `DeathFx.play(selectedKillFx, pos, victimChar)` on every kill, and `"roundEnd"` (when `winner == LocalPlayer.DisplayName`) triggers `WinFx.play(selectedWinFx, LocalPlayer.Character)` for arena win effects (`nightshift`, `anvilrain`, `clones`) while `Victory` reads `LocalPlayer:GetAttribute("WinFxPick")` for the 10 movement win effects.
 3. **20Hz Native In-Game P2P Cape Replication (`MCRemotes.Sync` Buffer Steganography)**:
-   - Hooks `PoFClient.Sync.send` and `MCRemotes.Sync.OnClientEvent` (`21650–21735`) to encode `pitchMod = 50 + capeCode` (`51..95`, covering all 37 base capes + 7 custom GIF capes) into `pitchI % 100` and checksum `yawMod = (capeCode * 7 + 13) % 50` into `yawI % 50`, replicating equipped capes (including `"random"` rolled capes and custom GIF capes) between all script users in ~100ms.
+   - Hooks `PoFClient.Sync.send` and `MCRemotes.Sync.OnClientEvent` (`21650?21735`) to encode `pitchMod = 50 + capeCode` (`51..95`, covering all 37 base capes + 7 custom GIF capes) into `pitchI % 100` and checksum `yawMod = (capeCode * 7 + 13) % 50` into `yawI % 50`, replicating equipped capes (including `"random"` rolled capes and custom GIF capes) between all script users in ~100ms.
 4. **Official Vape V4 GUI (`AimAssist`, `AutoClicker`, `AutoMace`, `Backtrack`, `KillAura`, `Reach`, `Velocity`, `FakeLag`, `Fly AirWalk`, `NoFall`, `ESP`, `ThirdPerson`, `FastPlace`, `Scaffold`, `AutoOrganize`)**:
    - **Reach (Standalone Toggleable Module in `Combat -> Reach`)**: Overrides `Config.REACH` (`3.5` default -> `3.0m` to `8.0m` custom slider) for native manual Left-Clicks (`PoFClient.targetCharacter()`) and `AutoClicker`, with an optional **`Piercing (Through Walls)`** toggle that skips the `workspace.Map` wall raycast clamp so manual clicks and `AutoClicker` hit through solid blocks.
-   - **KillAura (Custom `Reach` `3.0m–8.0m` + `Piercing (Through Walls)`)**: Automatically attacks enemies within custom `Reach` (`3.0m` to `8.0m`) with 20Hz silent rotation, 1.9+ cooldown or Spam CPS timing, and a **`Piercing (Through Walls)`** toggle (enabled by default; when enabled, attacks directly through walls/blocks via `MCRemotes.Action:FireServer("attack", target.model, target.aimUnit, sprintHit)`; when disabled, checks line-of-sight against `workspace.Map`).
+   - **KillAura (Custom `Reach` `3.0m?8.0m` + `Piercing (Through Walls)`)**: Automatically attacks enemies within custom `Reach` (`3.0m` to `8.0m`) with 20Hz silent rotation, 1.9+ cooldown or Spam CPS timing, and a **`Piercing (Through Walls)`** toggle (enabled by default; when enabled, attacks directly through walls/blocks via `MCRemotes.Action:FireServer("attack", target.model, target.aimUnit, sprintHit)`; when disabled, checks line-of-sight against `workspace.Map`).
    - **AimAssist**: Smoothly interpolates `Camera.yaw` and `Camera.pitch` toward the nearest valid enemy fighter (`Players` + `workspace.Bots`), with `Require Sword/Mace` enabled by default (`isHoldingSwordOrMace()`) so it never pulls the camera while bridging with blocks.
-   - **AutoClicker (Left)**: Holds Left-Click (`MouseButton1`) to automatically swing/attack at 1.9+ full weapon charge (`(20 / speed * 0.92 - 0.5) / 20` seconds) or custom `Spam CPS` (`4–25 CPS`), while preserving normal block mining (`Blocks.startDig()`) when looking at a breakable block.
+   - **AutoClicker (Left)**: Holds Left-Click (`MouseButton1`) to automatically swing/attack at 1.9+ full weapon charge (`(20 / speed * 0.92 - 0.5) / 20` seconds) or custom `Spam CPS` (`4?25 CPS`), while preserving normal block mining (`Blocks.startDig()`) when looking at a breakable block.
    - **AutoMace (Zero-Desync Server-Authoritative Launch & Slam + Multi-Run Safe)**: Keybind-triggered launch + slam module (`Combat -> AutoMace`).
-     1. **Why blocking `TeleportN` (`fn()`) or losing `TeleportN`/`MotionRemote` across re-executions caused desync & broken launches**: On script re-execution, `_YDX_TOF_CLEANUP()` disconnected the previous run's `TeleportN` and `MotionRemote.OnClientEvent` wrapper connections after `c:Disable()` had already disabled the game's original connections, and `if not env._YDX_TOF_HOOKED_MOTION_FN` skipped reconnecting `MotionRemote.OnClientEvent` on the 2nd run — leaving `MCRemotes.Motion` with 0 active listeners (so knockback, fireballs, and Wind Charge impulses stopped working even when `Velocity` was disabled!).
+     1. **Why blocking `TeleportN` (`fn()`) or losing `TeleportN`/`MotionRemote` across re-executions caused desync & broken launches**: On script re-execution, `_YDX_TOF_CLEANUP()` disconnected the previous run's `TeleportN` and `MotionRemote.OnClientEvent` wrapper connections after `c:Disable()` had already disabled the game's original connections, and `if not env._YDX_TOF_HOOKED_MOTION_FN` skipped reconnecting `MotionRemote.OnClientEvent` on the 2nd run ? leaving `MCRemotes.Motion` with 0 active listeners (so knockback, fireballs, and Wind Charge impulses stopped working even when `Velocity` was disabled!).
      2. **Solution**: `MotionRemote.OnClientEvent` and `installAntiRollbackOnCharacter` (`TeleportN`) now unconditionally reconnect their wrapper on every script execution (with direct fallbacks via `MovementMod.state()` / `MovementMod.teleportLocal` even if the original connection was disabled in an earlier run), and `selectHotbarSlot(slot, true)` bypasses the `0.05s` debounce when `AutoMace` switches to `wind_charge` and back to `mace`. `triggerAutoMaceLaunch` fires the real `wind_charge` downward when in hotbar AND enables `climbPhase` / `pendingLaunch` up to `targetPeakY` (`startFeet.Y + hBlocks`), while `TeleportN` always resyncs `v120.pos` and preserves `Camera.yaw` / `Camera.pitch`.
    - **NoFall (Zero-Desync In-Envelope `dy = 0` Ground Pulses + Silent Auto-MLG Clutch with `water_bucket` / `cobweb` / `slime_block` / `wind_charge`)**:
      1. **Why spawning `YDX_AirWalkPlatform` during `NoFall` caused floating ("voando bugado")**: Fractional `1/16`-block platform heights in `workspace.MCLocal` span two integer voxel cells in `Collision.addPart`, so `math.abs((cy + 1) - platTopY) > 0.15` mistook the platform's lower voxel cell for real map ground (`0.375 > 0.15`), trapping the player on mid-air platforms. `updateAirWalkPlatform` now strictly only spawns when `VapeConfig.Fly.enabled == true` (and `not autoMaceState.activeDive`), and `isOnRealMapGround` / `findRealGroundTopYBelow` require `> 1.15` blocks separation from `platTopY`.
-     2. **Zero-Desync Fall Protection**: Never sends out-of-envelope `+36` stud spikes; instead sends in-envelope `dy = 0` (`onGround: false -> true` at identical `worldY`) pulses every `1.7` blocks of fall, cushions landing velocity (`vy >= -0.20`) within `1.65` blocks of real ground, and automatically executes `trySilentMlgClutch` when falling `>= 3.05` blocks within `2.25` blocks of the floor using `water_bucket`, `cobweb`, `slime_block`, or `wind_charge` (throwing a `wind_charge` downward `0.35–1.95` blocks before impact sets server `p86 = currentFeetY` and `p87 = 40` ticks of native 0-damage impulse grace).
-   - **ESP (`ESP Box`, `ESP Corner`, `ESP Nametags`, `ESP Items [9 Slots]`)**: Renders a 2D ESP overlay (`YDX_TOF_ESP_Overlay`) with full 2D boxes + health bars (`ESP Box`), 8-segment corner brackets (`ESP Corner`), high-visibility scalable nametags (`Nametag Scale` `0.8x–3.0x`, showing Name, HP, Absorption, and Distance `[Xm]` at any range across the map), and a 9-slot enemy hotbar strip (`ESP Items (9 Slots)` + armor square on the left). Fixes blank `Assets.sprite` icons in `gethui()` / `CoreGui` (where `Assets.sprite` only sets `ImageLabel.ImageContent = u2.gui()` and leaves `ImageLabel.Image == ""`) by explicitly assigning `img.Image = "rbxassetid://" .. tostring(Assets.IDS.gui)` plus direct fallback resolution (`Config.WOOL_ICONS`, `Config.Items[id].image`, `Shared.Assets.get`, `Assets.rect`), wool color swatches, and micro tier badges. Populates enemy hotbars via **5 multi-source signals**: (1) Starting Class Kit pre-population from `model:GetAttribute("Class")` / `player:GetAttribute("Class")` -> `Config.Classes[classId].kit`, (2) instant `GetAttributeChangedSignal` hooks on `Held`, `HeldWool`, `Using`, `Armor`, `Class` + `HeldItem` child inspection, (3) live `workspace.Drops` tracking paired with `MCRemotes.Fx` `"pickup"` (`Fx("pickup", dropWorldPos, characterModel)`), (4) `MCRemotes.Fx` `"projSpawn"` (`ownerModel` + `arrow`/`bobber`/`wind_charge`/`ender_pearl`/`fire_charge`/`snowball`/`egg`), and (5) `MCRemotes.Fx` `"ate"`, `"placed"`, and `"totem"` events.
-   - **ThirdPerson**: Unlocks Third Person camera view (`Render -> ThirdPerson`) inside rounds (`Camera.mode = 2` Back or `3` Front), patches the `u2.ThirdPersonDistance` upvalue inside `Camera.init` (`2–14` blocks), and supports `Ctrl+Scroll` / `Alt+Scroll` live zoom.
+     2. **Zero-Desync Fall Protection**: Never sends out-of-envelope `+36` stud spikes; instead sends in-envelope `dy = 0` (`onGround: false -> true` at identical `worldY`) pulses every `1.7` blocks of fall, cushions landing velocity (`vy >= -0.20`) within `1.65` blocks of real ground, and automatically executes `trySilentMlgClutch` when falling `>= 3.05` blocks within `2.25` blocks of the floor using `water_bucket`, `cobweb`, `slime_block`, or `wind_charge` (throwing a `wind_charge` downward `0.35?1.95` blocks before impact sets server `p86 = currentFeetY` and `p87 = 40` ticks of native 0-damage impulse grace).
+   - **ESP (`ESP Box`, `ESP Corner`, `ESP Nametags`, `ESP Items [9 Slots]`)**: Renders a 2D ESP overlay (`YDX_TOF_ESP_Overlay`) with full 2D boxes + health bars (`ESP Box`), 8-segment corner brackets (`ESP Corner`), high-visibility scalable nametags (`Nametag Scale` `0.8x?3.0x`, showing Name, HP, Absorption, and Distance `[Xm]` at any range across the map), and a 9-slot enemy hotbar strip (`ESP Items (9 Slots)` + armor square on the left). Fixes blank `Assets.sprite` icons in `gethui()` / `CoreGui` (where `Assets.sprite` only sets `ImageLabel.ImageContent = u2.gui()` and leaves `ImageLabel.Image == ""`) by explicitly assigning `img.Image = "rbxassetid://" .. tostring(Assets.IDS.gui)` plus direct fallback resolution (`Config.WOOL_ICONS`, `Config.Items[id].image`, `Shared.Assets.get`, `Assets.rect`), wool color swatches, and micro tier badges. Populates enemy hotbars via **5 multi-source signals**: (1) Starting Class Kit pre-population from `model:GetAttribute("Class")` / `player:GetAttribute("Class")` -> `Config.Classes[classId].kit`, (2) instant `GetAttributeChangedSignal` hooks on `Held`, `HeldWool`, `Using`, `Armor`, `Class` + `HeldItem` child inspection, (3) live `workspace.Drops` tracking paired with `MCRemotes.Fx` `"pickup"` (`Fx("pickup", dropWorldPos, characterModel)`), (4) `MCRemotes.Fx` `"projSpawn"` (`ownerModel` + `arrow`/`bobber`/`wind_charge`/`ender_pearl`/`fire_charge`/`snowball`/`egg`), and (5) `MCRemotes.Fx` `"ate"`, `"placed"`, and `"totem"` events.
+   - **ThirdPerson**: Unlocks Third Person camera view (`Render -> ThirdPerson`) inside rounds (`Camera.mode = 2` Back or `3` Front), patches the `u2.ThirdPersonDistance` upvalue inside `Camera.init` (`2?14` blocks), and supports `Ctrl+Scroll` / `Alt+Scroll` live zoom.
    - **FastPlace**: Removes the 0.20s right-click block/throwable delay (`PoFClient:16513`) by calling `Blocks.update(true)` + `Blocks.tryPlace()` (or firing `"use"` for throwables) at up to `60 CPS` while holding `MouseButton2`.
    - **Scaffold**: Automatically selects a solid block slot in `Hud.state.inv`, syncs `Blocks.setHeld(blockId, Hud.state.wool)`, and places blocks under `Movement.feet()` (including diagonal support neighbors, Keep-Y flat bridging, and jump towering) via `Blocks.placeCell(cell)`.
    - **AutoOrganize (`InvManager`)**: Runs silently in the background (`Inventory -> AutoOrganize`) without opening the inventory UI: automatically equips better chestplates (`diamond_chestplate` > `iron_chestplate` > `chain_chestplate`) via `MCRemotes.Action:FireServer("equipSlot", slot)`, drops worse duplicate swords/pickaxes/armor or custom trash items via `MCRemotes.Action:FireServer("dropSlot", slot, true)`, and swaps items into user-configured hotbar slots (`Sword Slot`, `Mace Slot`, `Apple / Heal Slot`, `Blocks Slot`, `Bow / Ranged Slot`, `Utility / Pearl Slot`, `Pickaxe Slot`) via `MCRemotes.Action:FireServer("swap", slotA, slotB)`.
@@ -216,7 +216,7 @@
 
 ---
 
-## 5. `[🎁STICKERS] Kontra` (`PlaceId: 87204735676240` | `GameId: 10764885410`)
+## 5. `[?STICKERS] Kontra` (`PlaceId: 87204735676240` | `GameId: 10764885410`)
 
 ### Main Dump Files
 - **Hierarchy Scan**: `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\current_shooter_scan.txt`
@@ -266,9 +266,9 @@
    - Note that `GameConfiguration` uses `.Get(category, key)`, and weapon accuracy methods are `weapon:GetInaccuracy(sim)` and `weapon:GetSpread()`.
 3. **Exact Lag-Compensated Hitbox Target & Jumping/Moving NoSpread Solver (`CustomRandomSeed = false`)**:
    - When the server receives `cmd.RenderTime` (`Entities.GetShotView()`), it rewinds the target using `Entities.GetStateAtTime(entity, renderTime)` and poses the character with `CharacterModel.Pose(model, bodyYaw, pos, yaw, pitch - rad(aimPunch), true, entity)`, where `Head` sits at `CFrame.new(0, 0.8, 0)` above `UpperTorso` (`Waist`). Using the target's live `Model.Head.CFrame.Position` (which is posed by `Entities.Step` at that exact `RenderTime`) and solving `eyePos = lerp(sim.TickStartEye, curEyePos, shotFraction)` gives the exact 3D vector the server traces against `SegmentRoundedBox` (`HX, HY, HZ + HeadRounding = 0.5`).
-   - `Bullet.SpreadSeed(pitchRad, yawRad, weapon.RandomSeed)` quantizes `math.deg(pitchRad)` and `math.deg(yawRad)` into `0.5°` buckets (`math.floor(deg * 2) * 0.5`).
+   - `Bullet.SpreadSeed(pitchRad, yawRad, weapon.RandomSeed)` quantizes `math.deg(pitchRad)` and `math.deg(yawRad)` into `0.5?` buckets (`math.floor(deg * 2) * 0.5`).
    - **Performance & Instant Shot Warning**: Calling `Bullet.SpreadSeed` (which runs an 80-round SHA-1 hash in Luau) inside a large nested grid (`37x37 = 1,369` iterations) or inside `CharacterInput.NoteFire` (which runs on the `MouseButton1` input thread!) causes severe input lag and causes `CharacterReconciliation` to re-run `ResimulateCommands` on server state packets!
-   - **O(1) Direct Fixed-Point Solver**: Instead of brute-forcing a 2D grid, start at `(baseYaw, basePitch)`, run 3 fixed-point iterations (`candPitch = basePitch + atan(sy)`, `candYaw = baseYaw - atan(sx)/cosP`), and check only the `3x3` (`9` buckets) neighborhood around the converged angle — **AND only solve on the exact tick where `weapon.Timer + dt >= weapon.FireDelay`** (never in `NoteFire` and never on cooldown ticks between shots). Furthermore, inside `ProxyCameraController.GetMapAngles()`, update `sim.Yaw, sim.Pitch` on the firing tick so `GunWeapon.Fire` -> `Bullet.new` on the client immediately traces the silent-aim headshot and triggers `DamagePrediction.Predict` (instant client headshot sound, blood, and ragdoll with 0ms ping delay!).
+   - **O(1) Direct Fixed-Point Solver**: Instead of brute-forcing a 2D grid, start at `(baseYaw, basePitch)`, run 3 fixed-point iterations (`candPitch = basePitch + atan(sy)`, `candYaw = baseYaw - atan(sx)/cosP`), and check only the `3x3` (`9` buckets) neighborhood around the converged angle ? **AND only solve on the exact tick where `weapon.Timer + dt >= weapon.FireDelay`** (never in `NoteFire` and never on cooldown ticks between shots). Furthermore, inside `ProxyCameraController.GetMapAngles()`, update `sim.Yaw, sim.Pitch` on the firing tick so `GunWeapon.Fire` -> `Bullet.new` on the client immediately traces the silent-aim headshot and triggers `DamagePrediction.Predict` (instant client headshot sound, blood, and ragdoll with 0ms ping delay!).
 4. **Wall (Chams) + ESP Box + ESP Corner + Wallbang (`FogCulled` & `Bullet.ProbeWalls` Handling)**:
    - In `Entities.Character` (`kontra_gameclient_dump.txt: 2150`), when an enemy is behind a wall and server PVS marks `entity.FogCulled == true`, `ApplyCull` moves `PrimaryPart:PivotTo(entity.CFrame + Vector3.new(0, -1000000, 0))` and `Render` skips `CharacterModel.Pose(model, ...)` (`v138 = not v136 and not v137`), while `entity.Position`, `entity.BodyYaw`, `entity.Yaw`, and `entity.Pitch` remain at the enemy's real world coordinates!
    - When `entity.Culled == true`, simply calling `entity.PrimaryPart:PivotTo(entity.CFrame)` is **not** enough for accurate wallbang headshots because `CharacterModel.Pose` was skipped (`v138 == false`), leaving `Waist`/`Neck` joints un-posed. Calling `CharacterModel.Pose(entity.Model, entity.BodyYaw or entity.Yaw or 0, entity.Position, entity.Yaw or 0, (entity.Pitch or 0) - math.rad(entity.AimPunchAngle or 0), true, entity)` and `entity.PrimaryPart:PivotTo(entity.CFrame)` poses the 3D `Head` and `UpperTorso` at the exact server lag-compensated coordinates even when `FogCulled`!
@@ -307,16 +307,16 @@
 | `PlayerScripts.PourController` | `5688` | Pouring water into Grandpa at `workspace.Map.GrandpaArea.PourZone` (`Remotes.PourHold:FireServer(true)`). |
 | `PlayerScripts.HoseController` | `6610` | Continuous fill/spray controller for `mode == "hold"` tools (`Hose`, `Vacuum`, `SuperSoaker`) via `Remotes.HoseState:FireServer(state, aimPt)`. |
 | `PlayerScripts.ToolWorldClient` | `8857` | Attaches 3D tool models (including `Canteen` and `Copper`/`Golden` packs) to every player's character based on `plr:GetAttribute("Tool")` and `plr:GetAttribute("TV_" .. tool)`. |
-| `PlayerScripts.StorageHud` | `9791` | Water storage bar UI. Displays `<Carried> / ∞` whenever `Capacity >= 100000` (`9821`). |
+| `PlayerScripts.StorageHud` | `9791` | Water storage bar UI. Displays `<Carried> / ?` whenever `Capacity >= 100000` (`9821`). |
 
 ### Key Mechanics & Bottomless Canteen / Infinite Water Unlock Architecture
 1. **Bottomless Canteen (99 Robux -> Free)**:
-   - Setting `LocalPlayer:SetAttribute("Bottomless", true)` and `LocalPlayer:SetAttribute("Capacity", 1000000)` (plus hooking `Upgrades.stat`) unlocks the `∞` capacity HUD, hides the Robux shop card, and updates `DL_CanteenDisplay` pedestals (`Workspace.Map.Shop.CanteenDisplay`).
+   - Setting `LocalPlayer:SetAttribute("Bottomless", true)` and `LocalPlayer:SetAttribute("Capacity", 1000000)` (plus hooking `Upgrades.stat`) unlocks the `?` capacity HUD, hides the Robux shop card, and updates `DL_CanteenDisplay` pedestals (`Workspace.Map.Shop.CanteenDisplay`).
    - Creating a `Canteen` `Tool` instance in `LocalPlayer.Backpack` (`ToolKey = "Canteen"`, `TextureId = "rbxassetid://119526565823471"`) and adding `"Canteen"` to `OwnedTools` lets the player equip the 3D `Canteen` in First Person (`Viewmodel_Canteen`) and Third Person (`ToolWorld_Canteen`).
 2. **True Server-Side Infinite Water Engine (Instant `Remotes.Scoop` + Camera-Locked Micro-Pour `Remotes.Pour`)**:
    - Even though `ScoopController` and `PourController` use slow hold events (`ScoopHold` and `PourHold`), the legacy `RemoteFunction` endpoints `Remotes.Scoop:InvokeServer(waterPt)` and `Remotes.Pour:InvokeServer()` are active on the server and execute **instantly in a single tick** (`Carried = full -> 0` in 1 call).
    - When the player holds `Canteen` (or any unlocked tool not yet owned on the server), the script proxies server equipment through the player's highest-capacity server-owned scoop tool (`Tub`/`Buckets`/`Glass`/`Spoon`) while keeping `LocalPlayer:GetAttribute("Tool")` locked to the chosen client tool.
-   - Whenever server `Carried` reaches `>= 70%` of the server tool's real capacity while scooping at the lake, `performSilentMicroPour()` locks `CurrentCamera.CFrame`, micro-pivots `HumanoidRootPart.CFrame` to `PourZone` for `0.11s`, invokes `Remotes.Pour:InvokeServer()` to dump 100% of the water into Grandpa for real server Coins (`CoinsCents`), and restores `HumanoidRootPart.CFrame` — giving true endless water capacity at the lake.
+   - Whenever server `Carried` reaches `>= 70%` of the server tool's real capacity while scooping at the lake, `performSilentMicroPour()` locks `CurrentCamera.CFrame`, micro-pivots `HumanoidRootPart.CFrame` to `PourZone` for `0.11s`, invokes `Remotes.Pour:InvokeServer()` to dump 100% of the water into Grandpa for real server Coins (`CoinsCents`), and restores `HumanoidRootPart.CFrame` ? giving true endless water capacity at the lake.
 
 ---
 
@@ -391,7 +391,7 @@
 
 ---
 
-## 9. `[❄️]` Basketball Duels (`PlaceId: 134954408729617` | `GameId: 10773229738`)
+## 9. `[??]` Basketball Duels (`PlaceId: 134954408729617` | `GameId: 10773229738`)
 
 ### Active Scripts & Config Files
 - **Full Script (Auto Green + Pro Bot + Unlock All + Rage Mode)**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\basketball_duels_unlock_auto_green.lua` (~2,830 lines; mirrored to `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\basketball_duels_unlock_auto_green.lua`).
@@ -402,7 +402,7 @@
 | Module / Controller Path | Key Functions, Signals & Attributes |
 | :--- | :--- |
 | `ReplicatedStorage.Iso.Profile` | `Profile.data`, `Profile.call(method, ...)` (`"hasInstantSpin"`, `"openAll"`, `"openPack"`, `"equipCosmetic"`), `Profile.changed:Fire(...)`. |
-| `ReplicatedStorage.Iso.Cosmetics` | `Cosmetics.BY_ID`, `Cosmetics.BY_KIND` (`ball`, `scorefx`, `anim` — 61 Balls, 44 ScoreFX, 18 Anim Packs), `Cosmetics.EQUIP_ATTR`, `Cosmetics.POOL_ATTR`, `Cosmetics.DEFAULT`, `Cosmetics.RANDOM`, `Cosmetics.PACKS`, `Cosmetics.resolve(plr, kind, round)`. |
+| `ReplicatedStorage.Iso.Cosmetics` | `Cosmetics.BY_ID`, `Cosmetics.BY_KIND` (`ball`, `scorefx`, `anim` ? 61 Balls, 44 ScoreFX, 18 Anim Packs), `Cosmetics.EQUIP_ATTR`, `Cosmetics.POOL_ATTR`, `Cosmetics.DEFAULT`, `Cosmetics.RANDOM`, `Cosmetics.PACKS`, `Cosmetics.resolve(plr, kind, round)`. |
 | `ReplicatedStorage.Packages.Core` (`C_Data`) | `Core.GetController("C_Data") -> C_Data:GetReplica().Data` (`cosmetics.owned`, `cosmetics.equipped`, `passes.openAll`, `passes.instantSpin`, `Gamepasses.OpenAll`, `Gamepasses.InstantSpin`). |
 | `ReplicatedStorage.Iso.Sim` & `Config` | `Sim.predictOwn(simState, own, inp, dt, ball)`, `Sim.holder(s)`, `Sim.manOf(s, me)`, `Sim.handPos(p)` (ball-hand coords for `stealOdds`), `Sim.greenWindow`, `Sim.freeRun`, `Config.HOOP`, `Config.play` (`contestFt = 8.6`, `range = 36`, `reach`, `oop`), `Court.isThree`, `Court.distHoop`. |
 | `ReplicatedStorage.Iso.FX` & `Input` | `FX.court(simState)`, `FX.meter(pState, simState, isLocal)`, `FX.flash(ev)`, `Input.poll()`, `Input.touchUp("Shoot")`. |
@@ -429,7 +429,7 @@
 ### Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
 - **Combined Game Dump**: `decompiled_UPDVolleyballLegends.lua` (376,967 lines, ~11.19 MB) & Studio place `place 73956553001240 UPD Volleyball Legends.rbxl`.
 - **Audits & Scans**: `vbl_infra_scan.txt` (~96 KB), `vbl_p2p_audit.txt` (~159 KB), `vbl_jersey_serve.txt` (~456 KB), `vbl_titles_mon.txt` (~129 KB), `vbl_nametag_jersey.txt` (~70 KB), `vbl_dump1..4.txt`, `vbl_wheel_debug.txt`.
-- **Extracted Modules**: `vl_*.lua` (`vl_LeaderboardController.lua`, `vl_ScoreboardController.lua`, `vl_TeamSelectionController.lua`, `vl_PartyController.lua`, `vl_UI_Game_*.lua`, `vl_UI_PlayerInspect*.lua`, etc.) and `decomp_*.lua` (`decomp_BALL_BallController.lua`, `decomp_GC_ReplicatedFirst_Controllers_GameController_*.lua`, `decomp_RF_ReplicatedFirst_Controllers_*.lua` — `StyleController`, `AbilityController`, `AnimationController`, `EmoteController`, `InventoryController`, `EffectController`, `PlayerCardController`, `ChatBubbleController`, etc.).
+- **Extracted Modules**: `vl_*.lua` (`vl_LeaderboardController.lua`, `vl_ScoreboardController.lua`, `vl_TeamSelectionController.lua`, `vl_PartyController.lua`, `vl_UI_Game_*.lua`, `vl_UI_PlayerInspect*.lua`, etc.) and `decomp_*.lua` (`decomp_BALL_BallController.lua`, `decomp_GC_ReplicatedFirst_Controllers_GameController_*.lua`, `decomp_RF_ReplicatedFirst_Controllers_*.lua` ? `StyleController`, `AbilityController`, `AnimationController`, `EmoteController`, `InventoryController`, `EffectController`, `PlayerCardController`, `ChatBubbleController`, etc.).
 - **Active Scripts**:
   - `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\volleyball_unlock_all.lua` (~5,100 lines) + `volleyball_saved_preset.json`.
   - `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\volleyball_hitbox.lua` (4,920 lines) + `ydx_vbl_hitbox_config.json`.
@@ -479,7 +479,7 @@
 ### Dump Files & Active Scripts
 - **Dumps in Potassium Workspace**: `chess_duels_dump.txt` (16,966 lines, `0.51 MB`), `new_game_scan.txt`.
 - **Unlock All Script**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\chessduels_unlock_all.lua` (1,258 lines) + `chessduels_preset.json`.
-- **Chess AI Engine Script**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\chess.lua` (1,524 lines — Alpha-Beta + PVS + Zobrist TT + Null Move + LMR + Quiescence + Puzzle solver via `ReplicatedStorage.Chess.Engine` and `ChessRemotes.Action`).
+- **Chess AI Engine Script**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\chess.lua` (1,524 lines ? Alpha-Beta + PVS + Zobrist TT + Null Move + LMR + Quiescence + Puzzle solver via `ReplicatedStorage.Chess.Engine` and `ChessRemotes.Action`).
 
 ### Module Map in `chess_duels_dump.txt`
 | Module Path | Line Number | Description |
@@ -495,7 +495,7 @@
 
 ---
 
-## 13. `[💰]` Huss Valley (`PlaceId: 107535308163741` | `GameId: 10764627709`)
+## 13. `[?]` Huss Valley (`PlaceId: 107535308163741` | `GameId: 10764627709`)
 
 ### Main Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
 - **Core Weapons/Emotes/UI Dump**: `hussvalley_dump.txt` (17,747 lines, `0.49 MB`)
@@ -551,11 +551,11 @@
 ## 16. Blade Ball (`PlaceId: 13772394625` | `GameId: 4777817887`)
 
 ### Main Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
-- `bladeball_dump1.txt` (11,524 lines) — `ReplicatedStorage` module tree (`RequireProxy`, `ServerInfo`).
-- `bladeball_dump2.txt` (33,583 lines) — `Replion` `'Data'` keys & inventory dump.
-- `bladeball_clientreplion.txt` (233 lines) — `ClientReplion` metatable/API (`_insert`, `_clear`, `BeforeDestroy`).
-- `bladeball_bac_inspect.txt` (17,879 lines) — `ReplicatedFirst` controllers, `BaseUIS`, `OnFrame`, character abilities.
-- `bladeball_bac_scripts2.txt` (358,435 lines, ~11.54 MB) — `AntiFlingController`, `SpinWheelClient`, `Shared.*`, `Observers.*`.
+- `bladeball_dump1.txt` (11,524 lines) ? `ReplicatedStorage` module tree (`RequireProxy`, `ServerInfo`).
+- `bladeball_dump2.txt` (33,583 lines) ? `Replion` `'Data'` keys & inventory dump.
+- `bladeball_clientreplion.txt` (233 lines) ? `ClientReplion` metatable/API (`_insert`, `_clear`, `BeforeDestroy`).
+- `bladeball_bac_inspect.txt` (17,879 lines) ? `ReplicatedFirst` controllers, `BaseUIS`, `OnFrame`, character abilities.
+- `bladeball_bac_scripts2.txt` (358,435 lines, ~11.54 MB) ? `AntiFlingController`, `SpinWheelClient`, `Shared.*`, `Observers.*`.
 - `bladeball_animate.txt` (`29,783 B`).
 - **Active Script**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\bladeball_unlock_all.lua` (1,469 lines).
 
@@ -606,7 +606,7 @@
 ## 18. `FRAMEBREAK [NEW UPDATE]` (`PlaceId: 98647300128103` | `GameId: 10769902948`)
 
 ### Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
-- **Hierarchy & Attributes Scan**: `current_unlock_game_scan.txt` (`49,235 B` — `ArenaId`, `BPState`).
+- **Hierarchy & Attributes Scan**: `current_unlock_game_scan.txt` (`49,235 B` ? `ArenaId`, `BPState`).
 - **Cosmetics & Controllers Dump**: `framebreak_cosmetics_dump.txt` (46,414 lines, `1.45 MB`).
 
 ### Module Map in `framebreak_cosmetics_dump.txt`
@@ -621,10 +621,10 @@
 ## 19. Murder Duels / Flick Shot 360 (`PlaceId: 120851538706364` | `GameId: 9561553764`)
 
 ### Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
-- `murder_duels_decompile.txt` (14,416 lines) — `ReplicatedStorage.Extensions.TargetSelector`, match/weapon extensions.
-- `murder_duels_catalog_probe.txt` (14,392 lines) — `Remotes.ItemIndex:InvokeServer("Catalog")` (251+ items, crates, finishers).
-- `murder_duels_event_controllers.txt` (14,333 lines) — `ReapersListController` (`L1`), `HalloweenWheelController` (`L967`), `ShopController` (`L5583`), `FourthOfJulyController` (`L12432`), `Fl8meyController` (`L13477`).
-- `murder_duels_icons_emotes_probe.txt` (8,059 lines) — Player/Character attributes & icons.
+- `murder_duels_decompile.txt` (14,416 lines) ? `ReplicatedStorage.Extensions.TargetSelector`, match/weapon extensions.
+- `murder_duels_catalog_probe.txt` (14,392 lines) ? `Remotes.ItemIndex:InvokeServer("Catalog")` (251+ items, crates, finishers).
+- `murder_duels_event_controllers.txt` (14,333 lines) ? `ReapersListController` (`L1`), `HalloweenWheelController` (`L967`), `ShopController` (`L5583`), `FourthOfJulyController` (`L12432`), `Fl8meyController` (`L13477`).
+- `murder_duels_icons_emotes_probe.txt` (8,059 lines) ? Player/Character attributes & icons.
 - `murder_duels_emotewheel.txt` (1,193 lines), `murder_duels_cam.txt`, `murder_duels_char_scripts.txt`, `murder_duels_unlock_probe.txt`.
 - **Active Script**: `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\flick_shot.lua` (2,131 lines) + `ydx_murder_duels_state.json`.
 
@@ -669,8 +669,8 @@
 ## 22. UGC Car Dealership / Assetto Game (`PlaceId: 96127053354886` | `GameId: 9648966375`)
 
 ### Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
-- `car_game_dump.txt` (1,103,637 lines, ~57.21 MB) — full ReplicatedStorage / PlayerGui / PlayerScripts tree (`ProfileStore`, `conch_standalone`).
-- `car_game_scripts.txt` (519,170 lines, ~21.56 MB) — `PlayerScripts.Main`, `LiveryClient`, `PartClient`, UI scripts.
+- `car_game_dump.txt` (1,103,637 lines, ~57.21 MB) ? full ReplicatedStorage / PlayerGui / PlayerScripts tree (`ProfileStore`, `conch_standalone`).
+- `car_game_scripts.txt` (519,170 lines, ~21.56 MB) ? `PlayerScripts.Main`, `LiveryClient`, `PartClient`, UI scripts.
 - `car_game_core.txt` (13,965 lines, `0.37 MB`):
   - `PlayerScripts.Main` (`L2`), `DealershipController` (`L55`), `GarageMenuController` (`L1534`), `AdminController` (`L1722`), `ConchController` (`L1747`), `VehicleInfoClient` (`L2027`), `DealershipData` (`L2671`), `DealershipCatalog` (`L3013`), `DealershipConfirm` (`L4966`), `DealershipPreview` (`L5126`), `GarageCore` (`L6325`), `GarageCarLoader` (`L7486`), `GarageUI` (`L8025`), `GarageAvailability` (`L8848`), `VehicleSource` (`L9332`), `VehicleCapabilities` (`L9496`), `AdminGamePanel` (`L9582`).
 - `car_game_scan.txt`, `car_game_spawn.txt`, `car_game_tree.txt`.
@@ -738,7 +738,7 @@
 ## 28. DOORS
 
 ### Active Script
-- `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\doors_blackking.lua` (3,360 lines — external DarkDoorsKing loader using room/player attributes `CurrentRoom`, `Stunned`, `Oxygen`, `SpeedBoost`, `SpeedBoostBehind`, `SpeedBoostExtra`, `GoldValue`, `CanJump`).
+- `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\doors_blackking.lua` (3,360 lines ? external DarkDoorsKing loader using room/player attributes `CurrentRoom`, `Stunned`, `Oxygen`, `SpeedBoost`, `SpeedBoostBehind`, `SpeedBoostExtra`, `GoldValue`, `CanJump`).
 
 ---
 
@@ -876,3 +876,45 @@
 - Loader: `https://ydxvxdinc-art.github.io/ydx-script-vault/loader.lua` (`BASE_URL` in `loader.lua`), `SCRIPTS_BY_ID` + `PLACE_TO_SCRIPT`.
 - GitHub Pages deploy via Actions; check `https://github.com/ydxvxdinc-art/ydx-script-vault/actions/runs` for `STATUS=completed` + `CONCLUSION=success`, or fetch served file with `?cb=<random>` and confirm the new string. `pages.dev` updates before `github.io` (loader domain).
 - `volleyball_unlock_all.lua` `LOCAL_VERSION` must match `version.json["volleyball-unlock"]` to avoid false update toast.
+
+---
+
+## 34. Fluxo PVP (`Universe/GameId: 8856451375` | RootPlace `99001115434148`)
+
+### Subplaces (via `subplaces_dumper.lua` / `AssetService:GetGamePlacesAsync()`)
+- `Fluxo Tutorial | 72538232960759`
+- `Fluxo PVP [ Treino ] | 73696150902554`
+- `Fluxo PVP [DUEL] | 83590755974448`
+- `Fluxo PVP | 99001115434148` (root)
+- `Desce e Quebra | 111845576534378`
+- `PLACE FLUXO TESTE | 131485468217850`
+- `Fluxo PVP [FFA] | 133451168835128`
+- Note: `GoldToLegend` is the player's nickname, NOT the game name. Creator: `Krush Studio`.
+- Saved: `script_vault/subplaces_fluxo.txt`. Loader maps by `GAME_TO_SCRIPT[8856451375] = "fluxo-unlock"`.
+
+### Dump Files in `C:\Users\ydxvxd\AppData\Local\Potassium\workspace\`
+| File | Size | Description |
+| :--- | :--- | :--- |
+| `inv_scan.txt` | 32 KB | 780 lines: full remote/module/LocalScript scan of `ReplicatedStorage` + `PlayerScripts`. |
+| `inv_Rojo_Ui_InventoryScreenClient.txt` | 58 KB | `u31` category catalog (`Fuzil`/`Pistola`/`Efeitos` -> `GunData`/`EffectsData`, `value` = `RifleSkin`/`PistolSkin`/`EffectsKill`), `u42` purchases table, `sortedWeaponIds` (`346`), `rebuildWeaponCards` (`675`), `SyncShopInventory.OnClientEvent` (`708`), `GetPurchases:InvokeServer` (`714-724`), `EquipBtn.Activated` (`760`, `EquipSkin:FireServer(u37,u38)`), `EquipSkinResponse.OnClientEvent` (`819`). |
+| `inv_Rojo_Ui_ArmasShopClient.txt` | 35 KB | `BuyButton.MouseButton1Click` (`877`): `EquipSkin:FireServer(u7,u8)` if owned else `BuyTool:FireServer(u7,u8)`; `BuyToolResponse.OnClientEvent` (`910`) and `EquipSkinResponse.OnClientEvent` (`953`). |
+| `inv_Rojo_Ui_AdminSetSkinClient.txt` | 17 KB | `AdminSkinManager:InvokeServer("GiveSkin", nameOrId, category, itemId)` (`310`), `"GetPlayerSkins"` (`425`). Requires admin (returned `false`). |
+| `inv_Rojo_Other_CheatPanelClient.txt` | 45 KB | Admin cheat panel (speed/fly/noclip/ESP/aimbot), NOT an anti-cheat. |
+| `inv_ZexisShared_Catalogs_GunData.txt`, `inv_ZexisShared_Catalogs_EffectsData.txt` | 26 KB / ~3 KB | Catalogs: `Fuzil` (29), `Pistola` (44), `Efeitos` (11) = 84 items. Entries have `Rarity`, `Name`, `ToolName`, `Price`, `CoinsPrice`, `Gamepass`, `GamepassID`, `Onsale`, `Booster`, `ArmaAdmin`, `ArmaInfluencer`, `Evento`. |
+| `inv_Modulos_Inventory.txt`, `inv_Modulos_WeaponConfiguration.txt`, `inv_Modulos_ItemRarity.txt`, `inv_Modulos_CrateRollService.txt` | ~21 KB | Hotbar UI, `WeaponConfiguration.Resolve` (maps Tool to `ZexisShared.Configuration` by `GunType`), rarity, crate roll. |
+| `inv_zexis_client.txt` | 31 lines | `Zexis.Client` starts Knit: `ZexisShared.Modules.Controllers` (gun system controllers; apply the held weapon visual). |
+| Diagnostic logs | ? | `inv_attrs.txt`, `inv_purchases*.txt`, `inv_conns.txt`, `inv_cards*.txt`, `inv_buyable.txt`, `inv_buy1/2.txt`, `inv_eq1.txt`, `inv_admin.txt`, `inv_rep.txt`, `inv_listeners.txt`, `gtl_*.txt`. |
+
+### Key Mechanics & Anti-Cheat Notes
+1. **Server-side validation (confirmed live)**:
+   - `EquipSkin:FireServer("Pistola", "GlockGreenPortal")` -> `EquipSkinResponse(false, "Pistola", "GlockGreenPortal", "not_owned")`.
+   - `BuyTool:FireServer("Efeitos", "WorldCupFX")` -> `BuyToolResponse(false, "Efeitos", "WorldCupFX", "not_enough_money")`.
+   - `AdminSkinManager:InvokeServer("GiveSkin", ...)` -> `false` (not admin).
+   - `ExploitBan` (`RS.Remotes.ExploitBan`), `TiroRejeitado`, `AnalyticsKickCount` exist; no local `ExploitBan` handler.
+2. **Ownership model**: `GetPurchases:InvokeServer()` / `SyncShopInventory.OnClientEvent` deliver `u42 = { Fuzil = {id=true}, Pistola = {id=true}, Efeitos = {id=true} }`. `sortedWeaponIds` renders only ids in `u42[cat]`, so feeding that local table unlocks all 84 cards with **zero remotes**.
+3. **Equip fix**: `PistolSkin`/`RifleSkin`/`EffectsKill` are `StringValue` on `LocalPlayer`, **NOT reverted by the server**; `.Changed` is wired to `InventoryScreenClient` + `AmmunationClient`. Wrapping `EquipSkinResponse.OnClientEvent` to convert `not_owned` into setting the matching `StringValue` + calling original handlers with `true` makes the in-game Equip button work locally.
+4. **FPS**: feeding all 4 `SyncShopInventory` listeners on a 2s timer rebuilt 85 cards + 3D shop viewports continuously and tanked FPS. Final script feeds only `InventoryScreenClient` once on load and on `PopupClosing == false` (no timer).
+5. **Held weapon visual**: `PistolSkin` alone only updates UI. `applyWeaponVisual` clones the model from `ZexisShared.GunModels.Glock` / `.Fuzil` by `ToolName`, builds a local `Tool`, and `Humanoid:EquipTool`s it. Full visual parity requires the Knit controllers under `ZexisShared.Modules.Controllers` (not yet decompiled ? client left the place).
+
+### Active Script
+- `c:\Users\ydxvxd\.gemini\antigravity\scratch\script_vault\scripts\fluxo_pvp_unlock_all.lua` (`version.json` key `fluxo-unlock = 2026.12.23c`; config `ydx_fluxo_config.json`).
