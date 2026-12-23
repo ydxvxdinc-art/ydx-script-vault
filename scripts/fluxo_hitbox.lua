@@ -20,10 +20,13 @@ while not LP do task.wait(0.1); LP = Players.LocalPlayer end
 
 local SAVE = "ydx_fluxo_hitbox_config.json"
 local MIN_SCALE, MAX_SCALE, SCALE_STEP, DEFAULT_SCALE = 1.0, 3.0, 0.1, 2.0
+local MIN_FOV, MAX_FOV, FOV_STEP, DEFAULT_FOV = 10, 180, 5, 90
 local CFG = {
     Enabled = true,
     Scale = DEFAULT_SCALE,
     ShowBoxes = false,
+    SilentAim = false,
+    SilentAimFOV = DEFAULT_FOV,
     Collapsed = false,
     PanelX = nil,
     PanelY = nil,
@@ -38,6 +41,13 @@ end
 local function fmtScale(v)
     return string.format("%.1fx", v)
 end
+local function roundFov(v)
+    local n = tonumber(v) or DEFAULT_FOV
+    return math.floor(n / FOV_STEP + 0.5) * FOV_STEP
+end
+local function clampFov(v)
+    return math.clamp(roundFov(v), MIN_FOV, MAX_FOV)
+end
 
 pcall(function()
     if isfile and readfile and isfile(SAVE) then
@@ -46,6 +56,8 @@ pcall(function()
             if type(d.Enabled) == "boolean" then CFG.Enabled = d.Enabled end
             if type(d.Scale) == "number" then CFG.Scale = clampScale(d.Scale) end
             if type(d.ShowBoxes) == "boolean" then CFG.ShowBoxes = d.ShowBoxes end
+            if type(d.SilentAim) == "boolean" then CFG.SilentAim = d.SilentAim end
+            if type(d.SilentAimFOV) == "number" then CFG.SilentAimFOV = clampFov(d.SilentAimFOV) end
             if type(d.Collapsed) == "boolean" then CFG.Collapsed = d.Collapsed end
             if type(d.PanelX) == "number" then CFG.PanelX = d.PanelX end
             if type(d.PanelY) == "number" then CFG.PanelY = d.PanelY end
@@ -60,6 +72,8 @@ local function save()
             Enabled = CFG.Enabled,
             Scale = CFG.Scale,
             ShowBoxes = CFG.ShowBoxes,
+            SilentAim = CFG.SilentAim,
+            SilentAimFOV = CFG.SilentAimFOV,
             Collapsed = CFG.Collapsed,
             PanelX = CFG.PanelX,
             PanelY = CFG.PanelY,
@@ -310,12 +324,24 @@ keepConn(Players.PlayerRemoving:Connect(function(p) teardownPlayer(p) end))
 -- ============================================================================
 local RS = game:GetService("ReplicatedStorage")
 local pendingShots = {}
-local shotAssist = { installed = false, controller = nil, caster = nil, originalCast = nil, originalSendRequest = nil }
+local silentShots = {}
+local silentHandled = {}
+local shotAssist = { installed = false, sendWrapped = false, controller = nil, caster = nil, originalCast = nil, originalSendRequest = nil }
 
 local function prunePendingShots()
     local now = os.clock()
     for uid, info in pairs(pendingShots) do
         if now - info.at > 2 then pendingShots[uid] = nil end
+    end
+end
+
+local function pruneSilent()
+    local now = os.clock()
+    for uid, info in pairs(silentShots) do
+        if now - info.at > 2 then silentShots[uid] = nil end
+    end
+    for uid, at in pairs(silentHandled) do
+        if now - at > 3 then silentHandled[uid] = nil end
     end
 end
 
@@ -357,6 +383,65 @@ local function clampPointToBaseHead(head, point)
     return head.CFrame:PointToWorldSpace(Vector3.new(cx, cy, cz))
 end
 
+local function isCharAlive(char)
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return false end
+    if hum.Health <= 0 then return false end
+    if hum:GetAttribute("Dead") == true then return false end
+    local h = hum:GetAttribute("Health")
+    if type(h) == "number" and h <= 0 then return false end
+    return true
+end
+
+-- Picks the head closest to the camera crosshair inside the configured FOV
+-- cone (full angle, so FOV 180 = entire front hemisphere) with clear line of
+-- sight from the muzzle (walls and other bodies block).
+local function findSilentTarget(origin, range)
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+    local camCF = cam.CFrame
+    local camPos = camCF.Position
+    local look = camCF.LookVector
+    local cosLimit = math.cos(math.rad(CFG.SilentAimFOV * 0.5))
+    local localChar = LP.Character
+    local best, bestScore = nil, math.huge
+    range = tonumber(range) or 500
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local char = p.Character
+            local head = char:FindFirstChild("Head")
+            if head and head:IsA("BasePart") and isCharAlive(char) then
+                local point = head.Position
+                local toPoint = point - camPos
+                local distCam = toPoint.Magnitude
+                if distCam > 0.05 then
+                    local dot = look:Dot(toPoint / distCam)
+                    if dot >= cosLimit then
+                        local distMuzzle = (point - origin).Magnitude
+                        if distMuzzle <= range + 2 then
+                            local params = RaycastParams.new()
+                            params.FilterType = Enum.RaycastFilterType.Exclude
+                            local exclude = { char }
+                            if localChar then table.insert(exclude, localChar) end
+                            params.FilterDescendantsInstances = exclude
+                            local hit = workspace:Raycast(origin, point - origin, params)
+                            if not hit then
+                                local angle = math.acos(math.clamp(dot, -1, 1))
+                                local score = angle * 1000 + distMuzzle * 0.01
+                                if score < bestScore then
+                                    bestScore = score
+                                    best = { player = p, char = char, head = head, point = point, angle = angle, distance = distMuzzle }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
 local function installShotAssist()
     local okZS, ZS = pcall(function() return RS:WaitForChild("ZexisShared", 12) end)
     if not (okZS and ZS) then return false end
@@ -370,10 +455,29 @@ local function installShotAssist()
         casterMod.Cast = function(origin, config, filter, spread, process, uid)
             local o, hitPoint, newUid = origCast(origin, config, filter, spread, process, uid)
             if process == true and o and newUid and typeof(hitPoint) == "Vector3" then
+                prunePendingShots()
+                pruneSilent()
+                -- Silent aim: redirect the shot endpoint and the hit request to
+                -- the best head inside FOV, keeping the camera/mouse untouched.
+                if CFG.SilentAim and shotAssist.sendWrapped and shotAssist.originalSendRequest then
+                    local range = (type(config) == "table" and tonumber(config.Range)) or 500
+                    local okT, target = pcall(findSilentTarget, o, range)
+                    if okT and target then
+                        silentShots[newUid] = {
+                            char = target.char,
+                            head = target.head,
+                            point = target.point,
+                            player = target.player.Name,
+                            angle = target.angle,
+                            at = os.clock(),
+                        }
+                        return o, target.point, newUid
+                    end
+                end
+                -- Expanded-head shell normalization (silent aim off or no target).
                 local head = findExpandedHeadAt(hitPoint)
                 if head then
                     local clamped = clampPointToBaseHead(head, hitPoint)
-                    prunePendingShots()
                     pendingShots[newUid] = { head = head, point = clamped, at = os.clock() }
                     return o, clamped, newUid
                 end
@@ -396,19 +500,51 @@ local function installShotAssist()
                     ctrl.SendRequest = function(self, ...)
                         local n = select("#", ...)
                         local cmd = ...
+                        if cmd == "Fire" then
+                            local bullets = select(2, ...)
+                            local res = origSend(self, ...)
+                            if type(bullets) == "table" and next(silentShots) then
+                                local hasSilent = false
+                                for _, b in ipairs(bullets) do
+                                    if type(b) == "table" and type(b.UID) == "string" and silentShots[b.UID] then
+                                        hasSilent = true
+                                        break
+                                    end
+                                end
+                                if hasSilent then
+                                    pruneSilent()
+                                    for _, b in ipairs(bullets) do
+                                        if type(b) == "table" and type(b.UID) == "string" then
+                                            local info = silentShots[b.UID]
+                                            if info then
+                                                silentShots[b.UID] = nil
+                                                silentHandled[b.UID] = os.clock()
+                                                pcall(origSend, self, "56d2123a3d", info.char, info.head, b.UID, info.point)
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                            return res
+                        end
                         if cmd == "56d2123a3d" and n == 5 then
                             local char, part, uid = select(2, ...)
                             if type(uid) == "string" then
+                                if silentHandled[uid] then
+                                    -- Original FastCast ray hit another body; silent hit was already sent.
+                                    return
+                                end
                                 local info = pendingShots[uid]
                                 if info then
                                     pendingShots[uid] = nil
-                                    local hitPos = select(5, ...)
-                                    return origSend(self, cmd, char, info.head, uid, info.point)
+                                    return origSend(self, "56d2123a3d", char, info.head, uid, info.point)
                                 end
                             end
+                            return origSend(self, ...)
                         end
                         return origSend(self, ...)
                     end
+                    shotAssist.sendWrapped = true
                 end
                 break
             end
@@ -435,7 +571,8 @@ local C = {
     Lime = Color3.fromRGB(91, 229, 154),
     LineOn = Color3.fromRGB(42, 84, 74),
 }
-local PANEL_W, EXPANDED_H, COLLAPSED_H = 320, 304, 52
+local PANEL_W, EXPANDED_H, COLLAPSED_H = 320, 404, 52
+local FOV_TRACK_W, FOV_KNOB_W = 192, 18
 
 local function corner(parent, r)
     local c = Instance.new("UICorner")
@@ -484,9 +621,25 @@ main.Size = UDim2.fromOffset(PANEL_W, CFG.Collapsed and COLLAPSED_H or EXPANDED_
 main.BackgroundColor3 = C.Ink
 main.BorderSizePixel = 0
 main.ClipsDescendants = true
+main.ZIndex = 2
 main.Parent = sg
 corner(main, 16)
 stroke(main, C.Line, 1)
+
+local fovRing = Instance.new("Frame")
+fovRing.Name = "SilentAimFovRing"
+fovRing.AnchorPoint = Vector2.new(0.5, 0.5)
+fovRing.Position = UDim2.fromScale(0.5, 0.5)
+fovRing.Size = UDim2.fromOffset(160, 160)
+fovRing.BackgroundTransparency = 1
+fovRing.BorderSizePixel = 0
+fovRing.Visible = false
+fovRing.ZIndex = 1
+fovRing.Parent = sg
+local fovRingCorner = Instance.new("UICorner")
+fovRingCorner.CornerRadius = UDim.new(1, 0)
+fovRingCorner.Parent = fovRing
+local fovRingStroke = stroke(fovRing, C.Cyan, 1.5, 0.55)
 
 local accent = Instance.new("Frame")
 accent.Size = UDim2.fromOffset(3, 16)
@@ -508,7 +661,7 @@ title.Position = UDim2.fromOffset(21, 8)
 title.Parent = main
 
 local subtitle = Instance.new("TextLabel")
-subtitle.Text = "Head expander"
+subtitle.Text = "Head expander + silent aim"
 subtitle.Font = Enum.Font.Gotham
 subtitle.TextSize = 9
 subtitle.TextColor3 = C.Mute
@@ -752,11 +905,144 @@ for i, p in ipairs(PRESETS) do
     presetBtns[i] = { btn = b, stroke = st, value = p.value }
 end
 
+-- Silent Aim card
+local silentCard = Instance.new("Frame")
+silentCard.Name = "SilentCard"
+silentCard.Position = UDim2.fromOffset(12, 182)
+silentCard.Size = UDim2.fromOffset(PANEL_W - 24, 92)
+silentCard.BackgroundColor3 = C.Panel
+silentCard.BorderSizePixel = 0
+silentCard.Parent = body
+corner(silentCard, 12)
+local silentCardStroke = stroke(silentCard, C.Line, 1)
+
+local silentBtn = Instance.new("TextButton")
+silentBtn.Text = ""
+silentBtn.AutoButtonColor = false
+silentBtn.Size = UDim2.fromOffset(PANEL_W - 24, 34)
+silentBtn.Position = UDim2.fromOffset(0, 0)
+silentBtn.BackgroundTransparency = 1
+silentBtn.BorderSizePixel = 0
+silentBtn.Parent = silentCard
+
+local silentTitle = Instance.new("TextLabel")
+silentTitle.Text = "Silent Aim"
+silentTitle.Font = Enum.Font.GothamBold
+silentTitle.TextSize = 11
+silentTitle.TextColor3 = C.Chalk
+silentTitle.TextXAlignment = Enum.TextXAlignment.Left
+silentTitle.BackgroundTransparency = 1
+silentTitle.Size = UDim2.fromOffset(150, 16)
+silentTitle.Position = UDim2.fromOffset(12, 6)
+silentTitle.Parent = silentBtn
+
+local silentSub = Instance.new("TextLabel")
+silentSub.Text = "desligado"
+silentSub.Font = Enum.Font.Gotham
+silentSub.TextSize = 9
+silentSub.TextColor3 = C.Mute
+silentSub.TextXAlignment = Enum.TextXAlignment.Left
+silentSub.BackgroundTransparency = 1
+silentSub.Size = UDim2.fromOffset(180, 12)
+silentSub.Position = UDim2.fromOffset(12, 20)
+silentSub.Parent = silentBtn
+
+local silentState = Instance.new("TextLabel")
+silentState.Text = "OFF"
+silentState.Font = Enum.Font.GothamBold
+silentState.TextSize = 10
+silentState.TextColor3 = C.Mute
+silentState.TextXAlignment = Enum.TextXAlignment.Right
+silentState.BackgroundTransparency = 1
+silentState.Size = UDim2.fromOffset(32, 16)
+silentState.Position = UDim2.fromOffset(212, 9)
+silentState.Parent = silentBtn
+
+local silentSwitch = Instance.new("Frame")
+silentSwitch.Size = UDim2.fromOffset(40, 22)
+silentSwitch.Position = UDim2.fromOffset(246, 6)
+silentSwitch.BackgroundColor3 = C.PanelHi
+silentSwitch.BorderSizePixel = 0
+silentSwitch.Parent = silentBtn
+corner(silentSwitch, 11)
+
+local silentKnob = Instance.new("Frame")
+silentKnob.Size = UDim2.fromOffset(16, 16)
+silentKnob.Position = UDim2.fromOffset(3, 3)
+silentKnob.BackgroundColor3 = C.Chalk
+silentKnob.BorderSizePixel = 0
+silentKnob.Parent = silentSwitch
+corner(silentKnob, 8)
+
+local fovTrack = Instance.new("TextButton")
+fovTrack.Text = ""
+fovTrack.AutoButtonColor = false
+fovTrack.Size = UDim2.fromOffset(FOV_TRACK_W, 24)
+fovTrack.Position = UDim2.fromOffset(12, 38)
+fovTrack.BackgroundTransparency = 1
+fovTrack.BorderSizePixel = 0
+fovTrack.Parent = silentCard
+
+local fovTrackBg = Instance.new("Frame")
+fovTrackBg.Size = UDim2.fromOffset(FOV_TRACK_W, 6)
+fovTrackBg.Position = UDim2.fromOffset(0, 9)
+fovTrackBg.BackgroundColor3 = C.PanelHi
+fovTrackBg.BorderSizePixel = 0
+fovTrackBg.Parent = fovTrack
+corner(fovTrackBg, 3)
+
+local fovTrackFill = Instance.new("Frame")
+fovTrackFill.Size = UDim2.fromOffset(14, 6)
+fovTrackFill.Position = UDim2.fromOffset(0, 9)
+fovTrackFill.BackgroundColor3 = C.Cyan
+fovTrackFill.BorderSizePixel = 0
+fovTrackFill.Parent = fovTrack
+corner(fovTrackFill, 3)
+
+local fovKnob = Instance.new("Frame")
+fovKnob.Size = UDim2.fromOffset(FOV_KNOB_W, FOV_KNOB_W)
+fovKnob.Position = UDim2.fromOffset(0, 3)
+fovKnob.BackgroundColor3 = C.Chalk
+fovKnob.BorderSizePixel = 0
+fovKnob.Parent = fovTrack
+corner(fovKnob, 9)
+stroke(fovKnob, C.Cyan, 2)
+
+local silentFovValue = Instance.new("TextLabel")
+silentFovValue.Text = tostring(CFG.SilentAimFOV)
+silentFovValue.Font = Enum.Font.Oswald
+silentFovValue.TextSize = 20
+silentFovValue.TextColor3 = C.Cyan
+silentFovValue.TextXAlignment = Enum.TextXAlignment.Right
+silentFovValue.BackgroundTransparency = 1
+silentFovValue.Size = UDim2.fromOffset(72, 24)
+silentFovValue.Position = UDim2.fromOffset(212, 38)
+silentFovValue.Parent = silentCard
+
+local FOV_PRESETS = { 10, 45, 90, 180 }
+local fovPresetBtns = {}
+for i, val in ipairs(FOV_PRESETS) do
+    local b = Instance.new("TextButton")
+    b.Text = tostring(val)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 9
+    b.TextColor3 = C.Mute
+    b.AutoButtonColor = false
+    b.Size = UDim2.fromOffset(63, 22)
+    b.Position = UDim2.fromOffset(12 + (i - 1) * 69, 68)
+    b.BackgroundColor3 = C.PanelHi
+    b.BorderSizePixel = 0
+    b.Parent = silentCard
+    corner(b, 7)
+    local st = stroke(b, C.Line, 1, 0.35)
+    fovPresetBtns[i] = { btn = b, stroke = st, value = val }
+end
+
 local showBoxBtn = Instance.new("TextButton")
 showBoxBtn.Text = ""
 showBoxBtn.AutoButtonColor = false
-showBoxBtn.Size = UDim2.fromOffset(184, 42)
-showBoxBtn.Position = UDim2.fromOffset(12, 182)
+showBoxBtn.Size = UDim2.fromOffset(184, 40)
+showBoxBtn.Position = UDim2.fromOffset(12, 282)
 showBoxBtn.BackgroundColor3 = C.Panel
 showBoxBtn.BorderSizePixel = 0
 showBoxBtn.Parent = body
@@ -765,7 +1051,7 @@ stroke(showBoxBtn, C.Line, 1)
 
 local showBoxCheck = Instance.new("Frame")
 showBoxCheck.Size = UDim2.fromOffset(14, 14)
-showBoxCheck.Position = UDim2.fromOffset(12, 14)
+showBoxCheck.Position = UDim2.fromOffset(12, 13)
 showBoxCheck.BackgroundColor3 = C.PanelHi
 showBoxCheck.BorderSizePixel = 0
 showBoxCheck.Parent = showBoxBtn
@@ -789,7 +1075,7 @@ showBoxTitle.TextColor3 = C.Chalk
 showBoxTitle.TextXAlignment = Enum.TextXAlignment.Left
 showBoxTitle.BackgroundTransparency = 1
 showBoxTitle.Size = UDim2.fromOffset(130, 15)
-showBoxTitle.Position = UDim2.fromOffset(34, 7)
+showBoxTitle.Position = UDim2.fromOffset(34, 6)
 showBoxTitle.Parent = showBoxBtn
 
 local showBoxSub = Instance.new("TextLabel")
@@ -800,7 +1086,7 @@ showBoxSub.TextColor3 = C.Mute
 showBoxSub.TextXAlignment = Enum.TextXAlignment.Left
 showBoxSub.BackgroundTransparency = 1
 showBoxSub.Size = UDim2.fromOffset(140, 13)
-showBoxSub.Position = UDim2.fromOffset(34, 22)
+showBoxSub.Position = UDim2.fromOffset(34, 21)
 showBoxSub.Parent = showBoxBtn
 
 local resetBtn = Instance.new("TextButton")
@@ -809,8 +1095,8 @@ resetBtn.Font = Enum.Font.GothamBold
 resetBtn.TextSize = 10
 resetBtn.TextColor3 = C.Mute
 resetBtn.AutoButtonColor = false
-resetBtn.Size = UDim2.fromOffset(104, 42)
-resetBtn.Position = UDim2.fromOffset(204, 182)
+resetBtn.Size = UDim2.fromOffset(104, 40)
+resetBtn.Position = UDim2.fromOffset(204, 282)
 resetBtn.BackgroundColor3 = C.Panel
 resetBtn.BorderSizePixel = 0
 resetBtn.Parent = body
@@ -819,7 +1105,7 @@ stroke(resetBtn, C.Line, 1)
 
 local statusDot = Instance.new("Frame")
 statusDot.Size = UDim2.fromOffset(6, 6)
-statusDot.Position = UDim2.fromOffset(14, 239)
+statusDot.Position = UDim2.fromOffset(14, 332)
 statusDot.BackgroundColor3 = C.Lime
 statusDot.BorderSizePixel = 0
 statusDot.Parent = body
@@ -832,25 +1118,44 @@ statusLabel.TextSize = 9
 statusLabel.TextColor3 = C.Mute
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.BackgroundTransparency = 1
-statusLabel.Size = UDim2.fromOffset(196, 16)
-statusLabel.Position = UDim2.fromOffset(24, 234)
+statusLabel.Size = UDim2.fromOffset(172, 16)
+statusLabel.Position = UDim2.fromOffset(24, 327)
 statusLabel.Parent = body
 
 local hintLabel = Instance.new("TextLabel")
-hintLabel.Text = "H = ON/OFF"
+hintLabel.Text = "H hit / F aim"
 hintLabel.Font = Enum.Font.Gotham
 hintLabel.TextSize = 9
 hintLabel.TextColor3 = C.Faint
 hintLabel.TextXAlignment = Enum.TextXAlignment.Right
 hintLabel.BackgroundTransparency = 1
-hintLabel.Size = UDim2.fromOffset(90, 16)
-hintLabel.Position = UDim2.fromOffset(218, 234)
+hintLabel.Size = UDim2.fromOffset(108, 16)
+hintLabel.Position = UDim2.fromOffset(200, 327)
 hintLabel.Parent = body
 
 local function getViewportSize()
     local cam = workspace.CurrentCamera
     if cam then return cam.ViewportSize end
     return Vector2.new(1280, 720)
+end
+
+local function updateFovRing()
+    if not fovRing then return end
+    if not (alive and CFG.SilentAim) then
+        fovRing.Visible = false
+        return
+    end
+    local vp = getViewportSize()
+    local cam = workspace.CurrentCamera
+    local camFov = (cam and tonumber(cam.FieldOfView)) or 70
+    if camFov < 1 then camFov = 70 end
+    local halfAng = math.rad(math.min(CFG.SilentAimFOV, 178) * 0.5)
+    local camHalf = math.rad(camFov * 0.5)
+    local radius = math.tan(halfAng) / math.tan(camHalf) * (vp.Y * 0.5)
+    radius = math.clamp(radius, 6, math.max(vp.X, vp.Y))
+    local d = math.floor(radius * 2 + 0.5)
+    fovRing.Size = UDim2.fromOffset(d, d)
+    fovRing.Visible = true
 end
 
 local function clampPos(x, y)
@@ -922,12 +1227,53 @@ refreshUI = function(animate)
         item.stroke.Transparency = selected and 0 or 0.35
     end
 
+    local silentOn = CFG.SilentAim
+    local silentBg = silentOn and C.Cyan or C.PanelHi
+    local silentKnobX = silentOn and 21 or 3
+    local silentStateText = silentOn and "ON" or "OFF"
+    local silentStateColor = silentOn and C.Cyan or C.Mute
+    if animate then
+        tw(silentSwitch, 0.14, { BackgroundColor3 = silentBg })
+        tw(silentKnob, 0.14, { Position = UDim2.fromOffset(silentKnobX, 3) })
+        tw(silentState, 0.14, { TextColor3 = silentStateColor })
+        tw(silentCardStroke, 0.14, { Color = silentOn and C.Cyan or C.Line })
+    else
+        silentSwitch.BackgroundColor3 = silentBg
+        silentKnob.Position = UDim2.fromOffset(silentKnobX, 3)
+        silentState.TextColor3 = silentStateColor
+        silentCardStroke.Color = silentOn and C.Cyan or C.Line
+    end
+    silentState.Text = silentStateText
+    silentSub.Text = silentOn and string.format("FOV %d graus - ativo", CFG.SilentAimFOV) or "desligado"
+    silentFovValue.Text = tostring(CFG.SilentAimFOV)
+    silentFovValue.TextColor3 = silentOn and C.Cyan or C.Mute
+    local fovFrac = (CFG.SilentAimFOV - MIN_FOV) / (MAX_FOV - MIN_FOV)
+    local fkx = fovFrac * (FOV_TRACK_W - FOV_KNOB_W)
+    local ffillW = 9 + fovFrac * (FOV_TRACK_W - 9)
+    if animate then
+        tw(fovKnob, 0.12, { Position = UDim2.fromOffset(fkx, 3) })
+    else
+        fovKnob.Position = UDim2.fromOffset(fkx, 3)
+    end
+    fovTrackFill.Size = UDim2.fromOffset(ffillW, 6)
+    for _, item in ipairs(fovPresetBtns) do
+        local selected = math.abs(CFG.SilentAimFOV - item.value) < 0.01
+        item.btn.BackgroundColor3 = selected and C.Cyan or C.PanelHi
+        item.btn.TextColor3 = selected and C.Ink or C.Mute
+        item.stroke.Color = selected and C.Cyan or C.Line
+        item.stroke.Transparency = selected and 0 or 0.35
+    end
+
     showBoxInner.Visible = CFG.ShowBoxes
     showBoxCheck.BackgroundColor3 = CFG.ShowBoxes and C.Cyan or C.PanelHi
     showBoxTitle.TextColor3 = CFG.ShowBoxes and C.Cyan or C.Chalk
 
     if not on then
-        statusLabel.Text = "Hitbox desligada"
+        if CFG.SilentAim then
+            statusLabel.Text = string.format("Silent Aim ON - FOV %d", CFG.SilentAimFOV)
+        else
+            statusLabel.Text = "Hitbox desligada"
+        end
     elseif CFG.Scale <= 1.0001 then
         statusLabel.Text = "Escala 1.0x (sem efeito)"
     elseif count == 0 then
@@ -935,12 +1281,21 @@ refreshUI = function(animate)
     else
         statusLabel.Text = string.format("%d alvo%s expandido%s", count, count == 1 and "" or "s", count == 1 and "" or "s")
     end
-    statusDot.BackgroundColor3 = active and count > 0 and C.Lime or (on and C.Amber or C.Mute)
+    if active and count > 0 then
+        statusDot.BackgroundColor3 = C.Lime
+    elseif on then
+        statusDot.BackgroundColor3 = C.Amber
+    elseif CFG.SilentAim then
+        statusDot.BackgroundColor3 = C.Cyan
+    else
+        statusDot.BackgroundColor3 = C.Mute
+    end
 
     headerSummary.Text = on and (fmtScale(CFG.Scale) .. " ON") or "OFF"
     headerSummary.TextColor3 = on and C.Lime or C.Mute
     collapseGlyph.Text = CFG.Collapsed and "^" or "v"
     body.Visible = not CFG.Collapsed
+    updateFovRing()
 end
 
 local function setEnabled(v)
@@ -980,6 +1335,28 @@ local function setScale(v, doSave)
     for _, st in pairs(states) do
         if st.head then updateBox(st.head) end
     end
+    refreshUI(false)
+    if doSave then save() end
+end
+
+local function setSilentAim(v, doSave)
+    CFG.SilentAim = v and true or false
+    if not CFG.SilentAim then
+        for uid in pairs(silentShots) do silentShots[uid] = nil end
+        for uid in pairs(silentHandled) do silentHandled[uid] = nil end
+    end
+    if doSave ~= false then save() end
+    refreshUI(true)
+end
+
+local function setSilentFov(v, doSave)
+    local nv = clampFov(v)
+    if nv == CFG.SilentAimFOV then
+        refreshUI(false)
+        if doSave then save() end
+        return
+    end
+    CFG.SilentAimFOV = nv
     refreshUI(false)
     if doSave then save() end
 end
@@ -1035,6 +1412,30 @@ track.InputBegan:Connect(function(input)
     end
 end)
 
+local fovTouch, fovActive = nil, false
+local function fovFromX(screenX)
+    local frac = math.clamp((screenX - fovTrack.AbsolutePosition.X - 9) / (FOV_TRACK_W - FOV_KNOB_W), 0, 1)
+    return MIN_FOV + frac * (MAX_FOV - MIN_FOV)
+end
+local function endFovSlider()
+    if not fovActive then return end
+    fovActive = false
+    fovTouch = nil
+    save()
+end
+fovTrack.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        fovActive = true
+        fovTouch = input
+        setSilentFov(fovFromX(input.Position.X), false)
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                endFovSlider()
+            end
+        end)
+    end
+end)
+
 headerDrag.Active = true
 headerDrag.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -1061,6 +1462,9 @@ keepConn(UIS.InputChanged:Connect(function(input)
     if sliderActive and (ut == Enum.UserInputType.MouseMovement or input == sliderTouch) then
         setScale(sliderFromX(input.Position.X), false)
     end
+    if fovActive and (ut == Enum.UserInputType.MouseMovement or input == fovTouch) then
+        setSilentFov(fovFromX(input.Position.X), false)
+    end
     if dragInput and (ut == Enum.UserInputType.MouseMovement or input == dragInput) then
         local d = input.Position - dragStart
         setPanelPos(clampPos(startPanelX + d.X, startPanelY + d.Y))
@@ -1077,11 +1481,27 @@ local function reclampPanel()
     end
 end
 
-if workspace.CurrentCamera then
+local function bindCameraSignals()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
     pcall(function()
-        keepConn(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(reclampPanel))
+        keepConn(cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+            reclampPanel()
+            updateFovRing()
+        end))
+    end)
+    pcall(function()
+        keepConn(cam:GetPropertyChangedSignal("FieldOfView"):Connect(updateFovRing))
     end)
 end
+bindCameraSignals()
+pcall(function()
+    keepConn(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        bindCameraSignals()
+        reclampPanel()
+        updateFovRing()
+    end))
+end)
 
 master.Activated:Connect(function()
     if alive then setEnabled(not CFG.Enabled) end
@@ -1108,6 +1528,14 @@ end)
 resetBtn.Activated:Connect(function()
     if alive then setScale(DEFAULT_SCALE, true) end
 end)
+silentBtn.Activated:Connect(function()
+    if alive then setSilentAim(not CFG.SilentAim) end
+end)
+for _, item in ipairs(fovPresetBtns) do
+    item.btn.Activated:Connect(function()
+        if alive then setSilentFov(item.value, true) end
+    end)
+end
 
 keepConn(UIS.InputBegan:Connect(function(input)
     if not alive then return end
@@ -1117,6 +1545,9 @@ keepConn(UIS.InputBegan:Connect(function(input)
     elseif input.KeyCode == Enum.KeyCode.H then
         if UIS:GetFocusedTextBox() then return end
         setEnabled(not CFG.Enabled)
+    elseif input.KeyCode == Enum.KeyCode.F then
+        if UIS:GetFocusedTextBox() then return end
+        setSilentAim(not CFG.SilentAim)
     end
 end))
 
@@ -1177,7 +1608,10 @@ local function cleanup()
         pcall(function() shotAssist.controller.SendRequest = shotAssist.originalSendRequest end)
     end
     shotAssist.installed = false
+    shotAssist.sendWrapped = false
     for uid in pairs(pendingShots) do pendingShots[uid] = nil end
+    for uid in pairs(silentShots) do silentShots[uid] = nil end
+    for uid in pairs(silentHandled) do silentHandled[uid] = nil end
     if sg then
         pcall(function() sg:Destroy() end)
         sg = nil
@@ -1193,11 +1627,15 @@ GENV.__YDX_FLUXO_HITBOX = {
     SetEnabled = setEnabled,
     SetScale = setScale,
     SetShowBoxes = setShowBoxes,
+    SetSilentAim = setSilentAim,
+    SetSilentFOV = setSilentFov,
     SetCollapsed = setCollapsed,
     GetCount = countExpanded,
+    FindSilentTarget = findSilentTarget,
+    SilentShots = silentShots,
     Save = save,
     ShotAssist = shotAssist,
 }
 
 installShotAssist()
-print(string.format("[yDx | Fluxo Hitbox] armed - enabled=%s scale=%.1fx targets=%d assist=%s", tostring(CFG.Enabled), CFG.Scale, countExpanded(), tostring(shotAssist.installed)))
+print(string.format("[yDx | Fluxo Hitbox] armed - enabled=%s scale=%.1fx targets=%d assist=%s silent=%s fov=%d", tostring(CFG.Enabled), CFG.Scale, countExpanded(), tostring(shotAssist.installed), tostring(CFG.SilentAim), CFG.SilentAimFOV))
