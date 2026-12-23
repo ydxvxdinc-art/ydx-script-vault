@@ -333,6 +333,41 @@ local function buildCatalog()
     return fake, n
 end
 
+-- ---- Connection helpers (executor-agnostic) --------------------------------
+-- Some executors return connection objects without a readable `.Script` field.
+-- Fall back to debug.info on the callback and, as a last resort, feed every
+-- listener once or use firesignal.
+local function connFunction(c)
+    local ok, fn = pcall(function() return c.Function end)
+    if ok and type(fn) == "function" then return fn end
+    return nil
+end
+
+local function connScript(c)
+    local ok, s = pcall(function() return c.Script end)
+    if ok and typeof(s) == "Instance" then return s end
+    return nil
+end
+
+local function connSource(c)
+    local fn = connFunction(c)
+    if not fn then return "" end
+    local ok, s = pcall(function() return debug.info(fn, "s") end)
+    if ok and type(s) == "string" then return s end
+    ok, s = pcall(function() return debug.info(fn, "l") end)
+    if ok and type(s) == "string" then return s end
+    return ""
+end
+
+local function disconnectConn(c)
+    local ok, err = pcall(function() c:Disconnect() end)
+    if ok then return true end
+    ok = pcall(function() c.Disconnect(c) end)
+    return ok
+end
+
+local fallbackFeedFns = nil
+
 -- ---- One-shot local inventory feed (no timer, no rebuild loop) -------------
 local function applyOnce()
     if not CFG.Enabled then return end
@@ -343,23 +378,61 @@ local function applyOnce()
         return
     end
     local ev = RS:FindFirstChild("SyncShopInventory")
-    if not ev or type(getconnections) ~= "function" then
+    if not ev then
         STATE.status = "no SyncShopInventory"
         STATE.Dirty = true
         return
     end
-    local okList, list = pcall(getconnections, ev.OnClientEvent)
-    if not okList then return end
     local sent = 0
-    for _, c in ipairs(list) do
-        -- Only InventoryScreenClient renders the inventory cards; feeding all
-        -- four listeners rebuilt every 3D shop viewport and tanked FPS.
-        if c.Script and c.Script.Name == "InventoryScreenClient" then
-            if pcall(c.Function, fake) then sent = sent + 1 end
+    local okList, list = false, nil
+    if type(getconnections) == "function" then
+        okList, list = pcall(getconnections, ev.OnClientEvent)
+    end
+    if okList and type(list) == "table" then
+        -- Preferred: only InventoryScreenClient renders the inventory cards;
+        -- feeding all four listeners rebuilds every 3D shop viewport.
+        local targets = {}
+        for _, c in ipairs(list) do
+            local sc = connScript(c)
+            local src = connSource(c)
+            local isInventory = (sc and sc.Name == "InventoryScreenClient")
+                or (src ~= "" and string.find(src, "InventoryScreenClient", 1, true) ~= nil)
+            if isInventory then
+                local fn = connFunction(c)
+                if fn then table.insert(targets, fn) end
+            end
+        end
+        for _, fn in ipairs(targets) do
+            if pcall(fn, fake) then sent = sent + 1 end
+        end
+        -- Fallback 1: executor hides Script/source -> feed all listeners once
+        -- and remember the senders that worked.
+        if sent == 0 then
+            if not fallbackFeedFns then fallbackFeedFns = {} end
+            if #fallbackFeedFns == 0 then
+                for _, c in ipairs(list) do
+                    local fn = connFunction(c)
+                    if fn then table.insert(fallbackFeedFns, fn) end
+                end
+            end
+            for _, fn in ipairs(fallbackFeedFns) do
+                if pcall(fn, fake) then sent = sent + 1 end
+            end
+        end
+    end
+    -- Fallback 2: no getconnections -> firesignal fires all listeners once.
+    if sent == 0 and type(firesignal) == "function" then
+        if pcall(firesignal, ev.OnClientEvent, fake) then
+            sent = 1
         end
     end
     STATE.items = n
-    STATE.status = string.format("unlocked %d items", n)
+    STATE.feed = sent
+    if sent > 0 then
+        STATE.status = string.format("unlocked %d items", n)
+    else
+        STATE.status = string.format("%d items (feed blocked by executor)", n)
+    end
     STATE.Dirty = true
 end
 
@@ -386,11 +459,27 @@ local function installEquipFix()
     if #origList == 0 and type(getconnections) == "function" then
         local okList, list = pcall(getconnections, resp.OnClientEvent)
         if okList and type(list) == "table" then
+            local candidates = {}
+            local sawScript = false
             for _, c in ipairs(list) do
-                if c.Script and c.Script:IsDescendantOf(LP.PlayerScripts) then
-                    local fn = c.Function
-                    c:Disconnect()
-                    table.insert(origList, { script = c.Script, fn = fn })
+                local sc = connScript(c)
+                local src = connSource(c)
+                local fn = connFunction(c)
+                if sc then sawScript = true end
+                if fn then
+                    table.insert(candidates, { conn = c, script = sc, src = src, fn = fn })
+                end
+            end
+            for _, item in ipairs(candidates) do
+                -- Prefer game-owned handlers; if the executor exposes no Script
+                -- field, take every existing handler (ours are added after this).
+                local owned = item.script and item.script:IsDescendantOf(LP.PlayerScripts)
+                if not sawScript then
+                    owned = true
+                end
+                if owned then
+                    disconnectConn(item.conn)
+                    table.insert(origList, { script = item.script, fn = item.fn })
                 end
             end
         end
