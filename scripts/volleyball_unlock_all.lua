@@ -1890,6 +1890,19 @@ local EMOTE_ASSET_FOLDER_ALIASES = {
     BottleStandoffEmote = "BottleStandoff"
 }
 
+-- Ride/complex rig emotes break when generically welded to HRP by fallback.
+local EMOTE_FALLBACK_SKIP = {
+    HakkaRoboDogEmote = true,
+    HakkaSkateboardEmote = true,
+    SkateboardEmote = true,
+    BullRideEmote = true,
+    RideTurkeyEmote = true,
+    RideAFireworkEmote = true,
+    RideFireworkEmote = true,
+    SantaSledEmote = true,
+    SkiEmote = true,
+}
+
 local function attachFallbackEmoteAssets(char, item)
     if not char or not item then return nil end
     local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
@@ -2155,7 +2168,7 @@ local function playCustomEmoteOnPlayer(player, itemId, isLocal)
         end
     end
 
-    if addedCount == 0 then
+    if addedCount == 0 and not EMOTE_FALLBACK_SKIP[itemId] then
         local fbCleanup = nil
         pcall(function()
             fbCleanup = withNormalIdentity(attachFallbackEmoteAssets, char, item)
