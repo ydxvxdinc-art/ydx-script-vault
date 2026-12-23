@@ -1,12 +1,12 @@
 -- ============================================================================
--- yDx // GoldToLegend - Inventory Unlock All (PlaceId 99001115434148)
+-- yDx // Fluxo PVP - Inventory Unlock All (Universe 8856451375)
 -- No periodic card rebuild (zero FPS cost after the single initial feed).
 -- Equip works: EquipSkinResponse(false, cat, id, "not_owned") is converted into
 -- a real local equip by setting PistolSkin / RifleSkin / EffectsKill, whose
 -- Changed signals are already wired to InventoryScreenClient + AmmunationClient.
 -- ============================================================================
 local GENV = (getgenv and getgenv()) or _G
-if type(GENV.__YDX_GTL_CLEANUP) == "function" then pcall(GENV.__YDX_GTL_CLEANUP) end
+if type(GENV.__YDX_FLUXO_CLEANUP) == "function" then pcall(GENV.__YDX_FLUXO_CLEANUP) end
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -20,7 +20,7 @@ local STATE = { alive = true, items = 0, equips = 0, status = "idle", Dirty = tr
 local conns = {}
 local function track(c) table.insert(conns, c); return c end
 
-local SAVE = "ydx_gtl_config.json"
+local SAVE = "ydx_fluxo_config.json"
 pcall(function()
     if isfile and isfile(SAVE) and readfile then
         local d = game:GetService("HttpService"):JSONDecode(readfile(SAVE))
@@ -53,6 +53,48 @@ local VALUE_OF = {
     Fuzil   = "RifleSkin",
     Efeitos = "EffectsKill",
 }
+local MODEL_FOLDER = {
+    Pistola = "Glock",
+    Fuzil   = "Fuzil",
+}
+
+-- Build and equip a local Tool whose visual parts come from ZexisShared.GunModels.
+-- The server only sends the real Tool on an owned EquipSkin; on a local equip we
+-- replicate that same Tool client-side so the held weapon changes immediately.
+local function applyWeaponVisual(cat, id)
+    if cat == "Efeitos" then return end
+    local folderName = MODEL_FOLDER[cat]
+    local models = getPath(RS, "ZexisShared.GunModels." .. folderName)
+    local gdMod = getPath(RS, "ZexisShared.Catalogs.GunData")
+    if not (models and gdMod) then return end
+    local okG, GunData = pcall(require, gdMod)
+    if not okG then return end
+    local def = type(GunData[cat]) == "table" and GunData[cat][id]
+    local model = models:FindFirstChild((def and def.ToolName) or id)
+    if not model then return end
+
+    local ch = LP.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    if not (ch and hum) then return end
+
+    local old = ch:FindFirstChildOfClass("Tool")
+    if old then pcall(function() hum:UnequipTools() end); pcall(function() old:Destroy() end) end
+
+    local tool = Instance.new("Tool")
+    tool.Name = (def and def.ToolName) or id
+    tool.TextureId = model:IsA("Tool") and model.TextureId or ""
+    tool.RequiresHandle = false
+    tool.CanBeDropped = false
+    for _, child in ipairs(model:GetChildren()) do
+        local okCopy, clone = pcall(function() return child:Clone() end)
+        if okCopy and clone then
+            if clone:IsA("BasePart") then clone.Anchored = false end
+            clone.Parent = tool
+        end
+    end
+    tool.Parent = LP:FindFirstChildOfClass("Backpack") or ch
+    pcall(function() hum:EquipTool(tool) end)
+end
 
 local function buildCatalog()
     local gdMod = getPath(RS, "ZexisShared.Catalogs.GunData")
@@ -141,6 +183,7 @@ local function installEquipFix()
                     local val = LP:FindFirstChild(VALUE_OF[cat])
                     if val then
                         val.Value = id
+                        pcall(applyWeaponVisual, cat, id)
                         STATE.equips = STATE.equips + 1
                         STATE.status = string.format("equipped %s / %s", cat, id)
                         STATE.Dirty = true
@@ -167,14 +210,14 @@ pcall(function() if gethui then guiParent = gethui() end end)
 if not guiParent then guiParent = game:GetService("CoreGui") end
 if not guiParent then guiParent = LP:WaitForChild("PlayerGui", 5) end
 local sg = Instance.new("ScreenGui")
-sg.Name = "YDX_GTL_Unlock"
+sg.Name = "YDX_Fluxo_Unlock"
 sg.IgnoreGuiInset = true
 sg.ResetOnSpawn = false
 sg.DisplayOrder = 999999
 sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() if syn and syn.protect_gui then syn.protect_gui(sg) end end)
 for _, p in ipairs({ guiParent, game:GetService("CoreGui") }) do
-    pcall(function() local o = p:FindFirstChild("YDX_GTL_Unlock"); if o then o:Destroy() end end)
+    pcall(function() local o = p:FindFirstChild("YDX_Fluxo_Unlock"); if o then o:Destroy() end end)
 end
 sg.Parent = guiParent
 
@@ -259,7 +302,7 @@ track(RunService.RenderStepped:Connect(function()
     end
 end))
 
-GENV.__YDX_GTL_CLEANUP = function()
+GENV.__YDX_FLUXO_CLEANUP = function()
     STATE.alive = false
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     table.clear(conns)
@@ -268,4 +311,4 @@ end
 
 installEquipFix()
 task.defer(applyOnce)
-print("[yDx | GoldToLegend] unlock + equip fix armed (no timer).")
+print("[yDx | Fluxo PVP] unlock + equip fix armed (no timer).")

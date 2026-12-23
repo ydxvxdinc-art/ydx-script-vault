@@ -27,7 +27,7 @@ local SCRIPTS_BY_ID = {
     ["country-highlight"]        = "scripts/country_highlight.lua",
     ["bladeball-unlock"]         = "scripts/bladeball_unlock_all.lua",
     ["flick-shot"]               = "scripts/flick_shot.lua",
-    ["gold-to-legend-unlock"] = "scripts/gold_to_legend_unlock_all.lua",
+    ["fluxo-unlock"]        = "scripts/fluxo_pvp_unlock_all.lua",
     ["jack-speed"]        = "scripts/jack_speed_bypass.lua",
     ["dpf-suite"]          = "scripts/vbl_suite.lua",
     ["volleyball-hitbox"]        = "scripts/volleyball_hitbox.lua",
@@ -187,6 +187,7 @@ local PLACE_TO_SCRIPT = {
 
 -- Universe GameId fallback (detects any future sub-place created inside the same game universe!)
 local GAME_TO_SCRIPT = {
+    [8856451375]  = "fluxo-unlock",             -- Fluxo PVP Universe
     [8799094487]  = "subway-livesplit",         -- Subway Surfing Universe
     [10773277140] = "chessduels-unlock",        -- Chess Duels Universe
     [10767012496] = "wolvot-3d",                -- Turbo Soccer Universe
