@@ -1,9 +1,9 @@
 -- ============================================================================
 -- yDx // GoldToLegend - Inventory Unlock All (PlaceId 99001115434148)
--- 100% CLIENT-SIDE. No BuyTool / EquipSkin / GetPurchases / ToggleFavorite
--- remote is ever fired or invoked, so the server anti-cheat (ExploitBan /
--- TiroRejeitado) has nothing to flag. We only feed the local UI's own
--- SyncShopInventory handler with the full catalog from GunData/EffectsData.
+-- No periodic card rebuild (zero FPS cost after the single initial feed).
+-- Equip works: EquipSkinResponse(false, cat, id, "not_owned") is converted into
+-- a real local equip by setting PistolSkin / RifleSkin / EffectsKill, whose
+-- Changed signals are already wired to InventoryScreenClient + AmmunationClient.
 -- ============================================================================
 local GENV = (getgenv and getgenv()) or _G
 if type(GENV.__YDX_GTL_CLEANUP) == "function" then pcall(GENV.__YDX_GTL_CLEANUP) end
@@ -15,8 +15,8 @@ local UIS = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 while not LP do task.wait(0.1); LP = Players.LocalPlayer end
 
-local CFG = { Enabled = true, Reapply = true }
-local STATE = { alive = true, items = 0, status = "idle", Dirty = true }
+local CFG = { Enabled = true, AutoEquipFix = true }
+local STATE = { alive = true, items = 0, equips = 0, status = "idle", Dirty = true }
 local conns = {}
 local function track(c) table.insert(conns, c); return c end
 
@@ -26,7 +26,7 @@ pcall(function()
         local d = game:GetService("HttpService"):JSONDecode(readfile(SAVE))
         if type(d) == "table" then
             if type(d.Enabled) == "boolean" then CFG.Enabled = d.Enabled end
-            if type(d.Reapply) == "boolean" then CFG.Reapply = d.Reapply end
+            if type(d.AutoEquipFix) == "boolean" then CFG.AutoEquipFix = d.AutoEquipFix end
         end
     end
 end)
@@ -34,12 +34,11 @@ local function save()
     if not writefile then return end
     pcall(function()
         writefile(SAVE, game:GetService("HttpService"):JSONEncode({
-            Enabled = CFG.Enabled, Reapply = CFG.Reapply,
+            Enabled = CFG.Enabled, AutoEquipFix = CFG.AutoEquipFix,
         }))
     end)
 end
 
--- ---- Catalog & local UI feed ----------------------------------------------
 local function getPath(root, path)
     local o = root
     for part in string.gmatch(path, "[^.]+") do
@@ -48,6 +47,12 @@ local function getPath(root, path)
     end
     return o
 end
+
+local VALUE_OF = {
+    Pistola = "PistolSkin",
+    Fuzil   = "RifleSkin",
+    Efeitos = "EffectsKill",
+}
 
 local function buildCatalog()
     local gdMod = getPath(RS, "ZexisShared.Catalogs.GunData")
@@ -60,7 +65,9 @@ local function buildCatalog()
     end
     local fake = { Fuzil = {}, Pistola = {}, Efeitos = {} }
     local n = 0
-    for cat, src in pairs({ Fuzil = GunData.Fuzil, Pistola = GunData.Pistola, Efeitos = EffectsData.Efeitos }) do
+    for cat, src in pairs({
+        Fuzil = GunData.Fuzil, Pistola = GunData.Pistola, Efeitos = EffectsData.Efeitos,
+    }) do
         if type(src) == "table" then
             for id, def in pairs(src) do
                 if type(def) == "table" then
@@ -73,10 +80,8 @@ local function buildCatalog()
     return fake, n
 end
 
--- Feed every local listener of SyncShopInventory (InventoryScreenClient,
--- ArmasShopClient, ShopScreenClient, AmmunationClient) without sending a
--- single packet to the server.
-local function applyLocal()
+-- ---- One-shot local inventory feed (no timer, no rebuild loop) -------------
+local function applyOnce()
     if not CFG.Enabled then return end
     local fake, n = buildCatalog()
     if not fake then
@@ -91,38 +96,64 @@ local function applyLocal()
         return
     end
     local okList, list = pcall(getconnections, ev.OnClientEvent)
-    if not okList or type(list) ~= "table" then return end
+    if not okList then return end
     local sent = 0
     for _, c in ipairs(list) do
-        if c.Script and c.Script:IsDescendantOf(LP.PlayerScripts) then
-            local ok = pcall(c.Function, fake)
-            if ok then sent = sent + 1 end
+        -- Only InventoryScreenClient renders the inventory cards; feeding all
+        -- four listeners rebuilt every 3D shop viewport and tanked FPS.
+        if c.Script and c.Script.Name == "InventoryScreenClient" then
+            if pcall(c.Function, fake) then sent = sent + 1 end
         end
     end
     STATE.items = n
-    STATE.status = string.format("unlocked %d items / %d clients", n, sent)
+    STATE.status = string.format("unlocked %d items", n)
     STATE.Dirty = true
 end
 
--- Re-apply onGUI reopen / catalog refresh; no remote touched.
+-- Re-apply only when the inventory actually opens (not on a timer).
 local InventoryGui = getPath(LP:FindFirstChildOfClass("PlayerGui"), "Fluxo_Gui.Center.Inventory")
 if InventoryGui then
     track(InventoryGui:GetAttributeChangedSignal("PopupClosing"):Connect(function()
         if InventoryGui:GetAttribute("PopupClosing") == false then
-            task.defer(applyLocal)
+            task.defer(applyOnce)
         end
     end))
 end
 
-local lastApply = 0
-track(RunService.Heartbeat:Connect(function()
-    if not STATE.alive or not (CFG.Enabled and CFG.Reapply) then return end
-    local now = os.clock()
-    if now - lastApply > 2 then
-        lastApply = now
-        applyLocal()
+-- ---- Equip fix: convert server "not_owned" into a real local equip --------
+local originalHandlers = {}
+local function installEquipFix()
+    if type(getconnections) ~= "function" then return end
+    local resp = RS:FindFirstChild("EquipSkinResponse")
+    if not resp then return end
+    local okList, list = pcall(getconnections, resp.OnClientEvent)
+    if not okList or type(list) ~= "table" then return end
+
+    for _, c in ipairs(list) do
+        if c.Script and c.Script:IsDescendantOf(LP.PlayerScripts) then
+            local fn = c.Function
+            c:Disconnect()
+            table.insert(originalHandlers, { script = c.Script, fn = fn })
+            track(resp.OnClientEvent:Connect(function(ok, cat, id, extra, ...)
+                if CFG.Enabled and CFG.AutoEquipFix and ok == false
+                    and type(extra) == "string" and extra == "not_owned"
+                    and VALUE_OF[cat] then
+                    local val = LP:FindFirstChild(VALUE_OF[cat])
+                    if val then
+                        val.Value = id
+                        STATE.equips = STATE.equips + 1
+                        STATE.status = string.format("equipped %s / %s", cat, id)
+                        STATE.Dirty = true
+                    end
+                    -- Notify the game's own UI handlers as a successful equip
+                    pcall(fn, true, cat, id, extra, ...)
+                    return
+                end
+                pcall(fn, ok, cat, id, extra, ...)
+            end))
+        end
     end
-end))
+end
 
 -- ---- Native GUI -----------------------------------------------------------
 local C = {
@@ -200,12 +231,11 @@ local function makeToggle(text, key, y)
     btn.Activated:Connect(function()
         CFG[key] = not CFG[key]
         paint(); save()
-        if key == "Enabled" and CFG.Enabled then applyLocal() end
+        if key == "Enabled" and CFG.Enabled then applyOnce() end
     end)
-    return paint
 end
 makeToggle("UNLOCK ALL", "Enabled", 56)
-makeToggle("AUTO REAPPLY", "Reapply", 98)
+makeToggle("EQUIP FIX", "AutoEquipFix", 98)
 
 local dragging, ds, ps = false, nil, nil
 title.InputBegan:Connect(function(i)
@@ -236,5 +266,6 @@ GENV.__YDX_GTL_CLEANUP = function()
     pcall(function() sg:Destroy() end)
 end
 
-task.defer(applyLocal)
-print("[yDx | GoldToLegend] client-side unlock armed.")
+installEquipFix()
+task.defer(applyOnce)
+print("[yDx | GoldToLegend] unlock + equip fix armed (no timer).")
