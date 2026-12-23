@@ -15,7 +15,7 @@ local UIS = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 while not LP do task.wait(0.1); LP = Players.LocalPlayer end
 
-local CFG = { Enabled = true, AutoEquipFix = true }
+local CFG = { Enabled = true, AutoEquipFix = true, PistolSkin = "", RifleSkin = "", EffectsKill = "" }
 local STATE = { alive = true, items = 0, equips = 0, status = "idle", Dirty = true }
 local conns = {}
 local function track(c) table.insert(conns, c); return c end
@@ -27,6 +27,9 @@ pcall(function()
         if type(d) == "table" then
             if type(d.Enabled) == "boolean" then CFG.Enabled = d.Enabled end
             if type(d.AutoEquipFix) == "boolean" then CFG.AutoEquipFix = d.AutoEquipFix end
+            if type(d.PistolSkin) == "string" then CFG.PistolSkin = d.PistolSkin end
+            if type(d.RifleSkin) == "string" then CFG.RifleSkin = d.RifleSkin end
+            if type(d.EffectsKill) == "string" then CFG.EffectsKill = d.EffectsKill end
         end
     end
 end)
@@ -35,6 +38,7 @@ local function save()
     pcall(function()
         writefile(SAVE, game:GetService("HttpService"):JSONEncode({
             Enabled = CFG.Enabled, AutoEquipFix = CFG.AutoEquipFix,
+            PistolSkin = CFG.PistolSkin, RifleSkin = CFG.RifleSkin, EffectsKill = CFG.EffectsKill,
         }))
     end)
 end
@@ -58,42 +62,249 @@ local MODEL_FOLDER = {
     Fuzil   = "Fuzil",
 }
 
--- Build and equip a local Tool whose visual parts come from ZexisShared.GunModels.
--- The server only sends the real Tool on an owned EquipSkin; on a local equip we
--- replicate that same Tool client-side so the held weapon changes immediately.
-local function applyWeaponVisual(cat, id)
-    if cat == "Efeitos" then return end
-    local folderName = MODEL_FOLDER[cat]
-    local models = getPath(RS, "ZexisShared.GunModels." .. folderName)
+local function getSkinToolName(cat, id)
     local gdMod = getPath(RS, "ZexisShared.Catalogs.GunData")
-    if not (models and gdMod) then return end
+    if not gdMod then return id end
     local okG, GunData = pcall(require, gdMod)
-    if not okG then return end
-    local def = type(GunData[cat]) == "table" and GunData[cat][id]
-    local model = models:FindFirstChild((def and def.ToolName) or id)
-    if not model then return end
+    if okG and type(GunData[cat]) == "table" and type(GunData[cat][id]) == "table" then
+        return GunData[cat][id].ToolName or id
+    end
+    return id
+end
 
-    local ch = LP.Character
-    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-    if not (ch and hum) then return end
-
-    local old = ch:FindFirstChildOfClass("Tool")
-    if old then pcall(function() hum:UnequipTools() end); pcall(function() old:Destroy() end) end
-
-    local tool = Instance.new("Tool")
-    tool.Name = (def and def.ToolName) or id
-    tool.TextureId = model:IsA("Tool") and model.TextureId or ""
-    tool.RequiresHandle = false
-    tool.CanBeDropped = false
-    for _, child in ipairs(model:GetChildren()) do
-        local okCopy, clone = pcall(function() return child:Clone() end)
-        if okCopy and clone then
-            if clone:IsA("BasePart") then clone.Anchored = false end
-            clone.Parent = tool
+local function detectToolCategory(toolName)
+    local cfgMod = getPath(RS, "ZexisShared.Configuration." .. toolName)
+    if cfgMod and cfgMod:IsA("ModuleScript") then
+        local okC, cfg = pcall(require, cfgMod)
+        if okC and type(cfg) == "table" then
+            if cfg.GunType == "Pistol" or cfg.GunType == "Pistola" or cfg.Slot == "Secondary" then
+                return "Pistola"
+            elseif cfg.GunType == "Rifle" or cfg.GunType == "Fuzil" or cfg.Slot == "Primary" then
+                return "Fuzil"
+            end
         end
     end
-    tool.Parent = LP:FindFirstChildOfClass("Backpack") or ch
-    pcall(function() hum:EquipTool(tool) end)
+    local lower = string.lower(toolName)
+    if lower:find("glock") or lower:find("revolver") or lower:find("deagle") or lower:find("pistol") then
+        return "Pistola"
+    end
+    return "Fuzil"
+end
+
+local function patchTracerConfig(realToolName, skinToolName)
+    local realMod = getPath(RS, "ZexisShared.Configuration." .. realToolName)
+    local skinMod = getPath(RS, "ZexisShared.Configuration." .. skinToolName)
+    if not (realMod and skinMod and realMod:IsA("ModuleScript") and skinMod:IsA("ModuleScript")) then
+        return
+    end
+    local okR, realCfg = pcall(require, realMod)
+    local okS, skinCfg = pcall(require, skinMod)
+    if okR and okS and type(realCfg) == "table" and type(skinCfg) == "table" then
+        realCfg.TracerColor = skinCfg.TracerColor
+        realCfg.TracerColoridoMode = skinCfg.TracerColoridoMode
+        realCfg.TracerName = skinCfg.TracerName
+    end
+end
+
+-- The server builds the real Tool's Handle with Sound children (Fire/Empty/Reload)
+-- from Configuration[realToolName].Sounds. A local visual swap keeps the real
+-- Tool name, so the shot would still use the default sound. Copy the skin's
+-- sound config (SoundId + Volume) onto the existing Sound objects in the Handle.
+local function syncToolSounds(tool, skinToolName)
+    local cfgMod = getPath(RS, "ZexisShared.Configuration." .. skinToolName)
+    if not (cfgMod and cfgMod:IsA("ModuleScript")) then return end
+    local okC, cfg = pcall(require, cfgMod)
+    if not (okC and type(cfg) == "table" and type(cfg.Sounds) == "table") then return end
+
+    local parents = {}
+    local handle = tool:FindFirstChild("Handle")
+    if handle then table.insert(parents, handle) end
+    local model = tool:FindFirstChild("Model")
+    local mh = model and model:FindFirstChild("Handle")
+    if mh and mh ~= handle then table.insert(parents, mh) end
+    if #parents == 0 then return end
+
+    for soundName, spec in pairs(cfg.Sounds) do
+        if type(spec) == "table" and type(spec.Id) == "string" and spec.Id ~= "" then
+            for _, parent in ipairs(parents) do
+                local s = parent:FindFirstChild(soundName)
+                if not (s and s:IsA("Sound")) then
+                    s = Instance.new("Sound")
+                    s.Name = soundName
+                    if type(spec.RollOffMaxDistance) == "number" then s.RollOffMaxDistance = spec.RollOffMaxDistance end
+                    if type(spec.RollOffMinDistance) == "number" then s.RollOffMinDistance = spec.RollOffMinDistance end
+                    s.Parent = parent
+                end
+                s.SoundId = spec.Id
+                if type(spec.Volume) == "number" then s.Volume = spec.Volume end
+                if type(spec.PlaybackSpeed) == "number" then s.PlaybackSpeed = spec.PlaybackSpeed end
+            end
+        end
+    end
+end
+
+-- Skin-swap a real Tool non-destructively (keeps original Handle, Muzzle, Chamber
+-- and welds intact so shooting & animations never break).
+local function skinSwapTool(tool, cat, skinId)
+    if not (tool and tool:IsA("Tool") and cat ~= "Efeitos") then return end
+    if type(skinId) ~= "string" or skinId == "" then return end
+    local folderName = MODEL_FOLDER[cat]
+    local models = folderName and getPath(RS, "ZexisShared.GunModels." .. folderName)
+    if not models then return end
+
+    local skinToolName = getSkinToolName(cat, skinId)
+    local skinTool = models:FindFirstChild(skinToolName)
+    if not skinTool then return end
+
+    -- Always sync sounds before the early-return so tools swapped by an older
+    -- version of this script also get the custom shot sound.
+    if tool:GetAttribute("YDX_AppliedSound") ~= skinToolName then
+        pcall(syncToolSounds, tool, skinToolName)
+        tool:SetAttribute("YDX_AppliedSound", skinToolName)
+    end
+    if tool:GetAttribute("YDX_AppliedSkin") == skinToolName then return end
+
+    local realHandle = tool:FindFirstChild("Handle") or (tool:FindFirstChild("Model") and tool.Model:FindFirstChild("Handle"))
+    local srcModel = skinTool:FindFirstChild("Model")
+    local srcHandle = skinTool:FindFirstChild("Handle") or (srcModel and srcModel:FindFirstChild("Handle"))
+    if not (realHandle and realHandle:IsA("BasePart") and srcModel and srcHandle and srcHandle:IsA("BasePart")) then
+        return
+    end
+
+    -- Remove previous overlay if swapping skins
+    local oldOverlay = tool:FindFirstChild("YDX_SkinModel")
+    if oldOverlay then pcall(function() oldOverlay:Destroy() end) end
+
+    -- Hide original visual parts without destroying Handle/Muzzle/Chamber
+    local origModel = tool:FindFirstChild("Model")
+    if origModel then
+        for _, d in ipairs(origModel:GetDescendants()) do
+            if d:IsA("BasePart") and d ~= realHandle then
+                d.Transparency = 1
+            elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then
+                d.Enabled = false
+            end
+        end
+    end
+
+    -- Clone skin Model as YDX_SkinModel and weld to realHandle
+    local overlay = Instance.new("Model")
+    overlay.Name = "YDX_SkinModel"
+    local baseCF = realHandle.CFrame
+    local invSrc = srcHandle.CFrame:Inverse()
+    for _, c in ipairs(srcModel:GetChildren()) do
+        if c ~= srcHandle and (c:IsA("BasePart") or c:IsA("Model")) then
+            local okC, clone = pcall(function() return c:Clone() end)
+            if okC and clone then
+                if clone:IsA("BasePart") then
+                    clone.Anchored = false
+                    clone.CanCollide = false
+                    clone.Massless = true
+                    clone.CFrame = baseCF * (invSrc * c.CFrame)
+                    local w = Instance.new("WeldConstraint")
+                    w.Part0 = realHandle
+                    w.Part1 = clone
+                    w.Parent = clone
+                elseif clone:IsA("Model") then
+                    for _, d in ipairs(clone:GetDescendants()) do
+                        if d:IsA("BasePart") then
+                            d.Anchored = false
+                            d.CanCollide = false
+                            d.Massless = true
+                            d.CFrame = baseCF * (invSrc * d.CFrame)
+                            local w = Instance.new("WeldConstraint")
+                            w.Part0 = realHandle
+                            w.Part1 = d
+                            w.Parent = d
+                        end
+                    end
+                end
+                clone.Parent = overlay
+            end
+        end
+    end
+    overlay.Parent = tool
+
+    if skinTool:IsA("Tool") and skinTool.TextureId ~= "" then
+        tool.TextureId = skinTool.TextureId
+    end
+    tool:SetAttribute("YDX_AppliedSkin", skinToolName)
+    patchTracerConfig(tool.Name, skinToolName)
+end
+
+local function swapLobbyFlexModel(cat, skinId)
+    if cat == "Efeitos" or type(skinId) ~= "string" or skinId == "" then return end
+    local flexName = (cat == "Pistola") and "LobbyFlexModel" or "LobbyFlexRifleModel"
+    local ch = LP.Character
+    local flex = ch and ch:FindFirstChild(flexName)
+    if not flex then return end
+    local handleClone = flex:FindFirstChild("HandleClone")
+    if not (handleClone and handleClone:IsA("BasePart")) then return end
+
+    local folderName = MODEL_FOLDER[cat]
+    local models = folderName and getPath(RS, "ZexisShared.GunModels." .. folderName)
+    if not models then return end
+    local skinToolName = getSkinToolName(cat, skinId)
+    local skinTool = models:FindFirstChild(skinToolName)
+    local srcModel = skinTool and skinTool:FindFirstChild("Model")
+    local srcHandle = (skinTool and skinTool:FindFirstChild("Handle")) or (srcModel and srcModel:FindFirstChild("Handle"))
+    if not (srcModel and srcHandle and srcHandle:IsA("BasePart")) then return end
+    if flex:GetAttribute("YDX_AppliedSkin") == skinToolName then return end
+
+    for _, c in ipairs(flex:GetChildren()) do
+        if c ~= handleClone then
+            pcall(function() c:Destroy() end)
+        end
+    end
+
+    local baseCF = handleClone.CFrame
+    local invSrc = srcHandle.CFrame:Inverse()
+    for _, c in ipairs(srcModel:GetChildren()) do
+        if c ~= srcHandle and (c:IsA("BasePart") or c:IsA("Model")) then
+            local okC, clone = pcall(function() return c:Clone() end)
+            if okC and clone then
+                if clone:IsA("BasePart") then
+                    clone.Anchored = false
+                    clone.CanCollide = false
+                    clone.Massless = true
+                    clone.CFrame = baseCF * (invSrc * c.CFrame)
+                    local w = Instance.new("WeldConstraint")
+                    w.Part0 = handleClone
+                    w.Part1 = clone
+                    w.Parent = clone
+                elseif clone:IsA("Model") then
+                    for _, d in ipairs(clone:GetDescendants()) do
+                        if d:IsA("BasePart") then
+                            d.Anchored = false
+                            d.CanCollide = false
+                            d.Massless = true
+                            d.CFrame = baseCF * (invSrc * d.CFrame)
+                            local w = Instance.new("WeldConstraint")
+                            w.Part0 = handleClone
+                            w.Part1 = d
+                            w.Parent = d
+                        end
+                    end
+                end
+                clone.Parent = flex
+            end
+        end
+    end
+    flex:SetAttribute("YDX_AppliedSkin", skinToolName)
+end
+
+local function applyWeaponVisual(cat, id)
+    if cat == "Efeitos" then return end
+    pcall(swapLobbyFlexModel, cat, id)
+    for _, cont in ipairs({ LP.Character, LP:FindFirstChildOfClass("Backpack") }) do
+        if cont then
+            for _, t in ipairs(cont:GetChildren()) do
+                if t:IsA("Tool") and detectToolCategory(t.Name) == cat then
+                    pcall(skinSwapTool, t, cat, id)
+                end
+            end
+        end
+    end
 end
 
 local function buildCatalog()
@@ -163,38 +374,49 @@ if InventoryGui then
 end
 
 -- ---- Equip fix: convert server "not_owned" into a real local equip --------
-local originalHandlers = {}
 local function installEquipFix()
-    if type(getconnections) ~= "function" then return end
     local resp = RS:FindFirstChild("EquipSkinResponse")
     if not resp then return end
-    local okList, list = pcall(getconnections, resp.OnClientEvent)
-    if not okList or type(list) ~= "table" then return end
 
-    for _, c in ipairs(list) do
-        if c.Script and c.Script:IsDescendantOf(LP.PlayerScripts) then
-            local fn = c.Function
-            c:Disconnect()
-            table.insert(originalHandlers, { script = c.Script, fn = fn })
-            track(resp.OnClientEvent:Connect(function(ok, cat, id, extra, ...)
-                if CFG.Enabled and CFG.AutoEquipFix and ok == false
-                    and type(extra) == "string" and extra == "not_owned"
-                    and VALUE_OF[cat] then
-                    local val = LP:FindFirstChild(VALUE_OF[cat])
-                    if val then
-                        val.Value = id
-                        pcall(applyWeaponVisual, cat, id)
-                        STATE.equips = STATE.equips + 1
-                        STATE.status = string.format("equipped %s / %s", cat, id)
-                        STATE.Dirty = true
-                    end
-                    -- Notify the game's own UI handlers as a successful equip
-                    pcall(fn, true, cat, id, extra, ...)
-                    return
+    if type(GENV.__YDX_FLUXO_ORIG_HANDLERS) ~= "table" then
+        GENV.__YDX_FLUXO_ORIG_HANDLERS = {}
+    end
+    local origList = GENV.__YDX_FLUXO_ORIG_HANDLERS
+
+    if #origList == 0 and type(getconnections) == "function" then
+        local okList, list = pcall(getconnections, resp.OnClientEvent)
+        if okList and type(list) == "table" then
+            for _, c in ipairs(list) do
+                if c.Script and c.Script:IsDescendantOf(LP.PlayerScripts) then
+                    local fn = c.Function
+                    c:Disconnect()
+                    table.insert(origList, { script = c.Script, fn = fn })
                 end
-                pcall(fn, ok, cat, id, extra, ...)
-            end))
+            end
         end
+    end
+
+    for _, entry in ipairs(origList) do
+        local fn = entry.fn
+        track(resp.OnClientEvent:Connect(function(ok, cat, id, extra, ...)
+            if CFG.Enabled and CFG.AutoEquipFix and ok == false
+                and type(extra) == "string" and extra == "not_owned"
+                and VALUE_OF[cat] then
+                local val = LP:FindFirstChild(VALUE_OF[cat])
+                if val then
+                    val.Value = id
+                    CFG[VALUE_OF[cat]] = id
+                    save()
+                    pcall(applyWeaponVisual, cat, id)
+                    STATE.equips = STATE.equips + 1
+                    STATE.status = string.format("equipped %s / %s", cat, id)
+                    STATE.Dirty = true
+                end
+                pcall(fn, true, cat, id, extra, ...)
+                return
+            end
+            pcall(fn, ok, cat, id, extra, ...)
+        end))
     end
 end
 
@@ -232,7 +454,7 @@ local mc = Instance.new("UICorner", main); mc.CornerRadius = UDim.new(0, 10)
 local ms = Instance.new("UIStroke", main); ms.Color = C.Line; ms.Thickness = 1
 
 local title = Instance.new("TextLabel")
-title.Text = "GOLD TO LEGEND / UNLOCK ALL"
+title.Text = "Fluxo PVP Unlock ALL"
 title.Size = UDim2.new(1, -24, 0, 22)
 title.Position = UDim2.fromOffset(12, 10)
 title.BackgroundTransparency = 1
@@ -309,6 +531,46 @@ GENV.__YDX_FLUXO_CLEANUP = function()
     pcall(function() sg:Destroy() end)
 end
 
+local function watchContainerTools(cont)
+    if not cont then return end
+    track(cont.ChildAdded:Connect(function(child)
+        if not (STATE.alive and CFG.Enabled and CFG.AutoEquipFix) then return end
+        if child:IsA("Tool") then
+            local cat = detectToolCategory(child.Name)
+            local skinId = CFG[VALUE_OF[cat]]
+            if type(skinId) == "string" and skinId ~= "" then
+                task.defer(skinSwapTool, child, cat, skinId)
+            end
+        elseif child.Name == "LobbyFlexModel" and type(CFG.PistolSkin) == "string" and CFG.PistolSkin ~= "" then
+            task.defer(swapLobbyFlexModel, "Pistola", CFG.PistolSkin)
+        elseif child.Name == "LobbyFlexRifleModel" and type(CFG.RifleSkin) == "string" and CFG.RifleSkin ~= "" then
+            task.defer(swapLobbyFlexModel, "Fuzil", CFG.RifleSkin)
+        end
+    end))
+end
+
+local function applySavedPreset()
+    if not (CFG.Enabled and CFG.AutoEquipFix) then return end
+    for cat, valName in pairs(VALUE_OF) do
+        local skinId = CFG[valName]
+        if type(skinId) == "string" and skinId ~= "" then
+            local val = LP:FindFirstChild(valName)
+            if val then val.Value = skinId end
+            pcall(applyWeaponVisual, cat, skinId)
+        end
+    end
+end
+
+watchContainerTools(LP:FindFirstChildOfClass("Backpack"))
+watchContainerTools(LP.Character)
+track(LP.CharacterAdded:Connect(function(ch)
+    task.wait(0.25)
+    watchContainerTools(LP:FindFirstChildOfClass("Backpack"))
+    watchContainerTools(ch)
+    applySavedPreset()
+end))
+
 installEquipFix()
 task.defer(applyOnce)
-print("[yDx | Fluxo PVP] unlock + equip fix armed (no timer).")
+task.defer(applySavedPreset)
+print("[yDx | Fluxo PVP] unlock + equip + visual/sound/tracer fix armed.")

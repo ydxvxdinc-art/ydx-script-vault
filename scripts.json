@@ -792,10 +792,11 @@
         "badge": "CLIENT ONLY",
         "accent": "#f5b03a",
         "updated": "2026-12-23",
-        "description": "Feeds local SyncShopInventory once and converts not_owned into real local equip with weapon visual.",
+        "description": "Feeds local SyncShopInventory once, converts not_owned into real local equip, and applies the skin's weapon visual + custom shot sound onto the real Tool Handle.",
         "features": [
             "84 items unlocked locally",
             "Equip fix with weapon visual",
+            "Custom shot sound synced from skin config",
             "Zero periodic rebuild"
         ]
     }
