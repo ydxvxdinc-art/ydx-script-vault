@@ -800,5 +800,31 @@
             "Kill effects triggered locally (Ghost/Crystal attributes + FXOld particles)",
             "Zero periodic rebuild"
         ]
+    },
+    {
+        "id": "fluxo-hitbox",
+        "title": "Fluxo PVP - Head Hitbox Expander + Mobile GUI",
+        "game": "Fluxo PVP (8856451375)",
+        "placeIds": [
+            72538232960759,
+            73696150902554,
+            83590755974448,
+            99001115434148,
+            111845576534378,
+            131485468217850,
+            133451168835128
+        ],
+        "category": "HITBOX EXPANDER",
+        "file": "scripts/fluxo_hitbox.lua",
+        "badge": "HEAD HITBOX + MOBILE GUI",
+        "accent": "#4fe3ff",
+        "updated": "2026-12-23",
+        "description": "Expandir a hitbox real da cabeca dos alvos no Fluxo PVP com visual normal (SpecialMesh), GUI movel arrastavel, slider 1.0x-3.0x, presets, contorno opcional e persistencia de config.",
+        "features": [
+            "Hitbox real da cabeca 1.0x-3.0x",
+            "Visual do alvo inalterado (SpecialMesh)",
+            "GUI movel: arrastar, recolher, slider e presets",
+            "Reaplica em spawn/join e restaura ao desligar [H]"
+        ]
     }
 ]

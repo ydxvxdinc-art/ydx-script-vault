@@ -28,6 +28,7 @@ local SCRIPTS_BY_ID = {
     ["bladeball-unlock"]         = "scripts/bladeball_unlock_all.lua",
     ["flick-shot"]               = "scripts/flick_shot.lua",
     ["fluxo-unlock"]        = "scripts/fluxo_pvp_unlock_all.lua",
+    ["fluxo-hitbox"]        = "scripts/fluxo_hitbox.lua",
     ["jack-speed"]        = "scripts/jack_speed_bypass.lua",
     ["dpf-suite"]          = "scripts/vbl_suite.lua",
     ["volleyball-hitbox"]        = "scripts/volleyball_hitbox.lua",
