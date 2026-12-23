@@ -792,12 +792,15 @@
         "badge": "CLIENT ONLY",
         "accent": "#f5b03a",
         "updated": "2026-12-23",
-        "description": "Feeds local SyncShopInventory once, converts not_owned into real local equip, and applies the skin's weapon visual + custom shot sound onto the real Tool Handle.",
+        "description": "Unlocks all 84 weapon skins + 545 clothes locally, persists the chosen outfit + skin tone in lobby/match/respawn, converts not_owned into real local equip, applies weapon visual + custom shot sound, and fixes pistol/revolver previews that rendered pointing down.",
         "features": [
-            "84 items unlocked locally",
+            "84 weapon items unlocked locally",
+            "545 clothes unlocked in CustomizarBoneco2 (free catalog + full inventory feed)",
+            "Outfit + skin tone saved to ydx_fluxo_config.json and re-applied on spawn/respawn/map change",
             "Equip fix with weapon visual",
             "Custom shot sound synced from skin config",
             "Kill effects triggered locally (Ghost/Crystal attributes + FXOld particles)",
+            "Canonical gun templates fix downward pistol/revolver cards & previews",
             "Zero periodic rebuild"
         ]
     },

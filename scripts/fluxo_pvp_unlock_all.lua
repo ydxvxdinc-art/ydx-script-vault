@@ -4,6 +4,13 @@
 -- Equip works: EquipSkinResponse(false, cat, id, "not_owned") is converted into
 -- a real local equip by setting PistolSkin / RifleSkin / EffectsKill, whose
 -- Changed signals are already wired to InventoryScreenClient + AmmunationClient.
+-- Clothes: all 545 customization items unlocked in the UI (Constants +
+-- SyncCustomizacaoInventario) and equippable locally through the game's own
+-- CustomizacaoAplicador; the chosen outfit is persisted and re-applied on every
+-- respawn / map change so the skin stays identical everywhere.
+-- Gun previews: Glock templates are stored rotated (~-70 deg pitch) in
+-- ReplicatedStorage, so shop cards/previews render pistols pointing down.
+-- Templates + already-built shop StaticModels are canonicalized client-side.
 -- ============================================================================
 local GENV = (getgenv and getgenv()) or _G
 if type(GENV.__YDX_FLUXO_CLEANUP) == "function" then pcall(GENV.__YDX_FLUXO_CLEANUP) end
@@ -15,8 +22,15 @@ local UIS = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 while not LP do task.wait(0.1); LP = Players.LocalPlayer end
 
-local CFG = { Enabled = true, AutoEquipFix = true, PistolSkin = "", RifleSkin = "", EffectsKill = "" }
-local STATE = { alive = true, items = 0, equips = 0, status = "idle", Dirty = true }
+local CFG = {
+    Enabled = true, AutoEquipFix = true,
+    PistolSkin = "", RifleSkin = "", EffectsKill = "",
+    UnlockClothes = true, Visual = {}, SkinTone = "",
+}
+local STATE = {
+    alive = true, items = 0, equips = 0, status = "idle", Dirty = true,
+    applying = false, localEmit = false, outfitApplies = 0,
+}
 local conns = {}
 local function track(c) table.insert(conns, c); return c end
 
@@ -30,6 +44,13 @@ pcall(function()
             if type(d.PistolSkin) == "string" then CFG.PistolSkin = d.PistolSkin end
             if type(d.RifleSkin) == "string" then CFG.RifleSkin = d.RifleSkin end
             if type(d.EffectsKill) == "string" then CFG.EffectsKill = d.EffectsKill end
+            if type(d.UnlockClothes) == "boolean" then CFG.UnlockClothes = d.UnlockClothes end
+            if type(d.Visual) == "table" then
+                for k, v in pairs(d.Visual) do
+                    if type(k) == "string" and type(v) == "string" and v ~= "" then CFG.Visual[k] = v end
+                end
+            end
+            if type(d.SkinTone) == "string" then CFG.SkinTone = d.SkinTone end
         end
     end
 end)
@@ -39,6 +60,7 @@ local function save()
         writefile(SAVE, game:GetService("HttpService"):JSONEncode({
             Enabled = CFG.Enabled, AutoEquipFix = CFG.AutoEquipFix,
             PistolSkin = CFG.PistolSkin, RifleSkin = CFG.RifleSkin, EffectsKill = CFG.EffectsKill,
+            UnlockClothes = CFG.UnlockClothes, Visual = CFG.Visual, SkinTone = CFG.SkinTone,
         }))
     end)
 end
@@ -640,6 +662,859 @@ local function installKillEffectFix()
     end
 end
 
+-- ---- Clothes unlock all + persistent outfit --------------------------------
+-- CustomizacaoCatalogo.PossuiItem is forced true through the shared Constants
+-- table (TodosItensLivres + MostrarApenasPossuidos=false) and the UI inventory
+-- signal is fed a full 545-item table via SyncCustomizacaoInventario. The server
+-- rejects unowned equips (and requires the menu open), so clicks on the
+-- CustomizarBoneco2 buttons are mirrored locally: the chosen visual is saved to
+-- ydx_fluxo_config.json and applied with the game's own CustomizacaoAplicador on
+-- spawn, respawn, map change and any server overwrite (cheap 0.35s check).
+local CLOTH = {
+    cats = { "Shirt", "Pant", "Face", "Hat", "Hair", "Glasses", "Mask", "Belt", "Backpack" },
+    accCats = { "Hat", "Hair", "Glasses", "Mask", "Belt", "Backpack" },
+    required = { Shirt = true, Pant = true, Face = true },
+    idToCat = {},
+    mods = nil,
+    remotes = nil,
+    ready = false,
+    lastPoll = 0,
+    uiHooked = {},
+    toneHooked = {},
+    respHooked = false,
+    faceTexCache = {},
+    brickCache = {},
+    assetCache = {},
+    tones = { "escuro", "medio", "moreno", "claro" },
+    toneColors = {
+        escuro = Color3.fromRGB(105, 64, 40),
+        medio = Color3.fromRGB(124, 92, 70),
+        moreno = Color3.fromRGB(204, 142, 105),
+        claro = Color3.fromRGB(234, 184, 146),
+    },
+}
+
+local function getClothMods()
+    if CLOTH.mods then return CLOTH.mods end
+    local mod = RS:FindFirstChild("Modulos")
+    if not mod then return nil end
+    local okA, Aplicador = pcall(require, mod:FindFirstChild("CustomizacaoAplicador"))
+    local okC, Catalogo = pcall(require, mod:FindFirstChild("CustomizacaoCatalogo"))
+    local okT, Tons = pcall(require, mod:FindFirstChild("CustomizacaoTonsDePele"))
+    if not (okA and okC and type(Aplicador) == "table" and type(Catalogo) == "table") then return nil end
+    CLOTH.mods = {
+        Aplicador = Aplicador,
+        Catalogo = Catalogo,
+        Tons = (okT and type(Tons) == "table") and Tons or nil,
+    }
+    if CLOTH.mods.Tons and type(CLOTH.mods.Tons.ids) == "table" then
+        CLOTH.tones = CLOTH.mods.Tons.ids
+    end
+    for _, c in ipairs(CLOTH.cats) do
+        local info = Catalogo.GetCategoriaInfo(c)
+        if info and type(info.data) == "table" then
+            for id in pairs(info.data) do CLOTH.idToCat[id] = c end
+        end
+    end
+    return CLOTH.mods
+end
+
+local function getClothRemotes()
+    if CLOTH.remotes and CLOTH.remotes.Parent then return CLOTH.remotes end
+    local r = RS:FindFirstChild("CustomizacaoRemotes")
+    if r then CLOTH.remotes = r end
+    return CLOTH.remotes
+end
+
+local function copyVisual(src)
+    local t = {}
+    if type(src) == "table" then
+        for k, v in pairs(src) do
+            if type(k) == "string" and type(v) == "string" and v ~= "" then t[k] = v end
+        end
+    end
+    return t
+end
+
+local function sanitizeVisual(src)
+    local mods = getClothMods()
+    if not mods then return copyVisual(src) end
+    local out = {}
+    if type(src) == "table" then
+        for _, c in ipairs(CLOTH.cats) do
+            local v = src[c]
+            if type(v) == "string" and v ~= "" and mods.Catalogo.GetItem(c, v) then
+                out[c] = v
+            elseif CLOTH.required[c] then
+                local def = mods.Catalogo.GetDefaultId(c)
+                if def then out[c] = def end
+            end
+        end
+    end
+    return out
+end
+
+local function sameVisual(a, b)
+    for k, v in pairs(a or {}) do
+        if (b or {})[k] ~= v then return false end
+    end
+    for k, v in pairs(b or {}) do
+        if (a or {})[k] ~= v then return false end
+    end
+    return true
+end
+
+local function resolveItemAsset(cat, id, item)
+    local cached = CLOTH.assetCache[id]
+    if cached ~= nil then
+        if cached == false then return nil end
+        return cached
+    end
+    local found = nil
+    local assets = RS:FindFirstChild("CustomizacaoAssets")
+    if assets then
+        found = assets:FindFirstChild(id, true)
+    end
+    if not found then
+        local legacy = {
+            Shirt = "Shirts", Pant = "Pants", Face = "Faces", Hat = "Hat",
+            Hair = "Hair", Glasses = "Glasses", Mask = "Mask",
+        }
+        local folder = legacy[cat]
+        if folder then
+            local ac = RS:FindFirstChild("AvatarCreator")
+            local storage = ac and ac:FindFirstChild("Storage")
+            if storage then
+                local ref = (item and item.ref) or id
+                local genders = (item and item.gender) and { item.gender } or { "unisex", "male", "female" }
+                for _, g in ipairs(genders) do
+                    local gf = storage:FindFirstChild(g)
+                    local cf = gf and gf:FindFirstChild(folder)
+                    local f = cf and cf:FindFirstChild(ref)
+                    if f then found = f; break end
+                end
+            end
+        end
+    end
+    CLOTH.assetCache[id] = found or false
+    return found
+end
+
+local function faceTextureFor(id)
+    local cached = CLOTH.faceTexCache[id]
+    if cached ~= nil then
+        if cached == false then return nil end
+        return cached
+    end
+    local mods = getClothMods()
+    local tex = false
+    if mods then
+        local item = mods.Catalogo.GetItem("Face", id)
+        if item then
+            local asset = resolveItemAsset("Face", id, item)
+            if asset and asset:IsA("Decal") then tex = asset.Texture end
+        end
+    end
+    CLOTH.faceTexCache[id] = tex
+    if tex == false then return nil end
+    return tex
+end
+
+local function brickForTone(tone)
+    local cached = CLOTH.brickCache[tone]
+    if cached ~= nil then
+        if cached == false then return nil end
+        return cached
+    end
+    local color = CLOTH.toneColors[tone]
+    local mods = getClothMods()
+    if mods and mods.Tons then
+        local tom = mods.Tons.GetTom(tone)
+        if tom and tom.color then color = tom.color end
+    end
+    local brick = false
+    if color then
+        local ok, b = pcall(BrickColor.new, color)
+        if ok and b then brick = b end
+    end
+    CLOTH.brickCache[tone] = brick
+    if brick == false then return nil end
+    return brick
+end
+
+-- Self-contained mirror of CustomizacaoAplicador so the outfit still applies
+-- in places that do not replicate Modulos.CustomizacaoCatalogo (matches/FFA).
+local function weldAccessoryLocal(ch, handle, attachment)
+    local target, att = nil, nil
+    for _, d in ipairs(ch:GetDescendants()) do
+        if d:IsA("BasePart") then
+            local a = d:FindFirstChild(attachment.Name)
+            if a and a:IsA("Attachment") then target = d; att = a; break end
+        end
+    end
+    if not (target and att) then return false end
+    handle.CFrame = target.CFrame * att.CFrame * attachment.CFrame:Inverse()
+    local w = Instance.new("Weld")
+    w.Name = "AccessoryWeld"
+    w.Part0 = target
+    w.Part1 = handle
+    w.C0 = att.CFrame
+    w.C1 = attachment.CFrame
+    w.Parent = handle
+    return true
+end
+
+local function applyItemLocal(ch, cat, id, item)
+    local asset = resolveItemAsset(cat, id, item)
+    if not asset then return false end
+    if cat == "Shirt" or cat == "Pant" then
+        local cls = (cat == "Shirt") and "Shirt" or "Pants"
+        local prop = (cat == "Shirt") and "ShirtTemplate" or "PantsTemplate"
+        local obj = ch:FindFirstChildOfClass(cls)
+        if not obj then
+            obj = Instance.new(cls)
+            obj.Name = cls
+            obj.Parent = ch
+        end
+        local ok = pcall(function() obj[prop] = asset[prop] end)
+        if not ok then return false end
+        obj:SetAttribute("CustomizacaoCategoria", cat)
+        obj:SetAttribute("CustomizacaoItemId", id)
+        return true
+    elseif cat == "Face" then
+        if not asset:IsA("Decal") then return false end
+        local tex = asset.Texture
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local f = d:FindFirstChild("face")
+                if f and f:IsA("Decal") then f.Texture = tex end
+            end
+        end
+        return true
+    else
+        local okC, clone = pcall(function() return asset:Clone() end)
+        if not (okC and clone) then return false end
+        clone:SetAttribute("CustomizacaoCategoria", cat)
+        clone:SetAttribute("CustomizacaoItemId", id)
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum:AddAccessory(clone) end) end
+        if not clone.Parent then clone.Parent = ch end
+        local handle = clone:FindFirstChild("Handle")
+        if handle and handle:IsA("BasePart")
+            and not (handle:FindFirstChildWhichIsA("Weld") or handle:FindFirstChildWhichIsA("Motor6D")) then
+            local att = handle:FindFirstChildWhichIsA("Attachment")
+            if att then weldAccessoryLocal(ch, handle, att) end
+        end
+        return true
+    end
+end
+
+local function applyOutfitLocal(ch, desired)
+    local sg = ch:FindFirstChild("Shirt Graphic")
+    if sg then sg:Destroy() end
+    for _, c in ipairs(ch:GetChildren()) do
+        if c:IsA("Accessory") then c:Destroy() end
+    end
+    local mods = getClothMods()
+    local applied = 0
+    for _, cat in ipairs(CLOTH.cats) do
+        local id = desired[cat]
+        if id then
+            local item = nil
+            if mods and mods.Catalogo then item = mods.Catalogo.GetItem(cat, id) end
+            if applyItemLocal(ch, cat, id, item) then applied = applied + 1 end
+        end
+    end
+    return applied
+end
+
+local function applyToneLocal(ch, brick)
+    local bc = ch:FindFirstChildOfClass("BodyColors")
+    if not bc then
+        bc = Instance.new("BodyColors")
+        bc.Name = "BodyColors"
+        bc.Parent = ch
+    end
+    bc.HeadColor = brick
+    bc.TorsoColor = brick
+    bc.LeftArmColor = brick
+    bc.RightArmColor = brick
+    bc.LeftLegColor = brick
+    bc.RightLegColor = brick
+    for _, d in ipairs(ch:GetDescendants()) do
+        if d:IsA("BasePart") and d:GetAttribute("l") ~= nil then
+            d.BrickColor = brick
+        end
+    end
+end
+
+local function effectiveVisual(desired)
+    local out = {}
+    local mods = getClothMods()
+    for _, cat in ipairs(CLOTH.cats) do
+        local id = desired[cat]
+        if id then
+            local item = nil
+            if mods and mods.Catalogo then item = mods.Catalogo.GetItem(cat, id) end
+            if resolveItemAsset(cat, id, item) then out[cat] = id end
+        end
+    end
+    return out
+end
+
+local function outfitMatches(ch, desired, tone)
+    local mods = getClothMods()
+    if not (ch and ch.Parent and mods) then return true end
+    for _, pair in ipairs({ { "Shirt", "Shirt" }, { "Pant", "Pants" } }) do
+        local cat, cls = pair[1], pair[2]
+        local obj = ch:FindFirstChildOfClass(cls)
+        local want = desired[cat]
+        if want and (not obj or obj:GetAttribute("CustomizacaoItemId") ~= want) then return false end
+    end
+    local wantAcc, wantCount = {}, 0
+    for _, cat in ipairs(CLOTH.accCats) do
+        local id = desired[cat]
+        if id then
+            wantAcc[cat .. ":" .. id] = true
+            wantCount = wantCount + 1
+        end
+    end
+    local curCount = 0
+    for _, c in ipairs(ch:GetChildren()) do
+        if c:IsA("Accessory") then
+            curCount = curCount + 1
+            local key = tostring(c:GetAttribute("CustomizacaoCategoria")) .. ":" .. tostring(c:GetAttribute("CustomizacaoItemId"))
+            if not wantAcc[key] then return false end
+        end
+    end
+    if curCount ~= wantCount then return false end
+    local wantFace = desired.Face
+    if wantFace then
+        local head = ch:FindFirstChild("Head")
+        local face = head and head:FindFirstChild("face")
+        if not face then return false end
+        local tex = faceTextureFor(wantFace)
+        if tex and face.Texture ~= tex then return false end
+    end
+    if tone and tone ~= "" then
+        local wantColor = brickForTone(tone)
+        if wantColor then
+            local bc = ch:FindFirstChildOfClass("BodyColors")
+            if not bc then return false end
+            if bc.HeadColor ~= wantColor or bc.TorsoColor ~= wantColor
+                or bc.LeftLegColor ~= wantColor or bc.RightLegColor ~= wantColor then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function applyOutfit(force)
+    if not (CFG.Enabled and CFG.UnlockClothes) then return end
+    local ch = LP.Character
+    if not (ch and ch.Parent) then return end
+    local desired = effectiveVisual(sanitizeVisual(CFG.Visual))
+    if next(desired) == nil then return end
+    if not force and outfitMatches(ch, desired, CFG.SkinTone) then return end
+    if STATE.applying then return end
+    STATE.applying = true
+    local okA, count = pcall(applyOutfitLocal, ch, desired)
+    if CFG.SkinTone ~= "" then
+        local brick = brickForTone(CFG.SkinTone)
+        if brick then pcall(applyToneLocal, ch, brick) end
+    end
+    STATE.applying = false
+    if okA then
+        STATE.outfitApplies = (STATE.outfitApplies or 0) + 1
+    end
+end
+
+local function setCatalogFree(on)
+    pcall(function()
+        local cm = RS:FindFirstChild("Constants")
+        if not cm then return end
+        local ok, Constants = pcall(require, cm)
+        if ok and type(Constants) == "table" and type(Constants.Customizacao2) == "table" then
+            Constants.Customizacao2.TodosItensLivres = on and true or false
+            Constants.Customizacao2.MostrarApenasPossuidos = not on
+        end
+    end)
+end
+
+local function fullClothesInventory()
+    local mods = getClothMods()
+    if not mods then return nil end
+    local inv = {}
+    for _, c in ipairs(CLOTH.cats) do
+        local info = mods.Catalogo.GetCategoriaInfo(c)
+        local t = {}
+        if info and type(info.data) == "table" then
+            for id in pairs(info.data) do t[id] = true end
+        end
+        inv[c] = t
+    end
+    return inv
+end
+
+local function fireClientEvent(ev, ...)
+    if not ev then return false end
+    if type(firesignal) == "function" then
+        if pcall(firesignal, ev, ...) then return true end
+    end
+    local okL, list = false, nil
+    if type(getconnections) == "function" then okL, list = pcall(getconnections, ev) end
+    if okL and type(list) == "table" then
+        local any = false
+        for _, c in ipairs(list) do
+            local f = connFunction(c)
+            if f then
+                pcall(f, ...)
+                any = true
+            end
+        end
+        return any
+    end
+    return false
+end
+
+local function broadcastClothesInventory()
+    local r = getClothRemotes()
+    local ev = r and r:FindFirstChild("SyncCustomizacaoInventario")
+    local inv = fullClothesInventory()
+    if ev and inv then return fireClientEvent(ev.OnClientEvent, inv) end
+    return false
+end
+
+local function emitClothesResponse(ok, action, payload, err)
+    local r = getClothRemotes()
+    local ev = r and r:FindFirstChild("CustomizacaoResponse")
+    if not ev then return end
+    STATE.localEmit = true
+    fireClientEvent(ev.OnClientEvent, ok, action, payload, err)
+    STATE.localEmit = false
+end
+
+local function initClothesFromServer()
+    local mods = getClothMods()
+    local r = getClothRemotes()
+    if not (mods and r) then return false end
+    local getter = r:FindFirstChild("GetCustomizacaoData")
+    if not getter then return false end
+    local ok, data = pcall(function() return getter:InvokeServer() end)
+    if not (ok and type(data) == "table") then return false end
+    local vis = type(data.visual) == "table" and data.visual or {}
+    if next(CFG.Visual) ~= nil then
+        local clean = sanitizeVisual(CFG.Visual)
+        if next(clean) ~= nil then CFG.Visual = clean end
+    end
+    if next(CFG.Visual) == nil then
+        CFG.Visual = sanitizeVisual(vis.atual)
+        if type(vis.skinTone) == "string" and vis.skinTone ~= "" then
+            CFG.SkinTone = vis.skinTone
+        elseif mods.Tons and mods.Tons.GetDefaultId then
+            CFG.SkinTone = mods.Tons.GetDefaultId() or "moreno"
+        end
+        if CFG.SkinTone == "" then CFG.SkinTone = "moreno" end
+        save()
+    end
+    if CFG.SkinTone == "" and mods.Tons and mods.Tons.GetDefaultId then
+        CFG.SkinTone = mods.Tons.GetDefaultId() or "moreno"
+    end
+    CLOTH.ready = true
+    if CFG.Enabled and CFG.UnlockClothes then
+        setCatalogFree(true)
+        broadcastClothesInventory()
+        applyOutfit(true)
+    end
+    return true
+end
+
+local function restoreServerOutfit()
+    local mods = getClothMods()
+    local r = getClothRemotes()
+    if not mods then return end
+    local function restoreLocal(vis)
+        local ch = LP.Character
+        if not (ch and ch.Parent) then return end
+        STATE.applying = true
+        pcall(applyOutfitLocal, ch, {})
+        local atual = type(vis.atual) == "table" and vis.atual or {}
+        for _, cat in ipairs(CLOTH.cats) do
+            local id = atual[cat]
+            if type(id) == "string" and id ~= "" then
+                local item = mods.Catalogo and mods.Catalogo.GetItem(cat, id) or nil
+                applyItemLocal(ch, cat, id, item)
+            end
+        end
+        if type(vis.skinTone) == "string" and vis.skinTone ~= "" then
+            local brick = brickForTone(vis.skinTone)
+            if brick then pcall(applyToneLocal, ch, brick) end
+        end
+        STATE.applying = false
+    end
+    local getter = r and r:FindFirstChild("GetCustomizacaoData")
+    if not getter then
+        pcall(restoreLocal, {})
+        return
+    end
+    task.spawn(function()
+        local ok, data = pcall(function() return getter:InvokeServer() end)
+        if not (ok and type(data) == "table") then return end
+        local vis = type(data.visual) == "table" and data.visual or {}
+        restoreLocal(vis)
+    end)
+end
+
+local function onClothesToggle(on)
+    if on and CFG.Enabled then
+        setCatalogFree(true)
+        broadcastClothesInventory()
+        if CLOTH.ready or next(CFG.Visual) ~= nil then applyOutfit(true) end
+        task.spawn(function()
+            if not CLOTH.ready then initClothesFromServer() end
+        end)
+    else
+        setCatalogFree(false)
+        restoreServerOutfit()
+    end
+end
+
+local function hookClothesResponse()
+    if CLOTH.respHooked then return end
+    local r = getClothRemotes()
+    if not r then return end
+    local ev = r:FindFirstChild("CustomizacaoResponse")
+    if not ev then return end
+    CLOTH.respHooked = true
+    track(ev.OnClientEvent:Connect(function(ok, action, payload, err)
+        if STATE.localEmit then return end
+        if not ok or type(payload) ~= "table" then return end
+        local mods = getClothMods()
+        if not mods then return end
+        local changed = false
+        -- "equipar" responses are intentionally NOT adopted: every item click is
+        -- mirrored locally, and server replies can be delayed/cooldown-rejected
+        -- and would overwrite an unowned local pick with the old server outfit.
+        if (action == "vestir_slot" or action == "resetar")
+            and type(payload.atual) == "table" then
+            local v = sanitizeVisual(payload.atual)
+            if next(v) ~= nil and not sameVisual(v, CFG.Visual) then
+                CFG.Visual = v
+                changed = true
+            end
+            if type(payload.skinTone) == "string" and payload.skinTone ~= ""
+                and payload.skinTone ~= CFG.SkinTone then
+                CFG.SkinTone = payload.skinTone
+                changed = true
+            end
+        elseif action == "tom_de_pele" and type(payload.skinTone) == "string"
+            and payload.skinTone ~= "" then
+            if payload.skinTone ~= CFG.SkinTone then
+                CFG.SkinTone = payload.skinTone
+                changed = true
+            end
+        end
+        if changed then
+            save()
+            STATE.status = "roupa sincronizada (" .. tostring(action) .. ")"
+            STATE.Dirty = true
+            if CFG.Enabled and CFG.UnlockClothes then
+                task.defer(function() applyOutfit(true) end)
+            end
+        end
+    end))
+end
+
+local function onClothItemClicked(frame)
+    if not (STATE.alive and CFG.Enabled and CFG.UnlockClothes) then return end
+    local mods = getClothMods()
+    if not mods then return end
+    local id = string.gsub(frame.Name, "^0_", "")
+    local cat = CLOTH.idToCat[id]
+    if not cat then return end
+    local opt = mods.Catalogo.PodeFicarVazio(cat)
+    local cur = CFG.Visual[cat]
+    if cur == id and not opt then return end
+    local newV = copyVisual(CFG.Visual)
+    if cur == id and opt then
+        newV[cat] = nil
+    else
+        newV[cat] = id
+    end
+    local clean = sanitizeVisual(newV)
+    if sameVisual(clean, CFG.Visual) then return end
+    CFG.Visual = clean
+    save()
+    applyOutfit(true)
+    STATE.status = string.format("roupa %s/%s", cat, tostring(CFG.Visual[cat] or "off"))
+    STATE.Dirty = true
+    local snapshot = copyVisual(CFG.Visual)
+    local tone = CFG.SkinTone
+    task.defer(function()
+        emitClothesResponse(true, "equipar", { atual = snapshot, skinTone = tone }, nil)
+    end)
+end
+
+local function hookItemFrame(frame)
+    if not frame or CLOTH.uiHooked[frame] then return end
+    local btn = frame:FindFirstChild("Button")
+    if not (btn and btn:IsA("GuiButton")) then return end
+    CLOTH.uiHooked[frame] = true
+    track(btn.Activated:Connect(function()
+        pcall(onClothItemClicked, frame)
+    end))
+end
+
+local function hookToneButton(child)
+    if not (child and child:IsA("GuiButton")) or CLOTH.toneHooked[child] then return end
+    CLOTH.toneHooked[child] = true
+    track(child.Activated:Connect(function()
+        if not (STATE.alive and CFG.Enabled and CFG.UnlockClothes) then return end
+        local toneId = CLOTH.tones[child.LayoutOrder]
+        if not toneId then return end
+        CFG.SkinTone = toneId
+        save()
+        applyOutfit(true)
+        STATE.status = "tom de pele " .. toneId
+        STATE.Dirty = true
+        task.defer(function()
+            emitClothesResponse(true, "tom_de_pele", { skinTone = toneId }, nil)
+        end)
+    end))
+end
+
+local function hookCustomizeUI(gui)
+    if not gui or CLOTH.gui == gui then return end
+    CLOTH.gui = gui
+    local sf = getPath(gui, "Items.ScrollingFrame")
+    if sf then
+        for _, child in ipairs(sf:GetChildren()) do
+            if child:IsA("Frame") then task.defer(function() hookItemFrame(child) end) end
+        end
+        track(sf.ChildAdded:Connect(function(child)
+            if not child:IsA("Frame") then return end
+            if child:FindFirstChild("Button") then
+                hookItemFrame(child)
+            else
+                task.defer(function()
+                    local btn = child:WaitForChild("Button", 1)
+                    if btn then hookItemFrame(child) end
+                end)
+            end
+        end))
+    end
+    local content = getPath(gui, "CorDaPele.Content")
+    if content then
+        for _, child in ipairs(content:GetChildren()) do hookToneButton(child) end
+        track(content.ChildAdded:Connect(function(child)
+            task.defer(function() hookToneButton(child) end)
+        end))
+    end
+end
+
+local function watchCustomizeUI()
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    if not pg then return end
+    local gui = pg:FindFirstChild("CustomizarBoneco2")
+    if gui then hookCustomizeUI(gui) end
+    track(pg.ChildAdded:Connect(function(c)
+        if c.Name == "CustomizarBoneco2" then hookCustomizeUI(c) end
+    end))
+end
+
+local function startClothes()
+    if CFG.Enabled and CFG.UnlockClothes then pcall(applyOutfit, true) end
+    watchCustomizeUI()
+    local mods = getClothMods()
+    if not mods then return end
+    hookClothesResponse()
+    local okInit = initClothesFromServer()
+    for _ = 1, 6 do
+        if CLOTH.ready and okInit then break end
+        task.wait(0.8)
+        if not CLOTH.ready then okInit = initClothesFromServer() end
+    end
+    if CFG.Enabled and CFG.UnlockClothes then
+        setCatalogFree(true)
+        broadcastClothesInventory()
+        if CLOTH.ready then applyOutfit(true) end
+    end
+end
+
+-- ---- Gun shop/preview orientation fix --------------------------------------
+-- Glock templates in ZexisShared.GunModels.Glock are stored rotated about
+-- (-70 deg pitch) while Fuzil templates are canonical (barrel -Z, up +Y).
+-- ArmasShopClient clones Model parts verbatim into the shop cards and the
+-- sidebar preview, so every pistol card renders pointing down. Canonicalize the
+-- rotated templates locally (rigid rotation of every part: relative transforms
+-- inside the template stay identical, so held-tool swap works unchanged) and
+-- rotate the already-built shop StaticModels / preview model the same way.
+-- Reversible: original CFrames are restored by __YDX_FLUXO_CLEANUP.
+local GUNFIX = {
+    orig = {},
+    origModels = {},
+    corrections = {},
+    templateSigs = {},
+    shopDone = {},
+    templatesDone = false,
+    attempts = 0,
+    lastTry = 0,
+    count = 0,
+}
+
+local function getGunDataToolName(id)
+    local gdMod = getPath(RS, "ZexisShared.Catalogs.GunData")
+    if not gdMod then return nil end
+    local ok, GD = pcall(require, gdMod)
+    if not (ok and type(GD) == "table") then return nil end
+    for _, cat in ipairs({ "Pistola", "Fuzil" }) do
+        local def = type(GD[cat]) == "table" and GD[cat][id]
+        if type(def) == "table" and type(def.ToolName) == "string" then return def.ToolName end
+    end
+    return nil
+end
+
+local function findTemplateNameForCard(cardName)
+    local gs = getPath(RS, "ZexisShared.GunModels")
+    if gs then
+        for _, folder in ipairs(gs:GetChildren()) do
+            if folder:FindFirstChild(cardName) then return cardName end
+        end
+    end
+    return getGunDataToolName(cardName)
+end
+
+local function previewNeedsFix(model, toolName)
+    local sig = GUNFIX.templateSigs[toolName]
+    if not sig then return false end
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") then
+            for _, entry in ipairs(sig) do
+                if entry.name == p.Name and entry.size == p.Size and entry.cf == p.CFrame then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function matchPreviewModelTool(model)
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") then
+            for toolName, sig in pairs(GUNFIX.templateSigs) do
+                for _, entry in ipairs(sig) do
+                    if entry.name == p.Name and entry.size == p.Size and entry.cf == p.CFrame then
+                        return toolName
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function canonicalizeGunTemplates()
+    if GUNFIX.templatesDone then return end
+    local gs = getPath(RS, "ZexisShared.GunModels")
+    if not gs then return end
+    for _, folder in ipairs(gs:GetChildren()) do
+        for _, tool in ipairs(folder:GetChildren()) do
+            if tool:IsA("Tool") or tool:IsA("Model") then
+                local model = tool:FindFirstChild("Model")
+                local hc = model and (model:FindFirstChild("HandleClone") or model:FindFirstChild("Handle"))
+                if model and hc and hc:IsA("BasePart") then
+                    local cur = hc.CFrame
+                    local rx, _, rz = cur:ToOrientation()
+                    local rotated = math.abs(rx) > 0.052 or math.abs(rz) > 0.052
+                    if rotated then
+                        local sig = {}
+                        for _, d in ipairs(model:GetDescendants()) do
+                            if d:IsA("BasePart") and d.Transparency < 1 then
+                                table.insert(sig, { name = d.Name, size = d.Size, cf = d.CFrame })
+                            end
+                        end
+                        GUNFIX.templateSigs[tool.Name] = sig
+                        local pos = cur.Position
+                        local rotOnly = cur - pos
+                        local R = rotOnly:Inverse()
+                        local delta = CFrame.new(pos) * R * CFrame.new(-pos)
+                        GUNFIX.corrections[tool.Name] = { R = R, folder = folder.Name }
+                        local function rotPart(p)
+                            if p:IsA("BasePart") then
+                                if GUNFIX.orig[p] == nil then GUNFIX.orig[p] = p.CFrame end
+                                p.CFrame = delta * p.CFrame
+                            end
+                        end
+                        for _, c in ipairs(tool:GetChildren()) do
+                            if c:IsA("BasePart") then rotPart(c) end
+                        end
+                        for _, d in ipairs(model:GetDescendants()) do
+                            if d:IsA("BasePart") then rotPart(d) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    GUNFIX.templatesDone = true
+    if next(GUNFIX.corrections) ~= nil then
+        STATE.status = "armas: previews corrigidos"
+        STATE.Dirty = true
+    end
+end
+
+local function rotatePreviewModel(model, corr)
+    if not (model and corr and corr.R) then return end
+    local center = model:GetPivot().Position
+    local okBB, bb = pcall(function() return model:GetBoundingBox() end)
+    if okBB and bb then center = bb.Position end
+    local M = CFrame.new(center) * corr.R * CFrame.new(-center)
+    local saved = {}
+    for _, p in ipairs(model:GetDescendants()) do
+        if p:IsA("BasePart") then
+            saved[p] = p.CFrame
+            p.CFrame = M * p.CFrame
+        end
+    end
+    if next(saved) ~= nil then
+        GUNFIX.origModels[model] = saved
+        GUNFIX.count = GUNFIX.count + 1
+    end
+end
+
+local function fixShopGunPreviews()
+    canonicalizeGunTemplates()
+    if next(GUNFIX.corrections) == nil then return end
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    local shop = pg and getPath(pg, "UI.FramesCentral.Shop")
+    if not shop then return end
+    for _, d in ipairs(shop:GetDescendants()) do
+        if d.Name == "StaticModel" and d:IsA("Model") and not GUNFIX.shopDone[d] then
+            GUNFIX.shopDone[d] = true
+            local card = d.Parent and d.Parent.Parent and d.Parent.Parent.Parent
+            local cardName = card and card.Name or ""
+            local toolName = findTemplateNameForCard(cardName)
+            local corr = toolName and GUNFIX.corrections[toolName] or nil
+            if corr and previewNeedsFix(d, toolName) then
+                rotatePreviewModel(d, corr)
+            end
+        end
+    end
+    local sbVp = getPath(shop, "Sidebar.Features.ViewportFrame")
+    if sbVp then
+        for _, c in ipairs(sbVp:GetChildren()) do
+            if c:IsA("Model") and not GUNFIX.shopDone[c] then
+                GUNFIX.shopDone[c] = true
+                local toolName = matchPreviewModelTool(c)
+                local corr = toolName and GUNFIX.corrections[toolName] or nil
+                if corr then rotatePreviewModel(c, corr) end
+            end
+        end
+    end
+end
+
 -- ---- Native GUI -----------------------------------------------------------
 local C = {
     Ink=Color3.fromRGB(10,14,22), Panel=Color3.fromRGB(18,25,38),
@@ -664,7 +1539,7 @@ end
 sg.Parent = guiParent
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(320, 148)
+main.Size = UDim2.fromOffset(320, 190)
 main.AnchorPoint = Vector2.new(0, 0.5)
 main.Position = UDim2.new(0, 20, 0.5, 0)
 main.BackgroundColor3 = C.Ink
@@ -716,11 +1591,21 @@ local function makeToggle(text, key, y)
     btn.Activated:Connect(function()
         CFG[key] = not CFG[key]
         paint(); save()
-        if key == "Enabled" and CFG.Enabled then applyOnce() end
+        if key == "Enabled" then
+            if CFG.Enabled then
+                applyOnce()
+                if CFG.UnlockClothes then onClothesToggle(true) end
+            else
+                onClothesToggle(false)
+            end
+        elseif key == "UnlockClothes" then
+            onClothesToggle(CFG.UnlockClothes)
+        end
     end)
 end
 makeToggle("UNLOCK ALL", "Enabled", 56)
 makeToggle("EQUIP FIX", "AutoEquipFix", 98)
+makeToggle("UNLOCK ROUPAS", "UnlockClothes", 140)
 
 local dragging, ds, ps = false, nil, nil
 title.InputBegan:Connect(function(i)
@@ -742,6 +1627,18 @@ track(RunService.RenderStepped:Connect(function()
         STATE.Dirty = false
         status.Text = string.upper(STATE.status)
     end
+    local now = os.clock()
+    if CFG.Enabled and CFG.UnlockClothes and next(CFG.Visual) ~= nil
+        and now - CLOTH.lastPoll >= 0.35 then
+        CLOTH.lastPoll = now
+        pcall(applyOutfit, false)
+    end
+    if GUNFIX.attempts < 10 and (not GUNFIX.templatesDone or GUNFIX.count == 0)
+        and now - GUNFIX.lastTry >= 0.8 then
+        GUNFIX.lastTry = now
+        GUNFIX.attempts = GUNFIX.attempts + 1
+        pcall(fixShopGunPreviews)
+    end
 end))
 
 GENV.__YDX_FLUXO_CLEANUP = function()
@@ -749,6 +1646,17 @@ GENV.__YDX_FLUXO_CLEANUP = function()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     table.clear(conns)
     pcall(function() sg:Destroy() end)
+    for p, cf in pairs(GUNFIX.orig) do
+        pcall(function() p.CFrame = cf end)
+    end
+    table.clear(GUNFIX.orig)
+    for model, saved in pairs(GUNFIX.origModels) do
+        for p, cf in pairs(saved) do
+            pcall(function() p.CFrame = cf end)
+        end
+    end
+    table.clear(GUNFIX.origModels)
+    pcall(setCatalogFree, false)
 end
 
 local function watchContainerTools(cont)
@@ -788,10 +1696,26 @@ track(LP.CharacterAdded:Connect(function(ch)
     watchContainerTools(LP:FindFirstChildOfClass("Backpack"))
     watchContainerTools(ch)
     applySavedPreset()
+    if STATE.alive and CFG.Enabled and CFG.UnlockClothes then
+        pcall(applyOutfit, true)
+    end
+    task.wait(0.6)
+    if STATE.alive and CFG.Enabled and CFG.UnlockClothes
+        and LP.Character == ch then
+        pcall(applyOutfit, false)
+    end
 end))
 
 installEquipFix()
 installKillEffectFix()
 task.defer(applyOnce)
 task.defer(applySavedPreset)
-print("[yDx | Fluxo PVP] unlock + equip + visual/sound/tracer/killfx armed.")
+task.spawn(function()
+    if STATE.alive then pcall(startClothes) end
+end)
+task.spawn(function()
+    if STATE.alive then pcall(fixShopGunPreviews) end
+    task.wait(1.0)
+    if STATE.alive then pcall(fixShopGunPreviews) end
+end)
+print("[yDx | Fluxo PVP] unlock + equip + visual/sound/tracer/killfx + roupas + armas armed.")
