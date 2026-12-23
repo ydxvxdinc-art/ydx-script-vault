@@ -1213,7 +1213,8 @@ end
 
 -- Point VFX must ALWAYS come from the favorite pool only. Returns nil when
 -- there is no favorite ScoreEffect so nothing is forced on a real point.
-local function pickFavoriteScoreEffect(favMap, detSeed)
+local favFxCycleByUid = {}
+local function pickFavoriteScoreEffect(favMap, detSeed, scorerUid)
     local pool = {}
     for id, isFav in pairs(favMap or customFavorited) do
         if isFav then
@@ -1228,9 +1229,21 @@ local function pickFavoriteScoreEffect(favMap, detSeed)
     end
     table.sort(pool)
     if type(detSeed) == "number" then
-        return pool[(math.floor(math.abs(detSeed)) % #pool) + 1]
+        local uid = tostring(scorerUid or "0")
+        local n = (favFxCycleByUid[uid] or 0) + 1
+        favFxCycleByUid[uid] = n
+        -- Cycle through all favorites in order (deterministic per point count) so none get stuck hidden.
+        local idx = ((n - 1 + math.floor(math.abs(detSeed))) % #pool) + 1
+        return pool[idx]
     end
-    return pool[math.random(1, #pool)]
+    -- No seed: random but avoid immediate repeat.
+    local idx = math.random(1, #pool)
+    local last = favFxCycleByUid["__last"]
+    if #pool > 1 and pool[idx] == last then
+        idx = (idx % #pool) + 1
+    end
+    favFxCycleByUid["__last"] = pool[idx]
+    return pool[idx]
 end
 
 local lastPickedPlayerCard = nil
@@ -3953,15 +3966,15 @@ local function resolveSyncedScoreEffectForPoint(scorerPlayer, position, isReplay
         }
     end
 
-    -- Favorites only, deterministic from landing position + UserId so every
-    -- client in the match picks the exact same point VFX.
+    -- Favorites only, deterministic per point order so every client sees a stable pick
+    -- but all favorites rotate over time (no stuck subset).
     if scorerPlayer == LocalPlayer then
-        chosen = pickFavoriteScoreEffect(customFavorited, detSeed)
+        chosen = pickFavoriteScoreEffect(customFavorited, detSeed, scorerPlayer.UserId)
         nextResolvedScoreEffect = chosen
     else
         local peer = peerCosmetics[tostring(scorerPlayer.UserId)]
         if peer and type(peer.favorited) == "table" then
-            chosen = pickFavoriteScoreEffect(peer.favorited, detSeed)
+            chosen = pickFavoriteScoreEffect(peer.favorited, detSeed, scorerPlayer.UserId)
         end
     end
 
